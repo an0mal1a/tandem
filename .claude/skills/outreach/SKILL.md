@@ -18,11 +18,17 @@ description: Fase 3: decide si procede contactar a un prospecto y cómo (email, 
 
 ## Qué debe tener el mensaje
 
-- Observaciones verificables del análisis ([V]), 1 o 2.
-- Consecuencia para el negocio, en una frase.
-- Una sola petición (llamada corta o mini-informe gratis).
-- Firma y línea de baja de `config/profile.md`.
-- Todo lo demás: `playbooks/email-style.md`.
+Es una venta, no un informe (`playbooks/email-style.md`, `playbooks/sales-angles.md`):
+
+- Qué ve su cliente en la web, con el nombre de la empresa (un ángulo, máximo dos
+  observaciones visibles).
+- Qué les cuesta, en una frase y sin cifras.
+- Qué hace Pablo, como resultado (web que se entiende en cinco segundos, carta a la vista,
+  reservar en un toque, diseño actual).
+- Una sola pregunta: la oferta de entrada de `config/profile.md` (boceto gratis de la página de
+  inicio).
+- Firma y línea de baja. Nada de jerga, seguridad, cifras ni enlaces en el cuerpo.
+- Pasa `uv run python tools/lint_email.py <slug>` antes de darlo por bueno.
 
 ## Canal
 

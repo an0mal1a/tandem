@@ -30,20 +30,22 @@ seguir, gastando lo mínimo. Todo es observación pasiva de páginas públicas.
    `uv run python tools/score.py <slug>`
    Escribe `derived/triage.json` con la puntuación de oportunidad técnica y su desglose.
 
-5. **Valorar si necesitan web nueva.** Sigue la skill `redesign-audit` (diseño y tecnología
-   antiguos, test de los 5 segundos, móvil, conversión, confianza). Deja
-   `derived/renewal.json` con el veredicto `nueva|mejorar|mantener`. Es el criterio principal
-   para decidir el potencial.
-
-6. **Entender el negocio.** Lee `derived/text/home.txt` y las páginas internas. Resume:
-   a qué se dedica, a quién vende, dónde, tamaño aparente, cómo gana dinero y qué quiere que
-   haga el visitante. Cita con `[V: derived/text/home.txt "cita corta"]`.
-
-7. **Ficha de Google.** Si hay enlace, intenta leerla con WebFetch. Si no se puede (lo normal
+5. **Ficha de Google (antes de la auditoría).** Si hay enlace, intenta leerla con WebFetch. Si no se puede (lo normal
    con Google Maps), pide al usuario que pegue el texto y guárdalo tal cual en `raw/gbp.md`.
    Extrae: categoría, valoración, nº de reseñas, recencia, idiomas de las reseñas, si el
    negocio responde, fotos, horarios, web enlazada y coherencia de nombre/dirección/teléfono
    con la web. Contexto de la zona en `playbooks/local-seo-ibiza.md`.
+   Guárdala siempre en `raw/gbp.md`: la auditoría la compara con lo que cuenta la web
+   (`identity_check`) y con las líneas de negocio visibles (`business_lines`).
+
+6. **Valorar si necesitan web nueva.** Sigue la skill `redesign-audit` (diseño y tecnología
+   antiguos, test de los 5 segundos, móvil, conversión, confianza). Deja
+   `derived/renewal.json` con el veredicto `nueva|mejorar|mantener`. Es el criterio principal
+   para decidir el potencial.
+
+7. **Entender el negocio.** Lee `derived/text/home.txt` y las páginas internas. Resume:
+   a qué se dedica, a quién vende, dónde, tamaño aparente, cómo gana dinero y qué quiere que
+   haga el visitante. Cita con `[V: derived/text/home.txt "cita corta"]`.
 
 8. **Decidir el potencial** (`bajo|medio|alto`) combinando:
    - veredicto de `renewal.json`: `nueva` empuja a alto, `mejorar` a medio y `mantener` a bajo

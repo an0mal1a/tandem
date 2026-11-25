@@ -1,6 +1,6 @@
 ---
 description: Redacta o rehace el borrador de email de un prospecto ya analizado
-argument-hint: <slug> [instrucciones: más corto, otro enfoque, versión WhatsApp...]
+argument-hint: <slug> [instrucciones: otro ángulo, más corto, versión WhatsApp, seguimiento...]
 ---
 
 Redacta el borrador de contacto para: $ARGUMENTS
@@ -9,10 +9,14 @@ Redacta el borrador de contacto para: $ARGUMENTS
    `/analyze`.
 2. Ejecuta `uv run python tools/check_evidence.py <slug>`. Si falla, corrige el análisis antes
    de escribir nada.
-3. Si el potencial es `bajo`, dime que no recomiendas escribir y para, salvo que insista.
-4. Lanza el agente `outreach-writer` con el slug y mis instrucciones adicionales.
-5. Muéstrame el borrador completo (asuntos y cuerpo) y qué observación respalda cada frase.
-6. Actualiza el pipeline: `uv run python tools/pipeline.py set <slug> status=email_drafted`.
+3. Si el potencial es `bajo` o el veredicto de web es `mantener`, dime que no recomiendas
+   escribir y para, salvo que insista.
+4. Lanza el agente `outreach-writer` con el slug y mis instrucciones adicionales. Es un email de
+   VENTA en lenguaje de cliente, sin jerga técnica (ver `playbooks/email-style.md`).
+5. Ejecuta `uv run python tools/lint_email.py <slug>`; si falla, que el agente lo corrija.
+6. Muéstrame los 3 asuntos y el cuerpo, el ángulo elegido, la recomendación de cuándo enviarlo y
+   qué respalda cada frase (resumido; el detalle está en las notas internas del archivo).
+7. Actualiza el pipeline: `uv run python tools/pipeline.py set <slug> status=email_drafted`.
 
 No lo envíes. Cuando yo diga que lo he enviado, registra la fecha con
 `uv run python tools/pipeline.py set <slug> status=contacted last_contact=<AAAA-MM-DD>`.

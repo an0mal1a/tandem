@@ -38,7 +38,22 @@ como si lo vieras 5 segundos. Antes de leer más, contesta con `yes`, `partial` 
 | ¿Sé dónde están o a quién sirven? | `where` |
 | ¿Sé qué debo hacer ahora (llamar, reservar, comprar)? | `next_action` |
 
-Las respuestas puntúan `clarity` (la herramienta lo calcula como pista). Apoyo mecánico en
+Las respuestas puntúan `clarity` (la herramienta lo calcula como pista). Además, anota:
+
+1. **`business_lines`: ¿se reconoce cada línea de negocio?** Lista cada cosa que el negocio
+   hace o vende según la web, la ficha de Google o su propio menú (restaurante, talleres, comidas
+   de grupo, tienda...). Para cada una: `visible` = `yes` si se ve a primera vista en la primera
+   pantalla o en el menú con un nombre claro (Carta, Restaurante, Reservar), `partial` si solo
+   está en un sitio secundario o con un nombre ambiguo, `no` si no se reconoce (solo en una
+   imagen, en una frase perdida, o ausente). Una línea de la ficha de Google que no se ve en la
+   web es un `no` con `source: google`.
+2. **`identity_check`: ¿la web cuenta lo mismo que Google?** Lo que la web dice que es el
+   negocio (`web_says`) frente a lo que dice la ficha (`google_says`: categoría, fotos como
+   "Carta restaurante", reseñas). Obligatorio si hay `raw/gbp.md`. Ejemplo típico y muy
+   vendible: en Google son restaurante y la web habla solo de eventos y talleres.
+
+Ambos suben la pista de `clarity` y son los dos mejores ángulos de venta
+(`playbooks/sales-angles.md`). Apoyo mecánico en
 `derived/first_screen.json`: H1, texto de la primera pantalla, botones, menú. Un H1 tipo
 "Bienvenidos", una foto sin texto o un menú de 12 entradas son causas típicas.
 
@@ -54,11 +69,41 @@ Las respuestas puntúan `clarity` (la herramienta lo calcula como pista). Apoyo 
 Apóyate en `derived/legacy.json` (`estimated_era`, `design_signals`). Una época vieja con buen
 resultado visual no es un 3: puntúa lo que ves.
 
+"Se ve antigua o fea" es subjetivo: justifícalo con esta lista, mirando `desktop-fold.png`:
+
+- **Fotos**: ¿propias y buenas, o flojas, pequeñas, mal recortadas o de stock genérico?
+- **Jerarquía**: ¿se distingue lo importante (nombre, qué ofrecen, botón) o todo pesa igual?
+- **Tipografía**: ¿una o dos fuentes con tamaños coherentes, o mezcla sin criterio y texto pequeño?
+- **Espacio y orden**: ¿respira y está alineado, o bloques apretados y desiguales?
+- **Color**: ¿paleta coherente con la marca o colores sueltos?
+- **Detalles de época**: sombras y biseles, bordes gruesos, iconos antiguos, banners, sliders.
+- **Coherencia con el negocio**: ¿la web transmite el nivel de lo que venden? Un restaurante
+  con buena cocina y una web cutre es una desconexión: es un buen argumento de venta.
+
 ### clarity: se entiende el negocio
 
 Ver el test de los 5 segundos. Puntúa también el mensaje: propuesta de valor concreta frente
 a eslóganes vacíos ("calidad y confianza"), jerga, menús confusos, demasiado texto sin
 estructura.
+
+### usability: ¿es intuitiva?
+
+Hazte la prueba de las tres tareas, como un cliente nuevo desde el móvil, con las capturas y el
+menú (`nav_labels`):
+
+1. Saber qué ofrecen (ya está en el test de los 5 segundos).
+2. Llegar a lo principal: la carta, los servicios, los precios o la reserva, en 3 toques o menos.
+3. Contactar o reservar sin buscar.
+
+- 0: las tres salen a la primera, el menú tiene nombres claros y pocas entradas.
+- 1: se consigue, con alguna duda (nombres ambiguos, un paso de más).
+- 2: hay que buscar: menú largo o con nombres poco claros, lo importante escondido en imágenes o
+  en el pie, botones que no parecen botones.
+- 3: un cliente nuevo no consigue llegar a lo principal sin ayuda.
+
+Causas típicas: menú de más de 8 entradas, la sección importante con un nombre raro ("Experiencias
+gastronómicas" en lugar de "Restaurante"), textos solo dentro de imágenes, ningún botón de acción en
+la primera pantalla. Pista automática en `first_screen.json` (`nav_labels`, `ctas`, `hero_words`).
 
 ### mobile: móvil
 
@@ -139,6 +184,9 @@ Máximo 5, de mayor a menor impacto, cada uno con una frase en lenguaje de negoc
 | No adaptada a móvil | "Quien os busca desde el móvil ve la web de escritorio en miniatura." |
 | No se entiende al entrar | "Al entrar no queda claro qué ofrecéis ni cómo reservar." |
 | Diseño de hace años | "La web transmite menos calidad que el servicio que dais." |
+| Una línea no se reconoce | "En Google sois restaurante, pero en la web cuesta darse cuenta." |
+| Web y Google no coinciden | "En Google aparecéis como X y la web habla de Y." |
+| No es intuitiva | "Cuesta encontrar la carta y cómo reservar: hay que buscarlo." |
 | Sin vía clara de contacto | "Hay que buscar cómo contactaros; mucha gente no lo hará." |
 | Tecnología sin soporte | "Cada cambio os cuesta más y hay cosas que ya no se pueden mejorar." |
 | Solo en un idioma | "Vuestros clientes son de fuera y la web no les habla." |
@@ -156,6 +204,7 @@ palabras de seguridad.
     "dimensions": {
         "visual_design": {"score": 2, "evidence": ["[V: raw/screens/desktop-fold.png]", "[V: derived/legacy.json \"legacy_slider\"]"], "note": ""},
         "clarity": {"score": 1, "evidence": ["[V: derived/text/home.txt \"Dentista en Santa Eulària\"]"]},
+        "usability": {"score": 2, "evidence": ["[V: raw/screens/mobile-fold.png]"]},
         "mobile": {"score": 0, "evidence": []},
         "conversion": {"score": 2, "evidence": ["[V: derived/first_screen.json \"ctas\"]"]},
         "technology": {"score": 1, "evidence": ["[V: derived/legacy.json \"jquery_old\"]"]},
@@ -163,6 +212,16 @@ palabras de seguridad.
         "trust": {"score": 1, "evidence": ["[D]"]},
         "content": {"score": 0, "evidence": []},
         "performance": {"score": 1, "evidence": ["[V: raw/render.json \"images_over_300kb\"]"]}
+    },
+    "business_lines": [
+        {"name": "Restaurante", "source": "google", "visible": "no", "evidence": ["[V: raw/screens/desktop-fold.png]", "[V: raw/gbp.md \"Carta restaurante\"]"]},
+        {"name": "Talleres", "source": "web", "visible": "partial", "evidence": ["[V: derived/first_screen.json \"nav_labels\"]"]}
+    ],
+    "identity_check": {
+        "web_says": "Eventos y talleres de cocina local",
+        "google_says": "Restaurante (categoría y fotos de la carta)",
+        "match": "partial",
+        "evidence": ["[V: raw/gbp.md \"Restaurante\"]", "[V: derived/text/home.txt]"]
     },
     "counter_signals": ["Web de 2023 con constructor propio"],
     "top_reasons": [

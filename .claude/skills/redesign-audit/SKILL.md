@@ -25,8 +25,10 @@ Requiere haber hecho antes `fetch.py` y `stack.py` del prospecto (skill `triage`
 2. **Mira las capturas** con `Read`: `desktop-fold`, `mobile-fold`, luego `desktop-full` y
    `mobile-full`. Haz el test de los 5 segundos antes de leer el texto de la web.
 3. **Pistas**: `uv run python tools/assess.py <slug> --hints`.
-4. **Puntúa** las 9 dimensiones y escribe `prospects/<slug>/derived/assessment.json` con el
-   formato de `playbooks/web-renewal.md`: puntuación, evidencia etiquetada, `counter_signals`
+4. **Puntúa** las 10 dimensiones y escribe `prospects/<slug>/derived/assessment.json` con el
+   formato de `playbooks/web-renewal.md`, incluyendo `business_lines` (¿se reconoce a primera vista
+   cada línea de negocio?) e `identity_check` (¿la web cuenta lo mismo que la ficha de Google?,
+   obligatorio si hay `raw/gbp.md`): puntuación, evidencia etiquetada, `counter_signals`
    (razones para NO vender web nueva) y `top_reasons` (máx. 5, frases de negocio).
 5. **Valida y calcula**: `uv run python tools/assess.py <slug>`. Si da errores, corrige el
    JSON (citas que no existen, puntuaciones sin evidencia, diferencias con la pista sin nota).

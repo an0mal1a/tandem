@@ -2,6 +2,7 @@
 
 Para: {{destinatario}}
 Estado: BORRADOR (no enviado)
+Ángulo: {{angulo_de_playbooks/sales-angles.md}}
 
 ## Asuntos (elige uno)
 
@@ -9,22 +10,38 @@ Estado: BORRADOR (no enviado)
 2. {{asunto_2}}
 3. {{asunto_3}}
 
-## Cuerpo
+## Cuerpo (esto es lo único que se envía)
 
-Hola, {{nombre_o_equipo}}:
+Hola, equipo de {{nombre}}:
 
-{{observacion_1_verificable}} {{observacion_2_opcional}}
+{{lo_que_he_visto_con_su_nombre_en_lenguaje_de_cliente}}
 
-{{consecuencia_para_su_negocio_en_una_frase}}
+{{lo_que_les_cuesta_en_una_frase}}
 
-{{una_sola_peticion}}
+{{lo_que_hago_yo_como_resultado}} {{una_sola_pregunta_con_la_oferta_de_entrada}}
 
 Un saludo,
 {{firma}}
 
 {{linea_de_baja}}
 
-## Respaldo de cada observación
+## Versión WhatsApp (opcional, 40-60 palabras)
 
-- "{{observacion_1}}" → [V: ...]
-- "{{observacion_2}}" → [V: ...]
+{{whatsapp}}
+
+---
+
+## Notas internas (NO copiar al enviar)
+
+### Respaldo de cada observación
+
+- "{{frase_del_cuerpo}}" → [V: ruta "cita"] / [D] (por qué)
+
+### Cuándo enviarlo
+
+{{recomendacion_de_fecha_y_motivo}}. Antes de enviar, volver a mirar la web por si ha cambiado.
+
+### Qué comprobar antes de enviar
+
+- Nombre del destinatario o del equipo: {{revisar}}
+- Que la oferta de entrada de `config/profile.md` sigue vigente: {{revisar}}

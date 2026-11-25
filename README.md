@@ -54,13 +54,18 @@ archivo de `inbox/` y pásalo con `--gbp`.
    seguridad pasivos. `score.py` calcula una puntuación de oportunidad con las reglas de
    `config/scoring.yaml`. Además, la skill `redesign-audit` mide si el diseño y la tecnología
    están anticuados (`legacy.py`), extrae lo que se ve al entrar (`firstscreen.py`), hace
-   capturas de escritorio y móvil (`screenshot.py`) y Claude puntúa 9 dimensiones con la rúbrica
+   capturas de escritorio y móvil (`screenshot.py`) y Claude puntúa 10 dimensiones con la rúbrica
    de `playbooks/web-renewal.md` (test de los 5 segundos incluido). `assess.py` valida que cada
    puntuación tenga evidencia y da el veredicto: web `nueva`, `mejorar` o `mantener`. Claude
    combina todo con el encaje de negocio y decide el potencial.
 2. **Profundo**: solo si el potencial es medio/alto. Dificultad SEO con la rúbrica de
    `playbooks/seo-difficulty.md` y datos de DataForSEO vía claude-seo (España/es).
-3. **Outreach**: borrador corto, con observaciones verificables y un solo paso siguiente.
+3. **Outreach**: un email de venta corto y en lenguaje de cliente (nada de jerga técnica):
+   qué ve su cliente en la web, qué les cuesta y una sola pregunta, por defecto un boceto
+   gratis de su página de inicio. `tools/lint_email.py` rechaza jerga, cifras, marcadores sin
+   rellenar y más de una petición. Estilo en `playbooks/email-style.md`, ángulos de venta
+   (línea de negocio que no se reconoce, web distinta de Google, poco intuitiva, anticuada...)
+   en `playbooks/sales-angles.md`.
 
 Todo lo que se afirma en `analysis.md` lleva etiqueta de evidencia y se comprueba con
 `tools/check_evidence.py` y el agente `evidence-reviewer`.
