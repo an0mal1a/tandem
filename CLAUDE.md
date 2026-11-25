@@ -18,6 +18,10 @@ Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/
 
 Comandos: `/analyze`, `/batch`, `/redesign`, `/email`, `/disclose`, `/status`.
 
+La valoración mira, entre otras cosas, tres cosas que el dueño nota enseguida: si cada línea de
+su negocio se reconoce a primera vista (p. ej. el restaurante), si la web es intuitiva y si se
+ve anticuada. También compara lo que dice la web con lo que dice su ficha de Google.
+
 ## Reglas duras
 
 1. **Solo observación pasiva** de lo público. Nada de escaneo de puertos, fuzzing, adivinar
@@ -46,6 +50,12 @@ Comandos: `/analyze`, `/batch`, `/redesign`, `/email`, `/disclose`, `/status`.
     que no has abierto. Anota siempre las razones para NO vender (`counter_signals`): si la web
     está bien, el veredicto es `mantener`. Tecnología vieja no es un fallo de seguridad.
 
+11. **El email es una venta en lenguaje de cliente, no un informe.** Habla de lo que ve su
+    cliente (la carta no se encuentra, no hay botón para reservar, se ve de hace años), no de
+    lo que mide la herramienta. Sin jerga, sin seguridad, sin cifras, una sola pregunta (el
+    boceto gratis de `config/profile.md`). Reglas en `playbooks/email-style.md` y ángulos en
+    `playbooks/sales-angles.md`. Antes de entregar un borrador: `uv run python tools/lint_email.py <slug>`.
+
 ## Estilo
 
 Español, directo y con opinión. Si una web está mal, se dice claro y se explica por qué
@@ -58,7 +68,7 @@ config/       profile.md, scoring.yaml
 playbooks/    criterios y conocimiento (SEO, Ibiza, seguridad, estilo de email)
 templates/    informe y emails
 tools/        scripts deterministas (fetch, stack, legacy, firstscreen, screenshot, score,
-              assess, check_evidence, pipeline)
+              assess, lint_email, check_evidence, pipeline)
 inbox/        entradas (urls.csv, capturas, textos pegados)
 pipeline/     index.csv (estado de todos los prospectos)
 prospects/<slug>/
@@ -74,6 +84,6 @@ prospects/<slug>/
 
 `new_prospect.py`, `fetch.py <slug>`, `stack.py <slug>`, `legacy.py <slug>`,
 `firstscreen.py <slug>`, `score.py <slug>`, `assess.py <slug> [--hints]`,
-`check_evidence.py <slug>`, `pipeline.py list|set|show|due`.
+`check_evidence.py <slug>`, `lint_email.py <slug>`, `pipeline.py list|set|show|due`.
 Capturas (necesita Chrome y `uv sync --extra render`):
 `uv run --extra render python tools/screenshot.py <slug>`.

@@ -18,8 +18,10 @@ Sigue este flujo sin saltarte pasos:
    `--deep`.
 4. **Verificación.** Ejecuta `uv run python tools/check_evidence.py <slug>` y lanza el agente
    `evidence-reviewer`. Corrige `analysis.md` hasta que no haya problemas.
-5. **Fase 3.** Si el potencial es `medio` o `alto` y no hay `--no-email`, lanza el agente
-   `outreach-writer` para dejar el borrador en `prospects/<slug>/outreach/`.
+5. **Fase 3.** Si el potencial es `medio` o `alto`, el veredicto de web no es `mantener` y no hay
+   `--no-email`, lanza el agente `outreach-writer` para dejar el borrador de VENTA en
+   `prospects/<slug>/outreach/` (lenguaje de cliente, sin jerga) y comprueba que
+   `uv run python tools/lint_email.py <slug>` da OK.
 6. **Seguridad.** Si hay hallazgos de severidad alta o media, avísame aparte y sugiere
    `/disclose <slug>`. No los mezcles con el email comercial.
 7. **Respuesta final**, corta: empresa en una línea, potencial, veredicto de web nueva

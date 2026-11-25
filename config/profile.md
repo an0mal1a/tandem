@@ -5,11 +5,11 @@ esté entre [corchetes] son huecos por rellenar. No se inventa nada que no esté
 
 ## Quién soy
 
-- Nombre: Pablo [Apellidos]
+- Nombre: Pablo Diez
 - Rol: desarrollador full-stack e investigador de seguridad, autónomo
 - Zona: Ibiza (Pitiusas), también trabajo en remoto
 - Portfolio: https://impablo.dev
-- Contacto: [email profesional] · [teléfono/WhatsApp]
+- Contacto: hola@impablo.dev · [teléfono/WhatsApp]
 
 ## Servicios que puedo ofrecer
 
@@ -42,11 +42,25 @@ esté entre [corchetes] son huecos por rellenar. No se inventa nada que no esté
 Cercano y profesional, de tú a tú o de "vosotros" si es una empresa. Frases cortas. Sin
 "estimado", sin jerga de agencia y sin exagerar problemas. Una sola petición por mensaje.
 
+## Oferta de entrada (el único "siguiente paso" de un primer email)
+
+- **Boceto gratis de la página de inicio**: se lo enseño a su dueño para que vea cómo
+  quedaría. Sin compromiso.
+- Plazo para entregarlo: [días]. Si está vacío, no se promete ninguno.
+- Alternativa para negocios muy ocupados: llamada de 10 minutos.
+
+## Cómo me presento al vender
+
+- Digo "hago webs a medida en Ibiza", no "desarrollador full-stack" ni "investigador de seguridad".
+- No hablo de tecnologías (Nuxt, Vue, FastAPI) en un primer email.
+- Lo que ofrezco, en resultado: web que se entiende en cinco segundos, carta/servicios a la
+  vista, reservar o llamar en un toque, diseño actual.
+
 ## Firma
 
 ```text
-Pablo [Apellidos]
-Desarrollador web · Ibiza
+Pablo Diez
+Webs a medida · Ibiza
 https://impablo.dev
 ```
 

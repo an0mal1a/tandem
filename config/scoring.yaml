@@ -22,15 +22,16 @@ opportunity_rules:
 # Los pesos suman 100. renewal_score = suma(peso * puntuación / 3).
 renewal:
     weights:
-        visual_design: 20       # aspecto, época, jerarquía, tipografía, imágenes
-        clarity: 18             # test de los 5 segundos: qué es, para quién, dónde, qué hacer
-        mobile: 14              # adaptación a móvil
-        conversion: 14          # contacto, reserva, llamadas a la acción
-        technology: 12          # obsolescencia técnica y mantenimiento
-        seo_foundation: 6       # estructura SEO básica
+        visual_design: 18       # aspecto, época, jerarquía, tipografía, imágenes
+        clarity: 16             # test de los 5 segundos, líneas de negocio visibles, web = Google
+        usability: 12           # intuitiva: encontrar carta/servicios/reserva sin buscar
+        mobile: 12              # adaptación a móvil
+        conversion: 12          # contacto, reserva, llamadas a la acción
+        technology: 10          # obsolescencia técnica y mantenimiento
         trust: 6                # reseñas, equipo, dirección, aviso legal
         content: 5              # actualizado, completo, idiomas
-        performance: 5          # peso y velocidad
+        seo_foundation: 5       # estructura SEO básica
+        performance: 4          # peso y velocidad
     bands:
         nueva_min: 55           # >= : web nueva
         mejorar_min: 30         # >= : rediseño parcial o mejoras; por debajo: mantener
@@ -59,6 +60,8 @@ dataforseo:
     depth: 20
 
 outreach:
-    max_words: 120
+    max_words: 130          # cuerpo del email; lo comprueba tools/lint_email.py
+    min_words: 60
+    max_whatsapp_words: 65
     followup_after_days: 7
     max_followups: 1

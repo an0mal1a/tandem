@@ -132,7 +132,7 @@ def test_valid_assessment_passes_and_scores(prospect):
     data = _assessment()
     assert _problems(prospect, data) == []
     r = assess.compute(data, assess.load_config())
-    assert r["renewal_score"] == 20 and r["verdict"] == "nueva" and r["forced_by"] == ["visual_design>=3"]
+    assert r["renewal_score"] == 18 and r["verdict"] == "nueva" and r["forced_by"] == ["visual_design>=3"]
 
 
 def test_bands_without_force(prospect):
@@ -141,11 +141,11 @@ def test_bands_without_force(prospect):
     data["dimensions"]["visual_design"]["score"] = 2
     data["dimensions"]["clarity"] = {"score": 2, "evidence": ["[D]"]}
     r = assess.compute(data, cfg)
-    assert r["renewal_score"] == round((20 + 18) * 2 / 3) == 25 and r["verdict"] == "mantener"
+    assert r["renewal_score"] == round((18 + 16) * 2 / 3) == 23 and r["verdict"] == "mantener"
     data["dimensions"]["mobile"] = {"score": 2, "evidence": ["[D]"]}
     data["dimensions"]["conversion"] = {"score": 2, "evidence": ["[D]"]}
     r = assess.compute(data, cfg)
-    assert r["renewal_score"] == round((20 + 18 + 14 + 14) * 2 / 3) == 44 and r["verdict"] == "mejorar"
+    assert r["renewal_score"] == round((18 + 16 + 12 + 12) * 2 / 3) == 39 and r["verdict"] == "mejorar"
 
 
 def test_weights_sum_to_100():
@@ -219,7 +219,7 @@ def test_assess_cli_writes_pipeline(prospect, capsys):
     (prospect / "derived" / "assessment.json").write_text(json.dumps(_assessment()), encoding="utf-8")
     assert assess.main(["hotel-mar"]) == 0
     row = common.read_pipeline()[0]
-    assert row["renewal"] == "nueva" and row["renewal_score"] == "20"
+    assert row["renewal"] == "nueva" and row["renewal_score"] == "18"
     assert json.loads((prospect / "derived" / "renewal.json").read_text())["verdict"] == "nueva"
     assert common.load_meta("hotel-mar")["renewal"] == "nueva"
 
@@ -235,3 +235,66 @@ def test_scoring_yaml_force_rules_reference_known_dimensions():
     cfg = yaml.safe_load((ROOT / "config" / "scoring.yaml").read_text(encoding="utf-8"))["renewal"]
     for rule in cfg["force_nueva_if"]:
         assert rule["dimension"] in cfg["weights"]
+
+
+# --------------------------------------------------------------------------- líneas de negocio e identidad
+def test_usability_is_a_dimension():
+    assert "usability" in assess.load_config()["weights"]
+
+
+def test_business_lines_validation(prospect):
+    data = _assessment(business_lines=[
+        {"name": "Restaurante", "source": "web", "visible": "no", "evidence": ["[V: raw/screens/desktop-fold.png]"]}])
+    assert _problems(prospect, data) == []
+    data["business_lines"][0]["evidence"] = []
+    assert any("sin evidencia" in p for p in _problems(prospect, data))
+    data["business_lines"][0]["evidence"] = ["[D]"]
+    assert any("al menos una evidencia [V: ruta]" in p for p in _problems(prospect, data))
+    data["business_lines"][0].update(visible="quizá", evidence=[])
+    assert any("visible debe ser" in p for p in _problems(prospect, data))
+    data["business_lines"][0].update(visible="yes", source="otra")
+    assert any("source debe ser" in p for p in _problems(prospect, data))
+
+
+def test_google_lines_need_gbp_file(prospect):
+    line = {"name": "Restaurante", "source": "google", "visible": "no", "evidence": ["[V: raw/screens/desktop-fold.png]"]}
+    data = _assessment(business_lines=[line])
+    assert any("raw/gbp.md" in p for p in _problems(prospect, data))
+    (prospect / "raw" / "gbp.md").write_text("Categoría: Restaurante. Foto: Carta restaurante", encoding="utf-8")
+    assert any("identity_check: obligatorio" in p for p in _problems(prospect, data))
+    data["identity_check"] = {"web_says": "Eventos y talleres", "google_says": "Restaurante", "match": "partial",
+                              "evidence": ['[V: raw/gbp.md "Carta restaurante"]']}
+    assert _problems(prospect, data) == []
+    data["identity_check"]["evidence"] = ['[V: raw/gbp.md "Menú del día"]']
+    assert any("no aparece" in p for p in _problems(prospect, data))
+    data["identity_check"].update(match="no", evidence=["[D]"])
+    assert any("al menos una evidencia [V: ruta]" in p for p in _problems(prospect, data))
+
+
+def test_identity_raises_clarity_hint(prospect):
+    data = _assessment(
+        business_lines=[{"name": "Restaurante", "source": "web", "visible": "no", "evidence": ["[V: raw/screens/desktop-fold.png]"]}])
+    (prospect / "derived" / "assessment.json").write_text(json.dumps(data), encoding="utf-8")
+    (prospect / "derived" / "first_screen.json").write_text(json.dumps({
+        "no_h1": False, "generic_h1": False, "hero_words": 80, "ctas": [{"text": "Reservar"}], "nav_labels": ["A", "B"],
+        "contact_in_header": True,
+        "trust": {"reviews_or_testimonials": True, "about_or_team": True, "address": True, "opening_hours": True,
+                  "social_networks": ["instagram.com"]},
+        "content_flags": {"placeholder_text": False, "words_in_home": 400}, "freshness": {"latest_dated_year": 2026},
+    }), encoding="utf-8")
+    h = assess.hints(prospect, data)
+    assert h["clarity"]["hint"] >= 2 and "Restaurante" in h["clarity"]["basis"]
+    data["identity_check"] = {"match": "no"}
+    assert assess._identity_floor(data)[0] == 2
+
+
+def test_usability_hint_from_menu_and_first_screen(prospect):
+    (prospect / "derived" / "first_screen.json").write_text(json.dumps({
+        "no_h1": False, "generic_h1": False, "hero_words": 5, "ctas": [], "nav_labels": [str(i) for i in range(12)],
+        "contact_in_header": False,
+        "trust": {"reviews_or_testimonials": False, "about_or_team": False, "address": False, "opening_hours": False,
+                  "social_networks": []},
+        "content_flags": {"placeholder_text": False, "words_in_home": 400}, "freshness": {"latest_dated_year": None},
+    }), encoding="utf-8")
+    h = assess.hints(prospect)
+    assert h["usability"]["hint"] == 3 and "12 entradas" in h["usability"]["basis"]

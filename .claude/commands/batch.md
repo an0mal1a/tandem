@@ -13,7 +13,7 @@ Procesa en lote el archivo: $ARGUMENTS
    análisis. Respetan el presupuesto por prospecto de `config/scoring.yaml`.
 5. Cuando terminen, lanza `evidence-reviewer` sobre los que hayan llegado a `medio` o `alto`.
 6. Para los de potencial `medio` o `alto` sin hallazgos de seguridad pendientes, lanza
-   `outreach-writer`.
+   `outreach-writer` (email de venta en lenguaje de cliente; que pase `tools/lint_email.py`).
 7. Termina con `uv run python tools/pipeline.py list` y una tabla: empresa, potencial,
    web nueva (nueva/mejorar/mantener y puntuación), dificultad SEO, oportunidad principal, hallazgos de seguridad (sí/no) y siguiente paso.
 

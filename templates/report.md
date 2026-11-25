@@ -50,10 +50,15 @@ Veredicto: nueva / mejorar / mantener (x/100). Época estimada del diseño: ... 
 Test de los 5 segundos (capturas de `raw/screens/`): qué hacen ..., para quién ..., dónde ...,
 qué hacer ... [V: raw/screens/desktop-fold.png]
 
+Líneas de negocio (¿se reconocen a primera vista?): restaurante ..., talleres ..., ... [V: ...]
+
+Web vs ficha de Google (`identity_check`): la web dice ... y Google dice ... [V: raw/gbp.md "..."]
+
 | Dimensión | Puntos (0-3) | Evidencia |
 |-----------|--------------|-----------|
 | Diseño visual | ... | [V: ...] |
 | Claridad del negocio | ... | [V: ...] |
+| Usabilidad (¿es intuitiva?) | ... | [V: ...] |
 | Móvil | ... | [V: ...] |
 | Conversión | ... | [V: ...] |
 | Tecnología | ... | [V: ...] |

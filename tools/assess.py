@@ -8,6 +8,10 @@ evidencia comprobable y (3) calcula la puntuación de renovación y el veredicto
     uv run python tools/assess.py <slug> --hints    # pistas por dimensión, no escribe nada
     uv run python tools/assess.py <slug>            # valida, calcula y guarda renewal.json
 
+Además del JSON de puntuaciones, el agente rellena `business_lines` (¿se reconoce cada línea
+de negocio, p. ej. el restaurante, a primera vista?) e `identity_check` (¿la web cuenta lo mismo
+que la ficha de Google?, obligatorio si existe raw/gbp.md). Eso alimenta la pista de claridad.
+
 Veredictos: nueva (web nueva), mejorar (rediseño parcial o mejoras), mantener (no es venta
 de web). Pesos, tramos y disparadores en config/scoring.yaml (sección renewal).
 Formato de assessment.json y rúbrica: playbooks/web-renewal.md.
@@ -28,6 +32,8 @@ import common
 ANSWERS = {"yes": 0.0, "partial": 0.5, "no": 1.0}
 TEST_KEYS = ("what_they_do", "for_whom", "where", "next_action")
 SECURITY_RX = re.compile(r"vulnerab|hack|brecha|exploit|instalador|expuest|inyecci", re.I)
+VISIBLE = {"yes": 0, "partial": 1, "no": 2}
+SOURCES = {"web", "google", "both"}
 SEO_RULES = {"title_issue", "missing_meta_description", "h1_issue", "no_schema", "no_sitemap",
              "noindex_home", "images_without_alt"}
 
@@ -46,6 +52,24 @@ def clarity_from_test(test: dict) -> int | None:
         return None
     points = sum(ANSWERS[test[k]] for k in TEST_KEYS)
     return 3 if points >= 3 else 2 if points >= 2 else 1 if points >= 1 else 0
+
+
+def _identity_floor(assessment: dict) -> tuple[int, str]:
+    """Mínimo de la pista de claridad según business_lines e identity_check."""
+    floor, why = 0, []
+    lines = assessment.get("business_lines") or []
+    hidden = [l["name"] for l in lines if l.get("visible") == "no"]
+    partial = [l["name"] for l in lines if l.get("visible") == "partial"]
+    if hidden:
+        floor, why = 2, why + [f"no se reconoce a primera vista: {', '.join(hidden)}"]
+    elif partial:
+        floor, why = max(floor, 1), why + [f"se reconoce a medias: {', '.join(partial)}"]
+    match = (assessment.get("identity_check") or {}).get("match")
+    if match == "no":
+        floor, why = max(floor, 2), why + ["la web y la ficha de Google cuentan cosas distintas"]
+    elif match == "partial":
+        floor, why = max(floor, 1), why + ["la web y la ficha de Google solo coinciden en parte"]
+    return floor, "; ".join(why)
 
 
 def hints(base: Path, assessment: dict | None = None) -> dict[str, dict]:
@@ -140,10 +164,74 @@ def hints(base: Path, assessment: dict | None = None) -> dict[str, dict]:
             put("clarity", 2, "H1 ausente o genérico, o muy poco texto al entrar")
         else:
             put("clarity", None, "haz el test de los 5 segundos")
+        labels = len(first["nav_labels"])
+        flags = [labels > 8, labels <= 1, first["hero_words"] < 15, not first["ctas"]]
+        reasons = [txt for on, txt in zip(flags, (f"menú de {labels} entradas", "menú casi vacío",
+                                                  "casi sin texto al entrar", "ningún botón de acción")) if on]
+        put("usability", min(3, len(reasons)) if reasons else None,
+            ", ".join(reasons) if reasons else "sin señales automáticas: abre la captura y prueba la tarea de 3 clics")
     else:
-        for dim in ("conversion", "trust", "content", "clarity"):
+        for dim in ("conversion", "trust", "content", "clarity", "usability"):
             put(dim, None, "sin first_screen.json: ejecuta tools/firstscreen.py")
+    # lo que el agente ya ha anotado sobre líneas de negocio e identidad endurece la pista de claridad
+    extra, why = _identity_floor(assessment or {})
+    if extra:
+        cur = out.get("clarity", {}).get("hint")
+        out["clarity"] = {"hint": max(cur or 0, extra), "basis": (out.get("clarity", {}).get("basis", "") + "; " + why).strip("; ")}
     return out
+
+
+def _check_evidence(label: str, evidence: list, base: Path, need_seen: bool) -> list[str]:
+    problems: list[str] = []
+    seen = 0
+    for ev in evidence:
+        if not check_evidence.ANY_TAG_RX.search(ev):
+            problems.append(f"{label}: evidencia sin etiqueta [V:...], [D] o [N/V]: {ev[:60]}")
+        for m in check_evidence.TAG_RX.finditer(ev):
+            seen += 1
+            rel, quote = m.group(1), m.group(2)
+            target = (base / rel).resolve()
+            if base.resolve() not in target.parents or not target.is_file():
+                problems.append(f"{label}: no existe '{rel}'")
+            elif quote and check_evidence._norm(quote) not in check_evidence._norm(
+                    target.read_text(encoding="utf-8", errors="replace")):
+                problems.append(f"{label}: la cita \"{quote}\" no aparece en '{rel}'")
+    if need_seen and seen == 0:
+        problems.append(f"{label}: necesita al menos una evidencia [V: ruta]")
+    return problems
+
+
+def _validate_identity(assessment: dict, base: Path) -> list[str]:
+    problems: list[str] = []
+    has_gbp = (base / "raw" / "gbp.md").exists()
+    for i, line in enumerate(assessment.get("business_lines") or [], start=1):
+        label = f"business_lines[{i}] '{line.get('name', '?')}'"
+        if not str(line.get("name", "")).strip():
+            problems.append(f"business_lines[{i}]: falta name")
+        if line.get("source") not in SOURCES:
+            problems.append(f"{label}: source debe ser web, google o both")
+        if line.get("visible") not in VISIBLE:
+            problems.append(f"{label}: visible debe ser yes, partial o no")
+            continue
+        if line.get("source") in ("google", "both") and not has_gbp:
+            problems.append(f"{label}: cita la ficha de Google pero no existe raw/gbp.md")
+        if line["visible"] != "yes":
+            if not line.get("evidence"):
+                problems.append(f"{label}: sin evidencia")
+            else:
+                problems += _check_evidence(label, line["evidence"], base, need_seen=True)
+    ident = assessment.get("identity_check")
+    if has_gbp and not ident:
+        problems.append("identity_check: obligatorio porque existe raw/gbp.md (web_says, google_says, match, evidence)")
+    if ident:
+        for key in ("web_says", "google_says"):
+            if not str(ident.get(key, "")).strip():
+                problems.append(f"identity_check: falta {key}")
+        if ident.get("match") not in VISIBLE:
+            problems.append("identity_check: match debe ser yes, partial o no")
+        elif ident["match"] != "yes":
+            problems += _check_evidence("identity_check", ident.get("evidence") or [], base, need_seen=True)
+    return problems
 
 
 def validate(assessment: dict, base: Path, config: dict, hint_map: dict[str, dict]) -> list[str]:
@@ -186,6 +274,7 @@ def validate(assessment: dict, base: Path, config: dict, hint_map: dict[str, dic
         hint = (hint_map.get(dim) or {}).get("hint")
         if hint is not None and abs(score - hint) >= 2 and not str(item.get("note", "")).strip():
             problems.append(f"{dim}: tu puntuación ({score}) difiere de la pista ({hint}) en 2 o más: explícalo en 'note'")
+    problems += _validate_identity(assessment, base)
     for extra in set(got) - set(dims):
         problems.append(f"dimensión desconocida '{extra}'")
     reasons = assessment.get("top_reasons") or []
@@ -228,6 +317,8 @@ def compute(assessment: dict, config: dict) -> dict:
             for d in sorted(weights, key=lambda d: -weights[d] * scores[d])
         ],
         "five_second_test": assessment.get("five_second_test"),
+        "business_lines": assessment.get("business_lines", []),
+        "identity_check": assessment.get("identity_check"),
         "top_reasons": assessment.get("top_reasons", []),
         "counter_signals": assessment.get("counter_signals", []),
     }
