@@ -2,24 +2,70 @@
 
 Cómo convertir lo que sale del análisis en algo que un dueño de negocio entienda y quiera
 resolver. Se usa al escribir el email (`outreach-writer`) y al rellenar `top_reasons` en
-`assessment.json`. Una sola idea principal por email.
+`assessment.json`.
 
-## Orden de preferencia de ángulos
+## Cada caso es distinto: compón el mensaje con lo que haya
 
-Elige el primero que sea cierto y esté respaldado en el análisis.
+Un negocio rara vez tiene un solo problema. Lo normal es una web antigua, difícil de recorrer
+y, además, con una parte del negocio que no se ve. El email lo cuenta entero pero ordenado, con
+los problemas que de verdad tiene ESA web, y la solución responde a cada uno.
 
-| # | Ángulo | Cuándo | Frase base (adáptala con su nombre y su caso) |
-|---|--------|--------|------------------------------------------------|
-| 1 | **Una línea de su negocio no se reconoce** | `business_lines` con `visible: no` o `partial` (por ejemplo, tienen restaurante y en la web no se ve) | "En Google sois restaurante, pero al entrar en la web cuesta darse cuenta: la carta queda escondida." |
-| 2 | **La web dice una cosa y Google otra** | `identity_check.match` = `no` o `partial` | "En Google aparecéis como X, pero la web habla de Y: quien llega desde Google no sabe si está en el sitio correcto." |
-| 3 | **No es intuitiva** | `usability` ≥ 2 | "Cuesta encontrar cómo reservar / dónde está la carta: hay que buscarlo." |
-| 4 | **Se ve de hace años** | `visual_design` ≥ 2 | "La web transmite menos calidad que lo que ofrecéis." |
-| 5 | **El móvil** | `mobile` ≥ 2 | "En el móvil se ve la web de escritorio en pequeño / se corta." |
-| 6 | **Sin forma clara de contactar o reservar** | `conversion` ≥ 2 | "No hay un botón claro para reservar o llamar." |
-| 7 | **Falta de idiomas** | clientes de fuera (ficha de Google con reseñas en inglés o alemán) y web en un solo idioma | "Vuestras reseñas son de gente de fuera y la web solo habla español." |
+### Paso 1. Reúne los problemas que sí tiene
 
-Los ángulos 1 y 2 son los más fuertes porque el dueño los comprueba en un segundo y duelen:
-le pagan a Google por ser visible y la web desaprovecha la visita.
+Del análisis (`renewal.json`, `assessment.json`): dimensiones con puntuación 2 o 3,
+`business_lines` con `visible` distinto de `yes` e `identity_check` con `match` distinto de
+`yes`. Descarta lo que no sea cierto o no esté respaldado. No rellenes con problemas que no hay.
+
+### Paso 2. Tradúcelos a lo que ve su cliente
+
+| Problema del análisis | Cómo se dice | Cuándo |
+|-----------------------|--------------|--------|
+| Una línea de negocio no se reconoce | "la parte de restaurante apenas se nota" / "la carta queda escondida" | `business_lines` con `no` o `partial` |
+| La web y Google no coinciden | "en Google aparecéis como X, pero la web habla de Y" | `identity_check.match` `no` o `partial` |
+| No es intuitiva | "cuesta orientarse: hay que buscar dónde reservar" | `usability` ≥ 2 |
+| Se ve antigua | "se ve de hace años" / "transmite menos calidad que lo que ofrecéis" | `visual_design` ≥ 2 |
+| El móvil | "en el móvil se ve la web de escritorio en pequeño" / "se corta" | `mobile` ≥ 2 |
+| Sin contacto o reserva claros | "no hay un botón claro para reservar o llamar" | `conversion` ≥ 2 |
+| Falta de idiomas | "vuestras reseñas son de gente de fuera y la web solo habla español" | reseñas en otros idiomas y web en uno solo |
+| Sin confianza visible (opiniones, equipo) | "no se ve quiénes sois ni lo que dicen de vosotros" | `trust` ≥ 2 |
+
+### Paso 3. Elige hasta 3 y ordénalos
+
+- **Máximo 3 problemas nombrados.** Con más, agrupa los parecidos ("antigua y difícil de
+  recorrer" cubre diseño y usabilidad) o deja fuera los menos visibles.
+- **Orden:** primero lo más propio de ese negocio (una línea que no se reconoce, la web distinta
+  de Google), después lo que se nota al navegar (cuesta orientarse, antigua), y por último lo
+  menor (móvil, idiomas). Si domina uno claramente, abre con él.
+- **Encadénalos en una frase o dos**, con ritmo natural: "se ve de hace años, cuesta orientarse
+  y la parte de restaurante apenas se nota". No hagas una lista.
+
+### Paso 4. La solución responde a cada problema, en el mismo orden
+
+Lo que haces tú es la imagen espejo del diagnóstico. Si nombraste tres problemas, la frase de
+solución cubre esos tres y ninguno más.
+
+| Problema nombrado | Solución espejo |
+|-------------------|-----------------|
+| Antigua | "una web actual" |
+| Cuesta orientarse | "fácil de recorrer" / "reservar en un toque" |
+| La parte X no se ve | "con X a la vista desde la primera pantalla" |
+| Web distinta de Google | "que cuente lo mismo que contáis en Google" |
+| Móvil | "que se vea bien en el móvil" |
+| Sin contacto claro | "con el botón de reservar o llamar donde se vea" |
+| Idiomas | "en los idiomas de vuestros clientes" |
+
+### Casos tipo
+
+| Caso | Diagnóstico | Solución |
+|------|-------------|----------|
+| Antigua + difícil de recorrer + restaurante escondido | "se ve de hace años, cuesta orientarse y la parte de restaurante apenas se nota" | "una web actual y fácil de recorrer, con el restaurante y la reserva a la vista desde la primera pantalla" |
+| Antigua + móvil roto | "se ve de hace años y en el móvil aparece la versión de escritorio en pequeño" | "una web actual que se vea y funcione bien en el móvil" |
+| Web moderna, pero una línea escondida | "la web está bien, pero la parte de talleres no se encuentra" | "ponerla a la vista sin tocar lo demás" (y valora si hace falta web nueva) |
+| Web distinta de Google | "en Google sois una clínica de estética y la web habla de masajes" | "una web que cuente lo mismo que contáis en Google" |
+| Sin contacto + antigua | "no hay un botón claro para reservar y la web se ve de hace años" | "una web actual con la reserva a un toque" |
+
+Si el análisis dice `mantener` y solo hay una línea escondida o una mejora puntual, no se
+vende web nueva: se escribe de esa mejora concreta.
 
 ## Cómo decirlo
 

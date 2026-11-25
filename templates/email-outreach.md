@@ -2,7 +2,7 @@
 
 Para: {{destinatario}}
 Estado: BORRADOR (no enviado)
-Ángulo: {{angulo_de_playbooks/sales-angles.md}}
+Problemas que cuenta (máximo 3, en este orden): {{problema_1}} · {{problema_2}} · {{problema_3}}
 
 ## Asuntos (elige uno)
 
@@ -14,11 +14,11 @@ Estado: BORRADOR (no enviado)
 
 Hola, equipo de {{nombre}}:
 
-{{lo_que_he_visto_con_su_nombre_en_lenguaje_de_cliente}}
+{{diagnostico_con_hasta_3_problemas_encadenados_en_lenguaje_de_cliente}}
 
 {{lo_que_les_cuesta_en_una_frase}}
 
-{{lo_que_hago_yo_como_resultado}} {{una_sola_pregunta_con_la_oferta_de_entrada}}
+{{solucion_espejo_una_cosa_por_cada_problema_nombrado_en_el_mismo_orden}} {{una_sola_pregunta_con_la_oferta_de_entrada}}
 
 Un saludo,
 {{firma}}
@@ -32,6 +32,11 @@ Un saludo,
 ---
 
 ## Notas internas (NO copiar al enviar)
+
+### Problemas elegidos y descartados
+
+- Contados: {{problema}} (por qué primero) ...
+- Descartados: {{problema}} (no visible / no respaldado / queda fuera de los 3) ...
 
 ### Respaldo de cada observación
 

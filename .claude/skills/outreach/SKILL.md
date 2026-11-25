@@ -20,11 +20,11 @@ description: Fase 3: decide si procede contactar a un prospecto y cómo (email, 
 
 Es una venta, no un informe (`playbooks/email-style.md`, `playbooks/sales-angles.md`):
 
-- Qué ve su cliente en la web, con el nombre de la empresa (un ángulo, máximo dos
-  observaciones visibles).
+- Qué ve su cliente en la web, con el nombre de la empresa: los problemas reales de ESA web
+  (hasta 3, encadenados: p. ej. antigua + difícil de recorrer + el restaurante no se ve).
 - Qué les cuesta, en una frase y sin cifras.
-- Qué hace Pablo, como resultado (web que se entiende en cinco segundos, carta a la vista,
-  reservar en un toque, diseño actual).
+- Qué hace Pablo, como espejo de lo anterior: una cosa por problema nombrado, en el mismo
+  orden (web actual, fácil de recorrer, con el restaurante a la vista...).
 - Una sola pregunta: la oferta de entrada de `config/profile.md` (boceto gratis de la página de
   inicio).
 - Firma y línea de baja. Nada de jerga, seguridad, cifras ni enlaces en el cuerpo.

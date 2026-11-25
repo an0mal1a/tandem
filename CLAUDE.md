@@ -52,7 +52,9 @@ ve anticuada. También compara lo que dice la web con lo que dice su ficha de Go
 
 11. **El email es una venta en lenguaje de cliente, no un informe.** Habla de lo que ve su
     cliente (la carta no se encuentra, no hay botón para reservar, se ve de hace años), no de
-    lo que mide la herramienta. Sin jerga, sin seguridad, sin cifras, una sola pregunta (el
+    lo que mide la herramienta. Se adapta al caso: cuenta hasta 3 problemas reales de ESA web
+    (p. ej. antigua + difícil de recorrer + el restaurante no se ve) y la solución responde a
+    cada uno. Sin jerga, sin seguridad, sin cifras, una sola pregunta (el
     boceto gratis de `config/profile.md`). Reglas en `playbooks/email-style.md` y ángulos en
     `playbooks/sales-angles.md`. Antes de entregar un borrador: `uv run python tools/lint_email.py <slug>`.
 

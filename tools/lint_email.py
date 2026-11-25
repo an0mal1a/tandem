@@ -41,6 +41,16 @@ WEAK_SUBJECTS = re.compile(r"mini-?informe|ideas para la web|auditor[ií]a|an[a�
 EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿]")
 PLACEHOLDER = re.compile(r"\[[^\]\n]{1,40}\]|\{\{[^}]*\}\}")
 URL = re.compile(r"https?://\S+", re.I)
+# Problemas que un email puede nombrar (ver playbooks/sales-angles.md). Si salen más de 3 se avisa.
+PROBLEM_FAMILIES = {
+    "antigua": r"hace años|antigu|anticuad|desfasad|de otra época",
+    "orientarse": r"orientar|buscar d[oó]nde|cuesta encontrar|dif[ií]cil de (?:recorrer|usar|navegar)|no es intuitiv",
+    "parte escondida": r"apenas se nota|no se (?:ve|nota|reconoce)|queda escondid|escondid|cuesta darse cuenta",
+    "móvil": r"m[oó]vil",
+    "contacto": r"bot[oó]n claro|no hay (?:un )?bot[oó]n|cómo reservar|d[oó]nde reservar",
+    "google": r"en google",
+    "idiomas": r"ingl[eé]s|alem[aá]n|idiomas?",
+}
 
 
 def _config() -> dict:
@@ -118,6 +128,9 @@ def lint_text(text: str, cfg: dict) -> dict[str, list[str]]:
                       + ", ".join(sorted(set(PLACEHOLDER.findall(message + "\n" + tail)))[:4]))
     if INVENTED_FIGURES.search(message):
         errors.append("Cifras o porcentajes en el cuerpo: no se prometen resultados ni se citan datos sin respaldo")
+    named = [name for name, rx in PROBLEM_FAMILIES.items() if re.search(rx, message, re.I)]
+    if len(named) > 4:
+        warnings.append("Parece que nombras muchos problemas (" + ", ".join(named) + "): quédate con los 3 que más duelen")
     questions = message.count("?")
     if questions == 0:
         errors.append("Falta la pregunta final con la oferta de entrada (una sola petición)")

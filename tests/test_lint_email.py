@@ -2,7 +2,7 @@ from pathlib import Path
 
 import lint_email
 
-CFG = {"min_words": 60, "max_words": 130, "max_whatsapp_words": 65}
+CFG = {"min_words": 70, "max_words": 150, "max_whatsapp_words": 75}
 
 GOOD = """# Borrador de email de contacto: Casa Sa Cala
 
@@ -101,3 +101,36 @@ def test_find_draft_by_path(tmp_path):
     f.write_text(GOOD, encoding="utf-8")
     assert lint_email.find_draft(str(f)) == f
     assert lint_email.main([str(f)]) == 0
+
+
+COMPOSITE = GOOD.replace(
+    "al entrar en vuestra web cuesta darse cuenta de que lo sois: la carta queda escondida, las comidas de grupo apenas se nombran y no hay un botón claro para reservar. Además, se ve una web de hace años.",
+    "y entré en vuestra web: se ve de hace años, cuesta orientarse (hay que buscar dónde está la carta y cómo reservar) y la parte de restaurante apenas se nota.",
+).replace(
+    "Hago webs que se entienden nada más abrirlas: la carta a la vista, reservar en un toque y un diseño actual.",
+    "Hago webs actuales y fáciles de recorrer, con el restaurante y la reserva a la vista desde la primera pantalla.",
+)
+
+
+def test_composite_case_passes():
+    assert "se ve de hace años, cuesta orientarse" in COMPOSITE
+    assert _errors(COMPOSITE) == []
+
+
+def test_playbook_examples_pass_the_lint():
+    """Los ejemplos de playbooks/email-style.md tienen que cumplir sus propias reglas."""
+    import re
+    from pathlib import Path
+    text = (Path(__file__).resolve().parent.parent / "playbooks" / "email-style.md").read_text(encoding="utf-8")
+    examples = re.findall(r"^### [ABC]\..*?(?=^### |^## )", text, re.S | re.M)
+    assert len(examples) == 3
+    for ex in examples:
+        body = "\n".join(l[2:] if l.startswith("> ") else l.lstrip(">") for l in ex.splitlines() if l.startswith(">"))
+        body = body.replace("{{empresa}}", "Casa Sa Cala").replace("{{apellidos}}", "Diez")
+        body = body.replace("[firma y baja como en A]", "Un saludo,\nPablo Diez\nWebs a medida · Ibiza\nhttps://impablo.dev\n\nSi no quieres recibir más mensajes míos, respóndeme \"baja\" y no te escribo más.")
+        subject = re.search(r"Asunto: (.*)", body).group(1)
+        body = body.split("Hola,", 1)[1]
+        draft = (f"## Asuntos\n\n1. {subject}\n2. Boceto de web para Casa Sa Cala\n3. Que os reserven más desde el móvil\n\n"
+                 f"## Cuerpo\n\nHola,{body}\n")
+        errs = [e for e in _errors(draft) if "mínimo" not in e]
+        assert errs == [], (subject, errs)

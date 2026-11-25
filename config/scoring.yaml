@@ -60,8 +60,8 @@ dataforseo:
     depth: 20
 
 outreach:
-    max_words: 130          # cuerpo del email; lo comprueba tools/lint_email.py
-    min_words: 60
-    max_whatsapp_words: 65
+    max_words: 150          # cuerpo del email; lo comprueba tools/lint_email.py
+    min_words: 70           # un solo problema = email corto; no se inventan problemas
+    max_whatsapp_words: 75
     followup_after_days: 7
     max_followups: 1
