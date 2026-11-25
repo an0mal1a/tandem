@@ -1,0 +1,18 @@
+# Secretos
+.env
+.env.local
+
+# Datos de prospectos y pipeline (datos de terceros, no se suben)
+prospects/*
+!prospects/.gitkeep
+pipeline/index.csv
+inbox/*
+!inbox/.gitkeep
+!inbox/urls.example.csv
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+/.claude-flow

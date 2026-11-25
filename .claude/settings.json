@@ -1,0 +1,39 @@
+{
+    "permissions": {
+        "allow": [
+            "Bash(uv run python tools/*)",
+            "Bash(uv run --extra render python tools/*)",
+            "Bash(uv run pytest*)",
+            "Bash(ls:*)",
+            "Bash(git status:*)",
+            "Bash(git diff:*)"
+        ],
+        "deny": [
+            "Read(./.env)",
+            "Read(./.env.local)",
+            "Bash(nmap:*)",
+            "Bash(masscan:*)",
+            "Bash(sqlmap:*)",
+            "Bash(nikto:*)",
+            "Bash(ffuf:*)",
+            "Bash(gobuster:*)",
+            "Bash(dirb:*)",
+            "Bash(wpscan:*)",
+            "Bash(hydra:*)",
+            "Bash(nuclei:*)"
+        ]
+    },
+    "hooks": {
+        "PreToolUse": [
+            {
+                "matcher": "Bash",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/block_active_scanning.py\""
+                    }
+                ]
+            }
+        ]
+    }
+}

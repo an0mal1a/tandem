@@ -1,0 +1,64 @@
+# Puntos que suma cada señal de oportunidad técnica (tools/score.py).
+# Mide cuánto margen de mejora tiene la web, NO si el negocio es buen cliente: eso lo
+# decide el agente con config/profile.md y el contexto del negocio.
+opportunity_rules:
+    no_https: 15
+    not_responsive: 15
+    noindex_home: 15
+    stale_copyright: 10
+    title_issue: 8
+    missing_meta_description: 6
+    h1_issue: 5
+    no_schema: 5
+    no_analytics: 6
+    no_consent_or_legal: 6
+    images_without_alt: 5
+    no_sitemap: 4
+    no_clear_cta: 8
+    old_jquery: 4
+
+# Valoración "¿merece web nueva?" (tools/assess.py). Cada dimensión se puntúa 0-3:
+#   0 sin problema, 1 mejorable, 2 problema claro, 3 grave (frena al negocio).
+# Los pesos suman 100. renewal_score = suma(peso * puntuación / 3).
+renewal:
+    weights:
+        visual_design: 20       # aspecto, época, jerarquía, tipografía, imágenes
+        clarity: 18             # test de los 5 segundos: qué es, para quién, dónde, qué hacer
+        mobile: 14              # adaptación a móvil
+        conversion: 14          # contacto, reserva, llamadas a la acción
+        technology: 12          # obsolescencia técnica y mantenimiento
+        seo_foundation: 6       # estructura SEO básica
+        trust: 6                # reseñas, equipo, dirección, aviso legal
+        content: 5              # actualizado, completo, idiomas
+        performance: 5          # peso y velocidad
+    bands:
+        nueva_min: 55           # >= : web nueva
+        mejorar_min: 30         # >= : rediseño parcial o mejoras; por debajo: mantener
+    # Disparadores que fuerzan "nueva" aunque la media no llegue
+    force_nueva_if:
+        - {dimension: mobile, min: 3}
+        - {dimension: technology, min: 3}
+        - {dimension: visual_design, min: 3}
+
+# Tramos de la puntuación (0-100) para sugerir potencial técnico
+bands:
+    medio_min: 20
+    alto_min: 45
+
+# Cuándo pasar a la fase 2 (cuesta API) y cuánto se puede gastar
+deep_analysis:
+    min_potential: medio          # bajo | medio | alto
+    max_dataforseo_calls_per_prospect: 12
+    max_cost_eur_per_prospect: 1.0
+    max_target_keywords: 6
+
+# Parámetros OBLIGATORIOS en las llamadas a DataForSEO (los defaults son EE. UU./inglés)
+dataforseo:
+    location_code: 2724           # España. Verifica en el endpoint de localizaciones.
+    language_code: es
+    depth: 20
+
+outreach:
+    max_words: 120
+    followup_after_days: 7
+    max_followups: 1
