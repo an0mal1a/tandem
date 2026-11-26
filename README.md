@@ -70,6 +70,65 @@ archivo de `inbox/` y pásalo con `--gbp`.
 Todo lo que se afirma en `analysis.md` lleva etiqueta de evidencia y se comprueba con
 `tools/check_evidence.py` y el agente `evidence-reviewer`.
 
+## Bot de prospección para Ibiza
+
+El bot busca negocios en cinco municipios, comprueba si tienen una web propia y prepara una
+bandeja local de revisión. El piloto cubre clínicas privadas, chárter y excursiones, y gestión de
+villas. Las zonas, categorías y motivos comerciales se editan en [config/ibiza.yaml](config/ibiza.yaml).
+
+### Primer lote
+
+1. Ejecuta `uv sync --extra render` y `uv run --extra render playwright install chromium`.
+2. Si todavía no tienes `.env`, copia `.env.example`. Rellena `DATAFORSEO_USERNAME` con
+   el usuario de la API y `DATAFORSEO_PASSWORD` con su contraseña API.
+3. Ejecuta el lote y abre la bandeja.
+
+```bash
+uv run --env-file .env --extra render python tools/prospecting_bot.py run
+uv run python tools/prospecting_bot.py serve
+```
+
+Entra en <http://127.0.0.1:8765>. **Por revisar** muestra hasta diez casos, ordenados
+por prioridad. **Todos** permite comprobar también los casos con poca evidencia y los
+que conviene mantener. Usa **Me interesa**, **Revisar después** o **Descartar** para
+guardar tu decisión. La bandeja y las capturas están en `pipeline/review/`. El panel responde
+solo en tu equipo y se puede abrir mientras corre un lote.
+
+### Fuentes, límites y evaluación visual
+
+- El descubrimiento utiliza [DataForSEO Business Listings](https://docs.dataforseo.com/v3/business_data/business_listings/search/live/).
+  El lote evalúa hasta 45 negocios y realiza como máximo 45 peticiones a DataForSEO,
+  contando tanto la búsqueda de fichas como la búsqueda orgánica de las webs que faltan.
+  La salida indica las peticiones y el coste que devuelve el proveedor. Puedes reducir el
+  alcance con `--zone Eivissa --sector salud --limit 12 --max-api-calls 10`.
+- **Web propia no localizada** significa que la búsqueda por nombre y localidad no produjo
+  un dominio verificable. **Por verificar** cubre, entre otros, dominios dudosos y páginas
+  que bloquean la lectura. Si una ficha está cerrada temporalmente, la bandeja lo indica.
+- Las capturas y las reglas locales detectan problemas medibles de móvil y señales
+  de antigüedad. Para puntuar también estética, claridad y llamadas a la acción a partir
+  de las capturas, añade a `.env` una `ANTHROPIC_API_KEY` y configura
+  `PROSPECTING_VISION_MODEL` con un [modelo de Claude compatible con imágenes](https://platform.claude.com/docs/en/build-with-claude/vision).
+  Esa opción envía las capturas públicas a Anthropic y se factura aparte.
+- Puedes probar sin DataForSEO con
+  `uv run --extra render python tools/prospecting_bot.py run --csv inbox/urls.csv`.
+  Admite `name,url,gbp` y, si los tienes, `town,sector,address,reviews`.
+  `gbp` debe ser un enlace si quieres abrirlo desde la bandeja.
+  Añade `--search-missing` y carga `.env` si quieres usar la API con ese CSV.
+  Para volver a evaluar casos pendientes, añade `--refresh`.
+
+### Ejecución semanal
+
+Después de revisar el piloto, puedes programar el mismo comando en cron o en el programador
+del equipo donde se vaya a ejecutar. Ejemplo en cron en Linux o WSL, los lunes a las 09:00
+del equipo. Sustituye las dos rutas por las tuyas.
+
+```cron
+0 9 * * 1 cd /ruta/al/proyecto && /ruta/a/uv run --locked --env-file .env --extra render python tools/prospecting_bot.py run >> pipeline/review-lotes.log 2>&1
+```
+
+El bot guarda el punto de continuación de cada búsqueda y conserva tus decisiones al
+volver a encontrar el mismo negocio.
+
 ## Antes de usarlo en serio (revisa esto)
 
 - **Subcomandos de claude-seo**: de su README he podido confirmar `/seo audit`, `/seo page`,

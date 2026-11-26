@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "templates/review.html"
+        ],
+        "createdAt": "2026-11-25T19:11:49.969Z",
+        "reason": "Codex: el analizador estático no resuelve la hoja CSS enlazada mediante Flask url_for. Chromium confirma saltos de 1,41 y 1,28 en móvil y de 1,64 y 1,28 en escritorio."
+      }
+    ]
+  }
+}

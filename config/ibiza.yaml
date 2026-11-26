@@ -1,0 +1,24 @@
+# Un radio por municipio. Si se solapan, la ficha solo se registra una vez.
+zones:
+  Eivissa: "38.9089,1.4324,5"
+  Sant Antoni de Portmany: "38.9807,1.3036,7"
+  Santa Eulària des Riu: "38.9844,1.5341,9"
+  Sant Josep de sa Talaia: "38.9218,1.2942,8"
+  Sant Joan de Labritja: "39.0789,1.5138,8"
+sectors:
+  salud:
+    label: Clínicas privadas
+    categories: [dentist, dental_clinic, physiotherapist]
+    opportunity: Explicar los tratamientos y facilitar que un paciente pida cita.
+  nautica:
+    label: Chárter y excursiones
+    categories: [boat_rental_service, boat_tour_agency]
+    opportunity: Mostrar las embarcaciones o excursiones y facilitar una consulta o reserva directa.
+  villas:
+    label: Gestión de villas
+    categories: [property_management_company, vacation_home_rental_agency]
+    opportunity: Mostrar alojamientos o servicios de gestión y facilitar las consultas directas.
+search:
+  listings_per_query: 8
+  location_code: 2724
+  language_code: es

@@ -114,12 +114,21 @@ def scroll_through(page) -> None:
     page.wait_for_timeout(300)
 
 
-def capture(browser, url: str, viewport: dict, tag: str, out_dir, mobile: bool) -> dict:
+def capture(browser, url: str, viewport: dict, tag: str, out_dir, mobile: bool, *,
+            context_setup=None, fold_only: bool = False) -> dict:
     ctx_args = {"viewport": viewport, "locale": "es-ES", "ignore_https_errors": True}
+    if context_setup:
+        ctx_args.update(service_workers="block", ignore_https_errors=False)
     if mobile:
         ctx_args.update(user_agent=MOBILE_UA, is_mobile=True, has_touch=True, device_scale_factor=2)
     context = browser.new_context(**ctx_args)
-    page = context.new_page()
+    try:
+        if context_setup:
+            context_setup(context)
+        page = context.new_page()
+    except Exception:
+        context.close()
+        raise
     requests: list[dict] = []
     console_errors: list[str] = []
 
@@ -140,23 +149,33 @@ def capture(browser, url: str, viewport: dict, tag: str, out_dir, mobile: bool) 
     result: dict = {"viewport": viewport, "ok": False}
     t0 = time.monotonic()
     try:
-        page.goto(url, wait_until="load", timeout=30000)
+        response = page.goto(url, wait_until="load", timeout=15000 if fold_only else 30000)
+        if fold_only:
+            result["status"] = response.status if response else None
+            result["final_url"] = page.url
+            if not response or not 200 <= response.status < 300:
+                result["error"] = "La navegación no sirvió una página válida."
+                return result
         try:
-            page.wait_for_load_state("networkidle", timeout=8000)
+            page.wait_for_load_state("networkidle", timeout=2500 if fold_only else 8000)
         except Exception:  # noqa: BLE001: webs con polling nunca quedan en reposo
             result["networkidle"] = False
         result["fold_ms"] = int((time.monotonic() - t0) * 1000)
         page.screenshot(path=str(out_dir / f"{tag}-fold.png"))
-        scroll_through(page)
+        if fold_only:
+            result["rendered_html"] = page.content()[:1_000_000]
+        else:
+            scroll_through(page)
         result["probe"] = page.evaluate(PROBE_JS)
-        result["vitals"] = page.evaluate(VITALS_JS)
-        full_h = min(result["probe"]["page_height"], MAX_FULL_HEIGHT)
-        page.screenshot(path=str(out_dir / f"{tag}-full.png"), full_page=True,
-                        clip={"x": 0, "y": 0, "width": result["probe"]["viewport_width"], "height": full_h})
+        if not fold_only:
+            result["vitals"] = page.evaluate(VITALS_JS)
+            full_h = min(result["probe"]["page_height"], MAX_FULL_HEIGHT)
+            page.screenshot(path=str(out_dir / f"{tag}-full.png"), full_page=True,
+                            clip={"x": 0, "y": 0, "width": result["probe"]["viewport_width"], "height": full_h})
+            result["screenshot_truncated"] = result["probe"]["page_height"] > MAX_FULL_HEIGHT
         # sin meta viewport, el móvil pinta la web a ~980 px y la reduce: no está adaptada
         result["scaled_down_desktop_layout"] = bool(mobile and result["probe"]["viewport_width"] > viewport["width"] * 1.15)
         result["ok"] = True
-        result["screenshot_truncated"] = result["probe"]["page_height"] > MAX_FULL_HEIGHT
     except Exception as exc:  # noqa: BLE001
         result["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
     finally:

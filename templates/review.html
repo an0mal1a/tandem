@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ tabs[tab] }} · Prospección Ibiza</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='review.css') }}">
+</head>
+<body>
+  <a class="skip" href="#main">Saltar a la bandeja</a>
+  <header class="masthead">
+    <div class="wrap masthead-inner">
+      <a href="{{ url_for('index') }}" class="brand">Prospección Ibiza</a>
+      <span class="last-lot">{% if summary.last_run %}Última evaluación · <time datetime="{{ summary.last_run }}">{{ summary.last_run[8:10] }}/{{ summary.last_run[5:7] }}/{{ summary.last_run[:4] }}</time>{% else %}Bandeja local{% endif %}</span>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <div class="page-heading">
+      <div>
+        <h1>{{ tabs[tab] }}</h1>
+        <p class="subtitle">
+          {% if tab == 'pending' %}Oportunidades ordenadas para revisar.
+          {% elif tab == 'all' %}Incluye los negocios con señales insuficientes y las webs que conviene mantener.
+          {% else %}Decisiones guardadas en tu bandeja.{% endif %}
+        </p>
+      </div>
+      <dl class="summary">
+        <div><dt>Evaluados</dt><dd>{{ summary.evaluated }}</dd></div>
+        <div><dt>Me interesan</dt><dd>{{ summary.interested }}</dd></div>
+      </dl>
+    </div>
+
+    <nav class="tabs" aria-label="Estado de revisión">
+      {% for key, title in tabs.items() %}
+      <a href="{{ url_for('index', tab=key) }}" {% if key == tab %}aria-current="page"{% endif %}>{{ title }}{% if key == 'pending' %}<span class="count" aria-hidden="true">{{ summary.pending }}</span>{% endif %}</a>
+      {% endfor %}
+    </nav>
+    {% for message in get_flashed_messages() %}
+    <p class="notice" role="status">{{ message }}</p>
+    {% endfor %}
+
+    {% if not cards %}
+    <section class="empty" aria-labelledby="empty-title">
+      {% if not summary.evaluated %}
+      <h2 id="empty-title">La bandeja está vacía</h2>
+      <p>Ejecuta el primer lote desde el proyecto y recarga esta página.</p>
+      <code>uv run --env-file .env --extra render python tools/prospecting_bot.py run</code>
+      {% elif tab == 'pending' %}
+      <h2 id="empty-title">Estás al día</h2>
+      <p>Verás aquí las oportunidades cuando termine el siguiente lote. Puedes consultar ahora <a href="{{ url_for('index', tab='all') }}">todos los negocios evaluados</a>.</p>
+      {% else %}
+      <h2 id="empty-title">Todavía no hay negocios aquí</h2>
+      <p><a href="{{ url_for('index') }}">Volver a las oportunidades por revisar</a></p>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    {% for card in cards %}
+    {% set review = card.review %}
+    {% set business = card.business %}
+    <article class="lead" aria-labelledby="title-{{ card.id }}">
+      <header class="lead-head">
+        <div>
+          <h2 id="title-{{ card.id }}">{{ business.name }}</h2>
+          <p class="metadata">{{ business.town }}{% if card.sector %} · {{ card.sector }}{% endif %}</p>
+        </div>
+        <div class="lead-status">
+          <span class="verdict {{ card.tone }}">{{ card.verdict }}</span>
+          <span class="confidence">Confianza {{ review.confidence }}{% if review.vision_used %} · Revisión visual{% endif %}</span>
+        </div>
+      </header>
+      <div class="lead-body">
+        <div class="findings">
+          <h3>Qué aportaría una web</h3>
+          <p class="opportunity">{{ review.opportunity }}</p>
+          <h3>Evidencias</h3>
+          <ul class="evidence">
+            {% for line in review.evidence %}<li>{{ line }}</li>{% endfor %}
+          </ul>
+          <div class="links">
+            {% if business.listing_url %}<a href="{{ business.listing_url }}" target="_blank" rel="noopener noreferrer">Ficha del negocio<span class="visually-hidden"> (se abre en otra pestaña)</span></a>{% endif %}
+            {% if review.website %}<a href="{{ review.website }}" target="_blank" rel="noopener noreferrer">Abrir enlace{% if review.status in ['redesign', 'improve', 'keep'] %} de la web{% endif %}<span class="visually-hidden"> (se abre en otra pestaña)</span></a>{% endif %}
+            {% if card.captures.desktop %}<a href="{{ card.captures.desktop }}" target="_blank" rel="noopener">Captura de escritorio<span class="visually-hidden"> (se abre en otra pestaña)</span></a>{% endif %}
+          </div>
+        </div>
+        {% if card.captures.mobile %}
+        <figure class="capture">
+          <a href="{{ card.captures.mobile }}" target="_blank" rel="noopener">
+            <img src="{{ card.captures.mobile }}" alt="Vista inicial en móvil de {{ business.name }}" width="390" height="844" loading="lazy">
+            <span>Ampliar captura móvil<span class="visually-hidden"> (se abre en otra pestaña)</span></span>
+          </a>
+        </figure>
+        {% endif %}
+      </div>
+      <form method="post" action="{{ url_for('decision', lead_id=card.id) }}" class="actions" aria-label="Decisión para {{ business.name }}">
+        <input type="hidden" name="token" value="{{ token }}">
+        <input type="hidden" name="tab" value="{{ tab }}">
+        {% if card.decision != 'interested' %}<button class="button primary" name="decision" value="interested">Me interesa</button>{% endif %}
+        {% if card.decision != 'later' %}<button class="button" name="decision" value="later">Revisar después</button>{% endif %}
+        {% if card.decision != 'discarded' %}<button class="button quiet" name="decision" value="discarded">Descartar</button>{% endif %}
+        {% if card.decision != 'pending' %}<button class="button quiet" name="decision" value="pending">Volver a pendientes</button>{% endif %}
+      </form>
+    </article>
+    {% endfor %}
+
+    {% if more or page > 1 %}
+    <nav class="pagination" aria-label="Páginas de resultados">
+      {% if page > 1 %}<a class="button" href="{{ url_for('index', tab=tab, page=page-1) }}">Anterior</a>{% endif %}
+      <span>Página {{ page }}</span>
+      {% if more %}<a class="button" href="{{ url_for('index', tab=tab, page=page+1) }}">Siguiente</a>{% endif %}
+    </nav>
+    {% endif %}
+  </main>
+</body>
+</html>

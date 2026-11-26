@@ -6,6 +6,8 @@
 prospects/*
 !prospects/.gitkeep
 pipeline/index.csv
+pipeline/review/
+pipeline/review-lotes.log
 inbox/*
 !inbox/.gitkeep
 !inbox/urls.example.csv
