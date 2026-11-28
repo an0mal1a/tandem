@@ -501,6 +501,30 @@ class CRM:
             self.log(conn, "enviado", f"{label} enviado a {out['to']}: «{out['subject']}».", thread["lead_id"], thread["id"])
         return out
 
+    def reset_sent(self, slug: str) -> dict:
+        """Deshace un envío de prueba: la conversación vuelve a borrador y se reimporta del fichero de secuencia.
+
+        Borra los mensajes enviados y recibidos de esa conversación, sus eventos de envío y las bajas
+        ligadas a su dirección. No toca nada fuera de esa conversación."""
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT id, lead_id, to_addr, status FROM threads WHERE slug = ? ORDER BY id DESC LIMIT 1",
+                               (slug,)).fetchone()
+        if not row:
+            raise CRMError(f"No hay conversación para «{slug}».")
+        thread_id, lead_id, to_addr = row["id"], row["lead_id"], row["to_addr"]
+        with closing(self.connect()) as conn, conn:
+            sent = conn.execute("SELECT COUNT(*) FROM messages WHERE thread_id = ? AND status = 'sent'", (thread_id,)).fetchone()[0]
+            received = conn.execute("SELECT COUNT(*) FROM messages WHERE thread_id = ? AND direction = 'in'", (thread_id,)).fetchone()[0]
+            conn.execute("DELETE FROM messages WHERE thread_id = ?", (thread_id,))
+            conn.execute("DELETE FROM events WHERE thread_id = ? AND kind IN ('enviado', 'error_envio', 'respuesta', 'rebote', 'baja')",
+                         (thread_id,))
+            bajas = conn.execute("DELETE FROM suppressions WHERE email = ?", ((to_addr or "").lower(),)).rowcount
+            conn.execute("UPDATE threads SET status = 'draft', outcome = '', remind_at = NULL, draft_mtime = 0, updated_at = ? WHERE id = ?",
+                         (common.now_iso(), thread_id))
+            self.log(conn, "reset", f"Envío de prueba deshecho ({sent} enviados, {received} recibidos).", lead_id, thread_id)
+        return {"thread": thread_id, "sent": sent, "received": received, "suppressions": bajas,
+                "reimported": self.sync_draft(lead_id, slug)}
+
     def reply_draft(self, thread_id: int) -> dict | None:
         with closing(self.connect()) as conn:
             row = conn.execute("""SELECT * FROM messages WHERE thread_id = ? AND kind = 'respuesta_manual'

@@ -352,6 +352,22 @@ def sync_command(args, queue: ReviewQueue, settings: dict) -> int:
     return 0
 
 
+def reset_command(args, queue: ReviewQueue, settings: dict) -> int:
+    import shutil
+
+    backup = queue.root / f"queue.backup-antes-reset-{common.now_iso()[:10]}.sqlite3"
+    shutil.copy2(queue.root / "queue.sqlite3", backup)
+    try:
+        out = CRM(queue, settings=settings).reset_sent(args.slug)
+    except crm_module.CRMError as exc:
+        LOG.error("%s", exc)
+        return 1
+    LOG.info("Conversación %s a borrador: %s enviados y %s recibidos borrados, %s bajas quitadas, secuencia %s. Copia: %s",
+             out["thread"], out["sent"], out["received"], out["suppressions"],
+             "reimportada" if out["reimported"] else "SIN reimportar (revisa el fichero de outreach)", backup.name)
+    return 0
+
+
 def thresholds(settings: dict) -> dict:
     rules = settings.get("scoring", {})
     return {"warm": int(rules.get("warm", 60)), "hot": int(rules.get("hot", 80))}
@@ -450,6 +466,8 @@ def main(argv: list[str] | None = None) -> int:
     worker = actions.add_parser("worker", help="Procesa la cola de análisis completos")
     worker.add_argument("--max", type=positive_int, help="Máximo de análisis en esta ejecución")
     actions.add_parser("sync", help="Lee las respuestas del buzón (IMAP)")
+    reset = actions.add_parser("reset-envio", help="Deshace un envío de prueba: la conversación vuelve a borrador")
+    reset.add_argument("slug", help="Slug del prospecto, p. ej. apartamentosdelrey-com")
     serve = actions.add_parser("serve", help="Abre la bandeja en http://127.0.0.1:8765")
     serve.add_argument("--port", type=positive_int, default=8765, help="Puerto local")
     args = parser.parse_args(argv)
@@ -474,6 +492,8 @@ def main(argv: list[str] | None = None) -> int:
             return worker_command(args, queue, settings)
         if args.action == "sync":
             return sync_command(args, queue, settings)
+        if args.action == "reset-envio":
+            return reset_command(args, queue, settings)
         from review_web import create_app
 
         create_app(queue, settings).run(host="127.0.0.1", port=args.port, debug=False, use_reloader=False)

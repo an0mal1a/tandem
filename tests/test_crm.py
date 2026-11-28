@@ -428,3 +428,20 @@ def test_embeds_flag_capture_artifacts():
     assert found == {"items": ["vídeo de Vimeo"], "lazy_images": 2}
     assert "no es un gancho" in reviewer._embeds_line(found)
     assert "no lo des por fallo" in reviewer._embeds_line(None)
+
+
+def test_reset_sent_vuelve_a_borrador(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from review_queue import ReviewQueue
+
+    crm = CRM(ReviewQueue(tmp_path), outreach={})
+    with closing(crm.connect()) as conn, conn:
+        tid = conn.execute("INSERT INTO threads(lead_id, slug, to_addr, status) VALUES ('l1', 's1', 'a@b.es', 'active')").lastrowid
+        conn.execute("INSERT INTO messages(thread_id, direction, step, kind, status, message_id) VALUES (?, 'out', 1, 'secuencia', 'sent', 'x')", (tid,))
+        conn.execute("INSERT INTO suppressions(email, reason) VALUES ('a@b.es', 'baja')")
+    out = crm.reset_sent("s1")
+    assert out["sent"] == 1 and out["suppressions"] == 1
+    with closing(crm.connect()) as conn:
+        assert conn.execute("SELECT status FROM threads WHERE id = ?", (tid,)).fetchone()[0] == "draft"
+        assert conn.execute("SELECT COUNT(*) FROM messages WHERE status = 'sent'").fetchone()[0] == 0
