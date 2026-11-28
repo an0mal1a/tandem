@@ -1,0 +1,331 @@
+"""Análisis completo automático (/analyze en Claude Code o, si lo eliges, en Codex).
+
+Lo lanzan la cola de trabajos (el revisor IA dice «analizar» o pulsas «Analizar a fondo» en la
+bandeja) o, en el modo antiguo, las fichas que superan `autopilot.analyze_min_score`:
+
+1. Escribe lo que DataForSEO devolvió de su ficha de Google en pipeline/review/gbp/<id>.md
+   (dato de herramienta, sirve de evidencia en raw/gbp.md).
+2. Lanza `claude -p "/analyze <url> --gbp <archivo>"` en modo no interactivo y con permisos
+   mínimos: solo escribe en prospects/, solo ejecuta los scripts del repo, puede usar
+   DataForSEO y no tiene acceso libre a la red. Cualquier otra herramienta se deniega.
+3. Recoge el resultado: potencial, veredicto de web, secuencia de emails y coste, e importa la
+   secuencia en la bandeja (tools/crm.py) para revisarla y enviarla con un botón.
+
+Con Codex (`autopilot.model: codex-cli/<modelo>`), `codex exec` sigue los mismos comandos,
+skills y agentes leyéndolos, con estos límites:
+    - Directorio de trabajo prospects/ y sandbox workspace-write: solo escribe ahí, en pipeline/,
+      en .venv y en la caché de uv. Lee el resto del repo y tiene red para los GET pasivos.
+    - .codex/rules/passive.rules prohíbe los escáneres y .codex/hooks.json pasa cada comando por
+      .claude/hooks/block_active_scanning.py (POST, envío de datos, leer .env). Antes de lanzar
+      Codex se comprueba que ese es el único hook del proyecto.
+    - No tiene DataForSEO ni claude-seo: salta la fase 2 y lo anota en Limitaciones.
+
+Nunca envía nada: el análisis solo deja borradores en prospects/<slug>/outreach/.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import subprocess
+from datetime import date
+from pathlib import Path
+
+import common
+from discovery import Business
+from llm import CLI_PROVIDERS, EFFORTS, parse_spec
+
+LOG = logging.getLogger("prospecting")
+
+BASE_TOOLS = [
+    "Read(./**)", "Glob", "Grep", "Skill", "Agent", "Task", "TodoWrite",
+    "Edit(prospects/**)", "Write(prospects/**)", "Edit(./prospects/**)", "Write(./prospects/**)",
+    "Bash(uv run python tools/*)", "Bash(uv run --extra render python tools/*)",
+    "Bash(ls:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)",
+    "mcp__dataforseo",
+]
+# Variables que el análisis no necesita. Las claves de API, en concreto, harían que Claude Code o
+# Codex facturasen por API en vez de usar tu sesión.
+STRIPPED_ENV = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DATAFORSEO_USERNAME", "DATAFORSEO_LOGIN",
+                "DATAFORSEO_PASSWORD", "PROSPECTING_SMTP_PASSWORD", "PROSPECTING_IMAP_PASSWORD")
+# El único hook de proyecto que Codex puede ejecutar sin pedir confianza (se comprueba antes).
+CODEX_HOOK = 'python3 "$(git rev-parse --show-toplevel)/.claude/hooks/block_active_scanning.py"'
+CODEX_RULES = common.ROOT / ".codex" / "rules" / "passive.rules"
+CODEX_HOOKS = common.ROOT / ".codex" / "hooks.json"
+
+
+def gbp_markdown(business: Business, review: dict) -> str:
+    lead = review.get("lead") or {}
+    rows = [
+        ("Nombre", business.name),
+        ("Categoría principal", business.category or (business.category_ids[0] if business.category_ids else "")),
+        ("Otras categorías", ", ".join(business.category_ids[1:])),
+        ("Dirección", business.address or business.town),
+        ("Teléfono", business.phone),
+        ("Web enlazada en la ficha", business.url),
+        ("Valoración", f"{business.rating:.1f} sobre 5" if business.rating else ""),
+        ("Número de reseñas", str(business.reviews)),
+        ("Ficha verificada por el negocio", "sí" if business.claimed else "no"),
+        ("Fotos", str(business.photos) if business.photos else ""),
+        ("Horario", business.hours),
+        ("Estado", "cerrado temporalmente" if business.seasonal else ""),
+        ("Descripción", business.description),
+        ("Enlace a la ficha", business.listing_url),
+    ]
+    lines = [f"# Ficha de Google: {business.name}", "",
+             f"Fuente: DataForSEO Business Listings, leída por el piloto automático el {date.today().isoformat()}.",
+             "Es lo que devolvió la API, sin reseñas individuales.", ""]
+    lines += [f"- {label}: {value}" for label, value in rows if value]
+    if lead:
+        lines += ["", "## Contexto del piloto automático (no es evidencia de la ficha)", "",
+                  f"- Sector del perfil: {lead.get('sector_label') or 'sin sector'} (nivel {lead.get('tier') or '-'})",
+                  f"- Puntuación de prospecto: {lead.get('score', 0)}/100",
+                  f"- Propuesta inicial: {lead.get('pitch') or '-'}"]
+    return "\n".join(lines) + "\n"
+
+
+def engine(settings: dict) -> tuple[str, str, str]:
+    """(proveedor, modelo, razonamiento) del análisis: PROSPECTING_ANALYSIS_* o autopilot.model."""
+    options = settings.get("autopilot") or {}
+    provider = os.environ.get("PROSPECTING_ANALYSIS_PROVIDER", "").strip().lower()
+    model = os.environ.get("PROSPECTING_ANALYSIS_MODEL", "").strip()
+    if not provider and not model:
+        provider, model = parse_spec(str(options.get("model") or ""))
+    provider = provider or "claude-cli"
+    if provider not in CLI_PROVIDERS:
+        raise RuntimeError("El análisis completo se hace con claude-cli o codex-cli (autopilot.model).")
+    effort = (os.environ.get("PROSPECTING_ANALYSIS_EFFORT", "").strip().lower()
+              or str(options.get("effort") or "").strip().lower())
+    if effort and effort not in EFFORTS:
+        raise RuntimeError(f"autopilot.effort debe ser uno de: {', '.join(EFFORTS)}.")
+    return provider, model, effort if provider == "codex-cli" else ""
+
+
+def _shown(path: Path) -> str:
+    try:
+        return path.relative_to(common.ROOT).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def vet_codex_policy() -> None:
+    """Codex solo corre con los bloqueos del repo y sin otros hooks de proyecto."""
+    if not CODEX_RULES.is_file():
+        raise RuntimeError(f"Falta {_shown(CODEX_RULES)}: sin él Codex no bloquea los escáneres.")
+    try:
+        hooks = json.loads(CODEX_HOOKS.read_text(encoding="utf-8")).get("hooks") or {}
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"No se puede leer {_shown(CODEX_HOOKS)}.") from exc
+    commands = [hook.get("command") for groups in hooks.values() for group in groups
+                for hook in group.get("hooks") or []]
+    pre = [hook.get("command") for group in hooks.get("PreToolUse") or [] for hook in group.get("hooks") or []]
+    if commands != [CODEX_HOOK] or pre != [CODEX_HOOK]:
+        raise RuntimeError(f"{_shown(CODEX_HOOKS)} ha cambiado: el análisis con Codex solo "
+                           "admite el hook de observación pasiva del repo. Revísalo antes de seguir.")
+
+
+def codex_command(model: str, effort: str, last_message: Path) -> list[str]:
+    binary = shutil.which("codex")
+    if not binary:
+        raise RuntimeError("No se encuentra el ejecutable codex. Instala Codex o usa claude-cli en autopilot.model.")
+    vet_codex_policy()
+    root = common.ROOT
+    (root / "prospects").mkdir(exist_ok=True)
+    cmd = [binary, "exec", "-C", str(root / "prospects"), "--sandbox", "workspace-write",
+           "-c", "sandbox_workspace_write.network_access=true", "--add-dir", str(root / "pipeline")]
+    uv_cache = Path(os.environ.get("UV_CACHE_DIR") or Path.home() / ".cache" / "uv")
+    for extra in (root / ".venv", uv_cache):
+        if extra.is_dir():
+            cmd += ["--add-dir", str(extra)]
+    # El hook del repo es de proyecto y Codex pide confianza para ejecutarlo: se concede solo a esta
+    # ejecución después de comprobar (vet_codex_policy) que es el único hook del proyecto.
+    cmd += ["--ephemeral", "--dangerously-bypass-hook-trust", "--color", "never", "--json", "-o", str(last_message)]
+    if model:
+        cmd += ["--model", model]
+    if effort:
+        cmd += ["-c", f'model_reasoning_effort="{effort}"']
+    return cmd
+
+
+def command(settings: dict, last_message: Path | None = None) -> list[str]:
+    options = settings.get("autopilot") or {}
+    provider, model, effort = engine(settings)
+    if provider == "codex-cli":
+        return codex_command(model, effort, last_message or common.ROOT / "pipeline" / "review" / "analyses" / "codex.last.md")
+    binary = shutil.which("claude")
+    if not binary:
+        raise RuntimeError("No se encuentra el ejecutable claude. Instala Claude Code o desactiva el análisis automático.")
+    cmd = [binary, "-p", "--output-format", "json", "--permission-mode", "dontAsk", "--no-session-persistence"]
+    if model:
+        cmd += ["--model", model]
+    if options.get("max_budget_usd"):
+        cmd += ["--max-budget-usd", str(options["max_budget_usd"])]
+    tools = BASE_TOOLS + [str(tool) for tool in options.get("extra_allowed_tools") or []]
+    return cmd + ["--allowedTools", ",".join(tools)]
+
+
+def prompt(url: str, gbp: Path | None, review: dict, ai: dict | None = None, contact: dict | None = None,
+           provider: str = "claude-cli") -> str:
+    lead = review.get("lead") or {}
+    arguments = url + (f" --gbp {gbp.relative_to(common.ROOT).as_posix()}" if gbp else "")
+    target = f"/analyze {arguments}"
+    context = ""
+    if ai:
+        context += (f"El revisor IA dijo «{ai.get('decision')}»: {ai.get('summary', '')} "
+                    f"Gancho que vio: {ai.get('angle') or '-'} (compruébalo; no es evidencia).\n")
+    if contact:
+        context += (f"Email de contacto publicado por el negocio: {contact['email']} (encontrado en "
+                    f"{contact.get('source_url') or 'su web'}). Úsalo en «Para:» de la secuencia si lo confirmas.\n")
+    if provider == "codex-cli":
+        return codex_prompt(arguments, lead, context)
+    return (
+        f"{target}\n\n"
+        "Contexto del piloto automático (orientativo, no es evidencia): "
+        f"sector «{lead.get('sector_label') or 'sin sector'}», puntuación {lead.get('score', 0)}/100. "
+        f"Lo que podría ofrecerle: {lead.get('pitch') or '-'}\n"
+        f"{context}"
+        "Si el potencial no es bajo y hay un gancho probado, deja la secuencia completa en "
+        "prospects/<slug>/outreach/secuencia-<fecha>.md con el agente outreach-writer y pasa el lint.\n"
+        "Estás en modo no interactivo: lanza UN comando por llamada de Bash, sin `;`, `&&`, `cd`, variables "
+        "ni `sed -i`; el directorio de trabajo ya es la raíz del repo. Lee y escribe archivos con Read, Edit y "
+        "Write usando rutas relativas (prospects/<slug>/...). No preguntes nada. Si falta algo, anótalo en Limitaciones y "
+        "sigue. Si una herramienta se deniega, sigue sin ella. Nunca envíes ni programes nada."
+    )
+
+
+def codex_prompt(arguments: str, lead: dict, context: str) -> str:
+    root = common.ROOT.as_posix()
+    return (
+        f"Analiza esta empresa: {arguments}\n\n"
+        f"Trabajas en el repo {root} haciendo tú el trabajo que haría Claude Code con sus instrucciones:\n"
+        f"1. Lee {root}/CLAUDE.md: sus reglas duras son obligatorias. Después sigue {root}/.claude/commands/"
+        f"analyze.md tomando como $ARGUMENTS «{arguments}».\n"
+        f"2. Donde diga «skill X», lee {root}/.claude/skills/X/SKILL.md y sigue sus pasos. Donde diga «agente Y», "
+        f"lee {root}/.claude/agents/Y.md y haz tú ese trabajo: no tienes subagentes.\n"
+        f"3. Ejecuta los scripts con {root} como directorio de trabajo: `uv run python tools/<script>.py ...` "
+        "(las capturas, `uv run --extra render python tools/screenshot.py <slug>`). Un comando por llamada.\n"
+        f"4. Solo puedes escribir en {root}/prospects/ (los scripts actualizan además pipeline/). Crea y edita "
+        "los archivos del prospecto con rutas absolutas.\n"
+        "5. No tienes DataForSEO ni claude-seo: no hagas la fase 2 (análisis profundo). Anótalo en Limitaciones "
+        "de analysis.md y sigue con la verificación y la fase 3. Nada de cifras de tráfico, autoridad o "
+        "posiciones: [N/V].\n"
+        "6. Si un comando se bloquea (reglas del repo, hook de observación pasiva, sandbox), no lo intentes "
+        "por otro camino: sigue sin él y anótalo. Nunca abras el archivo de credenciales del repo.\n"
+        "7. No preguntes nada: si falta algo, anótalo en Limitaciones y sigue. Nunca envíes ni programes "
+        "emails ni mensajes.\n\n"
+        "Contexto del piloto automático (orientativo, no es evidencia): "
+        f"sector «{lead.get('sector_label') or 'sin sector'}», puntuación {lead.get('score', 0)}/100. "
+        f"Lo que podría ofrecerle: {lead.get('pitch') or '-'}\n"
+        f"{context}"
+        "Si el potencial no es bajo y hay un gancho probado, deja la secuencia completa en "
+        f"{root}/prospects/<slug>/outreach/secuencia-<fecha>.md siguiendo el agente outreach-writer y comprueba "
+        "que `uv run python tools/lint_email.py <slug>` da OK.\n"
+        "Termina con la respuesta corta del paso 7 de analyze.md."
+    )
+
+
+def codex_output(done: subprocess.CompletedProcess, last_message: Path) -> dict:
+    text = last_message.read_text(encoding="utf-8").strip() if last_message.is_file() else ""
+    if done.returncode or not text:
+        return {"is_error": True, "result": text or (done.stderr or done.stdout or "Codex no respondió")[-1000:]}
+    return {"is_error": False, "result": text}
+
+
+def collect(slug: str, output: dict) -> tuple[str, dict]:
+    base = common.prospect_dir(slug)
+    row = next((r for r in common.read_pipeline() if r["slug"] == slug), {})
+    drafts = sorted(path.name for path in (base / "outreach").glob("*.md")) if (base / "outreach").is_dir() else []
+    result = {
+        "potential": row.get("potential", ""), "renewal": row.get("renewal", ""),
+        "renewal_score": row.get("renewal_score", ""), "seo_difficulty": row.get("seo_difficulty", ""),
+        "pipeline_status": row.get("status", ""), "has_analysis": (base / "analysis.md").is_file(),
+        "drafts": drafts, "cost_usd": output.get("total_cost_usd"),
+        "summary": str(output.get("result") or "")[:4000],
+    }
+    if output.get("is_error"):
+        result["error"] = str(output.get("result") or output.get("subtype") or "Error del análisis")[:1000]
+    return ("done" if result["has_analysis"] and not output.get("is_error") else "failed"), result
+
+
+def analyze_one(queue, lead_id: str, business: Business, review: dict, settings: dict, dry_run: bool = False,
+                ai: dict | None = None, contact: dict | None = None) -> dict:
+    url = review.get("website") or business.url
+    slug = common.slugify(url)
+    base = common.prospect_dir(slug)
+    logs = queue.root / "analyses"
+    if (base / "analysis.md").is_file():
+        status, result = collect(slug, {})
+        result["summary"] = "Ya existía un análisis de este prospecto; no se ha repetido."
+        if not dry_run:
+            queue.start_analysis(lead_id, slug)
+            queue.finish_analysis(lead_id, status, result)
+        return {"slug": slug, "status": status, **result}
+    gbp = None
+    if not (base / "raw" / "gbp.md").exists():
+        gbp = queue.root / "gbp" / f"{lead_id}.md"
+    provider = engine(settings)[0]
+    last_message = logs / f"{lead_id}.last.md"
+    cmd, text = command(settings, last_message), prompt(url, gbp, review, ai, contact, provider)
+    if dry_run:
+        return {"slug": slug, "status": "dry_run", "command": cmd, "prompt": text}
+    if gbp:
+        gbp.parent.mkdir(parents=True, exist_ok=True)
+        gbp.write_text(gbp_markdown(business, review), encoding="utf-8")
+    logs.mkdir(parents=True, exist_ok=True)
+    queue.start_analysis(lead_id, slug)
+    env = {key: value for key, value in os.environ.items() if key not in STRIPPED_ENV}
+    timeout = int((settings.get("autopilot") or {}).get("timeout_minutes") or 30) * 60
+    LOG.info("Análisis completo de %s (%s) con %s...", business.name, slug, provider)
+    try:
+        done = subprocess.run(cmd, input=text, capture_output=True, text=True, cwd=common.ROOT, env=env,
+                              timeout=timeout, check=False)
+        (logs / f"{lead_id}.json").write_text(done.stdout, encoding="utf-8")
+        (logs / f"{lead_id}.log").write_text(done.stderr, encoding="utf-8")
+        if provider == "codex-cli":
+            output = codex_output(done, last_message)
+        else:
+            try:
+                output = json.loads(done.stdout or "{}")
+            except ValueError:
+                output = {"is_error": True, "result": (done.stderr or done.stdout or "Salida no válida")[-1000:]}
+            if done.returncode and not output.get("is_error"):
+                output = {**output, "is_error": True, "result": output.get("result") or done.stderr[-1000:]}
+    except subprocess.TimeoutExpired:
+        output = {"is_error": True, "result": f"El análisis superó {timeout // 60} minutos."}
+    status, result = collect(slug, output)
+    queue.finish_analysis(lead_id, status, result)
+    LOG.info("%s · análisis %s · potencial %s · web %s", business.name,
+             "listo" if status == "done" else "fallido", result["potential"] or "-", result["renewal"] or "-")
+    return {"slug": slug, "status": status, **result}
+
+
+def analyze_hot(queue, settings: dict, limit: int | None = None, dry_run: bool = False) -> list[dict]:
+    options = settings.get("autopilot") or {}
+    limit = limit if limit is not None else int(options.get("max_analyses_per_lot") or 0)
+    if limit < 1:
+        return []
+    if not dry_run:
+        queue.abandon_running()
+    minimum = int(options.get("analyze_min_score") or settings.get("scoring", {}).get("hot", 80))
+    results = []
+    for lead_id, business, review in queue.for_analysis(minimum, limit):
+        results.append(analyze_one(queue, lead_id, business, review, settings, dry_run))
+    return results
+
+
+def analyze_lead(queue, crm, lead_id: str, settings: dict, dry_run: bool = False) -> dict:
+    """Análisis completo de una ficha concreta (cola de trabajos) e importación de la secuencia."""
+    card = queue.card(lead_id)
+    if card is None:
+        raise ValueError("Esa ficha no está evaluada.")
+    business = Business(**{**card["business"], "category_ids": tuple(card["business"].get("category_ids") or ())})
+    review = card["review"]
+    if not (review.get("website") or business.url) or review.get("status") == "no_website":
+        raise ValueError("No tiene web propia que analizar: contacto directo por teléfono o WhatsApp.")
+    if not dry_run and card.get("analysis") and card["analysis"]["status"] != "running":
+        queue.forget_analysis(lead_id)
+    result = analyze_one(queue, lead_id, business, review, settings, dry_run, crm.review(lead_id), crm.best_contact(lead_id))
+    if not dry_run and result["status"] == "done":
+        crm.sync_draft(lead_id, result["slug"])
+    return result

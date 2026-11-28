@@ -1,0 +1,100 @@
+{% extends "crm/_base.html" %}
+{% import "crm/_ui.html" as ui with context %}
+{% block crumbs %}<span>Bandeja</span>{{ ui.icon('chevron', 'crumb-sep') }}<span class="crumb-now" aria-current="page">Hoy</span>{% endblock %}
+{% block main %}
+{% set level_tones = {'urgente': 'rose', 'alta': 'amber', 'media': 'slate', 'baja': 'slate'} %}
+<header class="page-head">
+  <div>
+    <h1>Hoy</h1>
+    <p class="sub">{% if suggestions %}{{ suggestions|length }} {{ 'tarea' if suggestions|length == 1 else 'tareas' }}, de más a menos urgente{% else %}Nada urgente ahora mismo{% endif %}</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('prospectos') }}">{{ ui.icon('users') }}Prospectos</a>
+    <a class="btn primary" href="{{ url_for('enviar') }}">{{ ui.icon('send') }}Para enviar{% if tabs.enviar %} <span class="btn-n num">{{ tabs.enviar }}</span>{% endif %}</a>
+  </div>
+</header>
+
+<section class="kpis" aria-labelledby="kpi-title">
+  <h2 id="kpi-title" class="visually-hidden">Últimos {{ kpis.days }} días</h2>
+  <div class="kpi">
+    <p class="kpi-label">Primeros emails <span>{{ kpis.days }} días</span></p>
+    <p class="kpi-value num">{{ kpis.started }}</p>
+    <p class="kpi-meta">{{ kpis.sent }} emails en total, seguimientos incluidos</p>
+  </div>
+  <div class="kpi">
+    <p class="kpi-label">Respuestas <span>tasa</span></p>
+    <p class="kpi-value num">{{ kpis.replied }}{% if kpis.reply_rate is not none %} <span class="kpi-rate {{ 'is-good' if kpis.reply_rate >= 5 else '' }}">{{ kpis.reply_rate }} %</span>{% endif %}</p>
+    <p class="kpi-meta">{% if kpis.reply_rate is none %}Sin envíos en el periodo{% else %}de {{ kpis.started }} secuencias empezadas{% endif %}</p>
+  </div>
+  <div class="kpi">
+    <p class="kpi-label">Interesados</p>
+    <p class="kpi-value num">{{ kpis.interested }}</p>
+    <p class="kpi-meta">marcados como interesado o ganado</p>
+  </div>
+  <div class="kpi">
+    <p class="kpi-label">Rebotes</p>
+    <p class="kpi-value num">{{ kpis.bounces }}{% if kpis.bounce_rate is not none %} <span class="kpi-rate {{ 'is-bad' if kpis.bounce_rate > 2 else '' }}">{{ kpis.bounce_rate }} %</span>{% endif %}</p>
+    <p class="kpi-meta">por encima del 2 % conviene parar</p>
+  </div>
+  <div class="kpi">
+    <p class="kpi-label">Bajas</p>
+    <p class="kpi-value num">{{ kpis.optouts }}</p>
+    <p class="kpi-meta">ya no reciben nada</p>
+  </div>
+</section>
+
+<div class="columns">
+  <section class="card" aria-labelledby="tareas">
+    <header class="card-head">
+      <h2 id="tareas">Qué toca</h2>
+      <span class="card-meta num">{{ suggestions|length }}</span>
+    </header>
+    {% if not suggestions %}
+    {% call ui.empty('Nada urgente', 'No hay respuestas pendientes ni seguimientos que venzan hoy.', 'check') %}{% endcall %}
+    {% else %}
+    <ul class="tasks">
+      {% for s in suggestions %}
+      <li class="task">
+        {{ ui.chip(s.level|capitalize, level_tones.get(s.level, 'slate')) }}
+        <div class="task-body">
+          <p class="task-title">{{ s.text }}</p>
+          {% if s.detail %}<p class="task-detail">{{ s.detail }}</p>{% endif %}
+        </div>
+        <div class="task-act">
+          {% if s.kind == 'responder' or s.kind == 'recordatorio' %}<a class="btn primary sm" href="{{ url_for('hilo', thread_id=s.thread_id) }}#responder">Responder</a>
+          {% elif s.kind == 'seguimiento' %}<a class="btn primary sm" href="{{ url_for('lead', lead_id=s.lead_id) }}#m{{ s.message_id }}">Revisar y enviar</a>
+          {% elif s.kind == 'enviar' %}<a class="btn primary sm" href="{{ url_for('enviar') }}">Ver borradores</a>
+          {% elif s.stage %}<a class="btn sm" href="{{ url_for('prospectos', etapa=s.stage) }}">Ver lista</a>
+          {% elif s.kind == 'lote' %}<a class="btn sm" href="{{ url_for('lotes') }}">Lotes</a>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+
+  <div class="stack">
+    <section class="card" aria-labelledby="embudo">
+      <header class="card-head">
+        <h2 id="embudo">Embudo</h2>
+        <a class="card-link" href="{{ url_for('prospectos') }}">{{ pipe.total }} en el embudo{{ ui.icon('chevron') }}</a>
+      </header>
+      <div class="card-body">{{ ui.pipeline(pipe) }}</div>
+    </section>
+    <section class="card" aria-labelledby="ultimo-lote">
+      <header class="card-head"><h2 id="ultimo-lote">Último lote de descubrimiento</h2></header>
+      <div class="card-body">
+        {% if last_lot %}
+        <dl class="facts">
+          <div><dt>Terminó</dt><dd class="num">{{ fmt(last_lot.finished_at) or 'en marcha o interrumpido' }}</dd></div>
+          {% if last_lot.summary.reviewed is defined %}<div><dt>Webs escaneadas</dt><dd class="num">{{ last_lot.summary.reviewed }}</dd></div>{% endif %}
+          {% if last_lot.summary.api_cost_usd is defined %}<div><dt>DataForSEO</dt><dd class="num">USD {{ last_lot.summary.api_cost_usd }}</dd></div>{% endif %}
+        </dl>
+        {% else %}<p class="muted">Ninguno registrado. Lánzalo desde <a href="{{ url_for('lotes') }}">Lotes</a> o con el cron.</p>{% endif %}
+      </div>
+    </section>
+    <p class="fine">Se mide la respuesta, no la apertura: no hay seguimiento de aperturas ni de clics.</p>
+  </div>
+</div>
+{% endblock %}

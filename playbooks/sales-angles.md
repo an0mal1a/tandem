@@ -1,69 +1,85 @@
-# Ángulos de venta: del hallazgo a la frase
+# Ángulos de venta: del hecho probado a la frase que no ofende
 
-Cómo convertir lo que sale del análisis en algo que un dueño de negocio entienda y quiera
-resolver. Se usa al escribir el email (`outreach-writer`) y al rellenar `top_reasons` en
-`assessment.json`. Una sola idea principal por email.
+Cómo pasar lo que sale del análisis a una frase que el dueño reconoce en un segundo y que no
+le duele leer. Lo usan `outreach-writer`, el revisor IA (`angle`) y `assessment.json`
+(`top_reasons`). **Una idea principal por email**: la segunda va al email 2.
 
-## Orden de preferencia de ángulos
+Cada ángulo necesita su prueba en `analysis.md` (`[V: ...]`: captura abierta, texto de
+`derived/`, ficha de Google). Sin prueba no hay ángulo.
 
-Elige el primero que sea cierto y esté respaldado en el análisis.
+## Ángulos de web, por orden de preferencia
 
-| # | Ángulo | Cuándo | Frase base (adáptala con su nombre y su caso) |
-|---|--------|--------|------------------------------------------------|
-| 1 | **Una línea de su negocio no se reconoce** | `business_lines` con `visible: no` o `partial` (por ejemplo, tienen restaurante y en la web no se ve) | "En Google sois restaurante, pero al entrar en la web cuesta darse cuenta: la carta queda escondida." |
-| 2 | **La web dice una cosa y Google otra** | `identity_check.match` = `no` o `partial` | "En Google aparecéis como X, pero la web habla de Y: quien llega desde Google no sabe si está en el sitio correcto." |
-| 3 | **No es intuitiva** | `usability` ≥ 2 | "Cuesta encontrar cómo reservar / dónde está la carta: hay que buscarlo." |
-| 4 | **Se ve de hace años** | `visual_design` ≥ 2 | "La web transmite menos calidad que lo que ofrecéis." |
-| 5 | **El móvil** | `mobile` ≥ 2 | "En el móvil se ve la web de escritorio en pequeño / se corta." |
-| 6 | **Sin forma clara de contactar o reservar** | `conversion` ≥ 2 | "No hay un botón claro para reservar o llamar." |
-| 7 | **Falta de idiomas** | clientes de fuera (ficha de Google con reseñas en inglés o alemán) y web en un solo idioma | "Vuestras reseñas son de gente de fuera y la web solo habla español." |
+Elige el primero que sea cierto y esté probado.
 
-Los ángulos 1 y 2 son los más fuertes porque el dueño los comprueba en un segundo y duelen:
-le pagan a Google por ser visible y la web desaprovecha la visita.
+| # | Ángulo | Prueba que hace falta | Frase base (hecho + circunstancia, sin juicio) |
+|---|--------|-----------------------|-----------------------------------------------|
+| W1 | **Una línea de su negocio no aparece** | `business_lines` con `visible: no/partial` | «En Google salís como restaurante, y en la web la carta aparece dentro del menú "Más". Suele pasar cuando la web se hizo antes de abrir el restaurante.» |
+| W2 | **La web y Google cuentan cosas distintas** | `identity_check.match` = `no/partial` | «En Google aparecéis como escuela de vela, y la portada habla sobre todo de alquiler de barcos. Quien llega desde Google puede dudar de si está en el sitio correcto.» |
+| W3 | **Lo importante queda lejos en el móvil** | captura `mobile-fold.png` abierta | «Al abrir la web en el móvil, el teléfono y el botón de reservar quedan debajo de varias fotos.» |
+| W4 | **Cuesta encontrar cómo reservar o pedir precio** | `usability` ≥ 2, `ctas` vacío | «Para reservar hay que ir a Contacto y escribir un mensaje; no hay un botón que lo haga directo.» |
+| W5 | **Restos de plantilla** | `placeholder_text` o texto de ejemplo visto | «En la página de preguntas frecuentes sigue el texto de ejemplo de la plantilla. Es de las cosas que se quedan cuando se monta todo con prisa.» |
+| W6 | **Idiomas que piden sus clientes** | reseñas en otros idiomas + web en uno | «Muchas de vuestras reseñas están en inglés y la web solo en español.» |
+| W7 | **La web transmite menos que el sitio** | `visual_design` ≥ 2 **y** fotos o reseñas que lo demuestren | «Las fotos de vuestra ficha lucen muchísimo más que las de la web.» Compara con lo suyo, nunca digas «anticuada». |
+| W8 | **Sin web propia** | ficha sin web o solo redes | «Os encontré en Google y el enlace lleva a Instagram. Para quien quiere ver la carta y reservar sin abrir la app, una página propia sencilla lo pone fácil.» |
 
-## Cómo decirlo
+W1 y W2 son los más fuertes: el dueño los comprueba en un segundo y entiende que la visita
+que le llega de Google se desaprovecha. W7 es el más delicado: úsalo solo comparando con algo
+suyo que esté mejor.
 
-Regla: describe lo que le pasa a SU cliente, no lo que falla en la web.
+## Software a medida
 
-| No (técnico) | Sí (venta) |
-|--------------|------------|
-| "La home no tiene H1 ni texto, solo imágenes" | "Al entrar solo se ven fotos y no se entiende qué ofrecéis" |
-| "No es responsive" | "En el móvil se ve la web de escritorio en miniatura" |
-| "Las FAQ tienen texto de relleno" | "Las preguntas frecuentes están sin rellenar" |
-| "WordPress 4.9 sin actualizar" | (no se menciona: ya se verá si hay que migrar) |
-| "Sin CTA de reserva" | "No hay un botón claro para reservar" |
-| "Mejoraría vuestro SEO" | "Os encontrarían más clientes" (solo si hay base; mejor no prometer) |
+Para los sectores cuyo `offer` empieza por `software` en `config/ibiza.yaml`, o cuando la web
+está bien (`mantener`) pero se ve un proceso hecho a mano. Hablan de cómo trabajan con SUS
+clientes, no del diseño.
 
-## Qué ofrece Pablo (siempre como resultado)
+| # | Ángulo | Prueba | Frase base | Pregunta (la única) |
+|---|--------|--------|------------|---------------------|
+| S1 | **Socio técnico en marca blanca** | Estudio que NO desarrolla (foto, vídeo, branding, eventos) y ofrece webs o «digital» a clientes | «Hacéis la imagen de muchos negocios de la isla. Cuando un cliente os pide algo que no sale de una plantilla, como reservas o un área privada, suele tocar buscar a alguien.» | «¿Os vendría bien tener a alguien de aquí para esos encargos, con vuestra marca?» |
+| S2 | **Papeles por email** | Asesoría o despacho que pide documentos por email o formulario genérico | «Para mandaros documentos, el camino que se ve en la web es escribir al email general.» | «¿Os enseño un boceto de un área donde cada cliente sube lo suyo y ve cómo va su trámite?» |
+| S3 | **El propietario no está en la isla** | Villas, limpieza o mantenimiento con clientes de fuera | «Trabajáis para propietarios que muchas veces están fuera de Ibiza.» | «¿Os enseño cómo verían cada servicio hecho, con fotos y fecha, sin tener que escribirles?» |
+| S4 | **Reservar exige esperar** | Chárter, coches, escuelas o clínicas que reservan por WhatsApp o formulario | «Para reservar, el camino es escribiros y esperar respuesta.» | «¿Os preparo un boceto de cómo sería reservar y pagar desde la web?» |
+| S5 | **No queda claro para quién trabajáis** | Consultora cuya portada no dice a quién ayuda | «En la portada se ve qué hacéis, pero no a qué tipo de empresa ayudáis.» | Oferta normal: boceto de la portada. |
 
-- "Una web que se entiende en cinco segundos."
-- "La carta (o los servicios) a la vista y reservar o llamar en un toque."
-- "Un diseño actual que haga justicia a lo que ofrecéis."
-- "Hecha a medida por alguien de aquí, que os conoce y está cerca."
+Las agencias de diseño web, desarrollo o marketing digital son **competencia**: no se les
+escribe (lo filtra el revisor IA).
 
-Nada de promesas de ventas ni de posicionamiento ("saldréis los primeros", "+30% reservas").
+## Del hallazgo técnico a la frase de cliente
 
-## El siguiente paso (oferta de entrada)
+| No (técnico o juicio) | Sí (hecho que ve su cliente) |
+|-----------------------|------------------------------|
+| «La web está anticuada» | «Las fotos de la ficha de Google lucen más que las de la web.» |
+| «No es responsive» | «En el móvil la página se ve en pequeño y hay que ampliar para leer.» |
+| «La home no tiene H1, solo imágenes» | «Al entrar solo se ven fotos y cuesta saber qué ofrecéis.» |
+| «Sin CTA de reserva» | «No hay un botón para reservar; hay que ir a Contacto.» |
+| «Las FAQ tienen lorem ipsum» | «En preguntas frecuentes sigue el texto de ejemplo de la plantilla.» |
+| «WordPress 4.9 sin actualizar» | (no se menciona: es técnico y suena a seguridad) |
+| «Estáis perdiendo reservas» | «Quien busca dónde cenar esa noche suele decidir con lo primero que ve.» |
+| «Mejoraría vuestro SEO» | (no se promete: no lo puedes probar) |
 
-Por defecto: **boceto gratis de la página de inicio**. Está definido en `config/profile.md`.
-Es mejor que "mini-informe" o "llamada": el dueño ve su web nueva en vez de leer críticas, y
-con el boceto delante la conversación es sobre precio y plazo, no sobre si lo necesita.
+## Qué tiene preparado Pablo (la oferta de la pregunta)
 
-Alternativa si el negocio es pequeño o muy ocupado: "¿os viene bien que os llame 10 minutos?".
-Solo una de las dos por email.
+Elige una por email, la que mejor encaje con el lector (`playbooks/reader-profiles.md`):
+
+- **Notas**: «He apuntado otras dos cosas que se arreglan rápido. ¿Os las mando?» La más
+  ligera y la que mejor funciona en frío: no compromete a nada y no vende nada todavía.
+- **Boceto**: «¿Os preparo un boceto de cómo quedaría la portada?» Para quien es visual o
+  cuando el cambio es grande (W7, W8).
+- **Vídeo corto**: «Grabé un vídeo de 2 minutos enseñando lo que vi en el móvil. ¿Os lo
+  paso?» Solo si de verdad está grabado.
+
+Nunca una reunión de media hora en el primer email.
 
 ## Reglas de honestidad
 
-- "Os encontré en Google" solo si hay ficha de Google leída (`raw/gbp.md`) o la han
-  mencionado. Si no, "Me topé con vuestra web".
-- Cada observación del email tiene respaldo en `analysis.md`, pero el respaldo no se pone en el
-  cuerpo: va en las notas internas del borrador.
-- Si el análisis dice `mantener` (la web está bien), no se escribe para vender web. Si hay otra
-  necesidad real (reservas, idiomas), se escribe sobre esa y no sobre la web.
-- Si el único hallazgo es de seguridad, no es un email de venta: `/disclose`.
+- «Os encontré en Google» solo si hay ficha leída (`raw/gbp.md`) o el piloto la trae.
+- Todo lo que se dice tiene `[V: ...]` en las notas internas. Las deducciones `[D]` no se
+  presentan como hechos («puede que», «suele»).
+- Web bien hecha (`mantener`): no se vende web. Si hay un proceso de software probado, ángulo S;
+  si no, no se escribe.
+- Si lo único que hay es un fallo de seguridad: no es venta, es `/disclose`.
 
 ## Cuándo enviar
 
-Fuera de su pico de trabajo. Mira en el análisis si hay campaña o temporada en marcha y
-recomienda una fecha (por ejemplo, un restaurante en plena campaña de Navidad responde mejor
-pasado el 7 de enero). Antes de enviar, vuelve a mirar la home por si ha cambiado.
+Martes a jueves por la mañana (la bandeja programa los seguimientos así). Fuera de su pico:
+en plena temporada, un restaurante o un chárter responde peor; anota en las notas internas si
+conviene esperar (por ejemplo, «mejor a partir de octubre»).

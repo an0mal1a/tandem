@@ -42,6 +42,11 @@ Requiere haber hecho antes `fetch.py` y `stack.py` del prospecto (skill `triage`
   formularios, sin banners aceptados.
 - Un problema de nivel 2 o 3 sin evidencia vista no vale. No describas una captura que no
   hayas abierto.
+- Un hueco gris, un icono de archivo roto, una imagen vacía o «loading...» en la captura no
+  prueba nada por sí solo: el navegador de las capturas no reproduce vídeos (Vimeo, YouTube,
+  `<video>`) ni siempre dispara la carga diferida (`data-src`, `loading="lazy"`). Antes de darlo
+  por fallo, búscalo en `raw/` (el recurso no existe, la URL falla o no hay nada que cargar).
+  Si es un vídeo o una carga diferida, no es un fallo y no va al email.
 - Las medidas de `render.json` son de laboratorio: no las cites como Core Web Vitals reales.
 - Tecnología vieja no es un fallo de seguridad. Los hallazgos de seguridad van a la sección 8
   y no se usan como argumento comercial.

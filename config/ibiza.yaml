@@ -1,24 +1,272 @@
-# Un radio por municipio. Si se solapan, la ficha solo se registra una vez.
+# Piloto automático de prospección: a quién buscar, cómo puntuarlo y cuándo analizarlo solo.
+#
+# Lo que vendo: desarrollo de software y webs a medida. Un buen prospecto tiene ticket,
+# procesos que se pueden automatizar (reservas, presupuestos, clientes, propietarios...) y
+# una web que le trae o le hace perder clientes. Un bar de tapas no; una agencia, una
+# consultora, una inmobiliaria o una clínica privada, sí.
+#
+# Las categorías son las de Google tal como las usa DataForSEO (snake_case). Compruébalas
+# gratis antes del primer lote:
+#   uv run --env-file .env python tools/prospecting_bot.py categories --check
+#   uv run --env-file .env python tools/prospecting_bot.py categories --search consult
+
+# Zona de búsqueda: "latitud,longitud,radio_km". Un radio de 24 km desde el centro cubre toda
+# Ibiza; Formentera y lo que caiga fuera de la isla se descarta al leer la ficha.
 zones:
-  Eivissa: "38.9089,1.4324,5"
-  Sant Antoni de Portmany: "38.9807,1.3036,7"
-  Santa Eulària des Riu: "38.9844,1.5341,9"
-  Sant Josep de sa Talaia: "38.9218,1.2942,8"
-  Sant Joan de Labritja: "39.0789,1.5138,8"
+  Ibiza: "38.98,1.43,24"
+
+# Nivel de encaje de cada sector: A encaja de lleno, B encaja, C solo si hay mucha actividad.
+# - categories: categorías de Google que se buscan (máximo 10 por sector).
+# - offer: qué le vendería (web, software o ambos). Con software, una web que está bien no
+#   le quita todo el interés: puede necesitar reservas, panel, CRM o automatizar.
+# - pitch: la propuesta concreta. Sale en la bandeja y se pasa al análisis completo.
+# - reviews_full: reseñas con las que la actividad puntúa al máximo. En negocios B2B
+#   (agencias, consultoras) casi nadie deja reseñas, así que el listón es más bajo.
 sectors:
+  agencias:
+    label: Agencias de marketing y comunicación
+    tier: A
+    categories: [marketing_agency, advertising_agency, public_relations_firm, internet_marketing_service,
+                 marketing_consultant, video_production_service, photography_studio, graphic_designer,
+                 market_researcher]
+    offer: [software, web]
+    reviews_full: 15
+    pitch: Socio técnico en marca blanca para sus clientes y herramientas internas a medida (informes, paneles, automatizaciones).
+  consultoras:
+    label: Consultoras y servicios a empresas
+    tier: A
+    categories: [consultant, business_management_consultant, human_ressource_consulting, financial_consultant,
+                 employment_agency, training_center,
+                 coworking_space, business_center]
+    offer: [software, web]
+    reviews_full: 15
+    pitch: Portal de clientes, automatización de procesos repetitivos y una web que explique qué hacen y para quién.
+  inmobiliarias:
+    label: Inmobiliarias y promotoras
+    tier: A
+    categories: [real_estate_agency, real_estate_agents, real_estate_consultant, real_estate_developer,
+                 real_estate_rental_agency, real_estate_appraiser,
+                 apartment_rental_agency]
+    offer: [web, software]
+    reviews_full: 40
+    pitch: Web con fichas de inmuebles que convierten, captación de propietarios y avisos automáticos de cada contacto.
+  villas:
+    label: Gestión y alquiler de villas
+    tier: A
+    categories: [property_management_company, vacation_home_rental_agency, holiday_apartment_rental,
+                 apartment_rental_agency, cottage_rental, lodging,
+                 short_term_apartment_rental_agency]
+    offer: [web, software]
+    reviews_full: 40
+    pitch: Reservas directas sin comisiones de portales y un panel para propietarios.
+  nautica:
+    label: Chárter, excursiones y brokers náuticos
+    tier: A
+    categories: [boat_rental_service, boat_tour_agency, yacht_broker, yacht_club, boat_dealer, marina,
+                 sailing_club, tour_operator, sightseeing_tour_agency]
+    offer: [web, software]
+    reviews_full: 80
+    pitch: Reserva y pago online con disponibilidad real de la flota y de cada excursión.
+  eventos:
+    label: Eventos y bodas
+    tier: A
+    categories: [event_planner, wedding_planner, event_management_company, wedding_venue, wedding_photographer, event_venue,
+                 banquet_hall, catering_service, party_planner, wedding_service]
+    offer: [web, software]
+    reviews_full: 30
+    pitch: Portfolio que vende el nivel y un gestor de presupuestos, proveedores y clientes.
+  arquitectura:
+    label: Arquitectura, interiorismo y paisajismo
+    tier: A
+    categories: [architect, interior_designer, landscape_designer, landscape_architect, architecture_firm, home_staging_service,
+                 furniture_store, kitchen_remodeler]
+    offer: [web, software]
+    reviews_full: 15
+    pitch: Portfolio de proyectos que transmite el nivel y capta al cliente de fuera.
+  construccion:
+    label: Construcción, reformas y piscinas
+    tier: A
+    categories: [construction_company, general_contractor, home_builder, swimming_pool_contractor, renovation_contractor, roofing_contractor,
+                 electrician, plumber, air_conditioning_contractor, solar_energy_company]
+    offer: [web, software]
+    reviews_full: 25
+    pitch: Web de proyectos que genera confianza y un área de cliente con presupuestos y avance de obra.
   salud:
     label: Clínicas privadas
-    categories: [dentist, dental_clinic, physiotherapist]
-    opportunity: Explicar los tratamientos y facilitar que un paciente pida cita.
-  nautica:
-    label: Chárter y excursiones
-    categories: [boat_rental_service, boat_tour_agency]
-    opportunity: Mostrar las embarcaciones o excursiones y facilitar una consulta o reserva directa.
-  villas:
-    label: Gestión de villas
-    categories: [property_management_company, vacation_home_rental_agency]
-    opportunity: Mostrar alojamientos o servicios de gestión y facilitar las consultas directas.
+    tier: A
+    categories: [dental_clinic, dentist, physiotherapist, medical_clinic,
+                 cosmetic_surgeon, plastic_surgeon, medical_spa, dermatologist, private_hospital,
+                 psychologist]
+    offer: [web, software]
+    reviews_full: 80
+    pitch: Cita online y tratamientos explicados para pacientes locales y extranjeros.
+  legal_fiscal:
+    label: Abogados, asesorías y seguros
+    tier: B
+    categories: [lawyer, law_firm, accounting_firm, accountant, tax_consultant, insurance_agency, insurance_broker, notary_public, accounting_firm, bookkeeping_service]
+    offer: [software, web]
+    reviews_full: 20
+    pitch: Portal de clientes para documentos y trámites y una web que explique cada servicio.
+  escuelas:
+    label: Escuelas y academias
+    tier: B
+    categories: [language_school, driving_school, sailing_school, music_school, dance_school, scuba_instructor, surf_school, yoga_studio, fitness_center, personal_trainer]
+    offer: [web, software]
+    reviews_full: 40
+    pitch: Matrícula y pago online, calendario de clases y avisos automáticos a alumnos.
+  transporte:
+    label: Alquiler de coches y chófer
+    tier: B
+    categories: [car_rental_agency, car_service, limousine_service, airport_shuttle_service, taxi_service,
+                 motorcycle_rental_agency, bicycle_rental_service, scooter_rental_service,
+                 car_dealer]
+    offer: [web, software]
+    reviews_full: 60
+    pitch: Reserva directa con disponibilidad y pago online, sin depender de comparadores.
+  servicios_villas:
+    label: Mantenimiento, limpieza y seguridad de villas
+    tier: B
+    categories: [house_cleaning_service, commercial_cleaning_service, pool_cleaning_service, security_service,
+                 landscaper, personal_concierge_service, moving_company, gardener, pest_control_service]
+    offer: [software, web]
+    reviews_full: 20
+    pitch: Gestor de servicios recurrentes con partes de trabajo y avisos al propietario.
+  alojamiento:
+    # Google no tiene categoría de hotel boutique: las cadenas pierden los puntos de independencia.
+    label: Hoteles pequeños y agroturismos
+    tier: B
+    categories: [hotel, farmstay, bed_and_breakfast, guest_house, resort_hotel, hostel,
+                 inn]
+    offer: [web, software]
+    reviews_full: 80
+    pitch: Reservas directas que compitan con los portales y una web a la altura de la experiencia.
+
+  bienestar:
+    label: Spas, centros de bienestar y retiros
+    tier: B
+    categories: [spa, day_spa, wellness_center, health_spa, massage_therapist, beauty_salon,
+                 yoga_studio, pilates_studio, wellness_hotel, holistic_medicine_practitioner]
+    offer: [web, software]
+    reviews_full: 60
+    pitch: Reserva de tratamientos y bonos online con pago, y una web a la altura del servicio.
+  turismo_activo:
+    label: Turismo activo, agencias de viaje y experiencias
+    tier: B
+    categories: [travel_agency, tour_operator, sightseeing_tour_agency, water_sports_equipment_rental_service, diving_center, adventure_sports_center, tourist_attraction]
+    offer: [web, software]
+    reviews_full: 100
+    pitch: Reserva y pago online de cada actividad con disponibilidad real y avisos al cliente.
+  comercio_lujo:
+    label: Comercio de ticket alto
+    tier: C
+    categories: [jewelry_store, art_gallery, furniture_store, antique_store,
+                 boutique, motorcycle_dealer, car_dealer, lighting_store]
+    offer: [web]
+    reviews_full: 60
+    pitch: Tienda online o catálogo que venda a quien no puede pasar por el local.
+
+# Puntos por nivel de sector (sobre 35).
+tiers: {A: 35, B: 24, C: 12}
+
+# Categorías principales que descartan una ficha aunque salga en una búsqueda (por ejemplo,
+# un bar de tapas que también se anuncia como espacio para eventos). Admite comodines.
+exclude_categories:
+  - restaurant
+  - "*_restaurant"
+  - bar
+  - "*_bar"
+  - pub
+  - cafe
+  - coffee_shop
+  - bakery
+  - ice_cream_shop
+  - night_club
+  - supermarket
+  - grocery_store
+  - convenience_store
+  - tobacco_shop
+  - hair_salon
+  - barber_shop
+  - nail_salon
+  - gas_station
+  - atm
+  - bank
+  - pharmacy
+  - church
+  - city_government_office
+  - local_government_office
+  # Competencia directa
+  - website_designer
+  - software_company
+  - web_hosting_company
+
+# Categorías que, aunque sean secundarias, indican que el negocio hace webs o software él mismo
+# (competencia). No se descarta: resta 15 puntos de sector y se avisa al revisor IA.
+competitor_categories:
+  - website_designer
+  - software_company
+  - web_hosting_company
+  - computer_consultant
+  - internet_service_provider
+  - "*_software_*"
+
+# Puntuación del prospecto (0-100) = sector (35) + actividad (25) + hueco digital (30) + contacto (10).
+#   hot  >= 80 · warm >= 60 · por debajo: frío.
+#   Desde reviewer.min_score, el revisor IA decide si merece el análisis completo.
+# Antes de revisar la web se calcula el máximo que podría sacar. Si ni con la peor web
+# llegaría a warm, no se revisa: así no se gasta en negocios que no encajan.
+scoring:
+  hot: 80
+  warm: 60
+  # Una cadena: el mismo nombre aparece en varias fichas. Decide la central, no el local.
+  chain_min_listings: 3
+
+# Revisor IA (barato): mira la ficha, el dossier de la portada y las capturas, y decide si
+# merece el análisis completo. Criterios en playbooks/reviewer.md. Modelo en .env
+# (PROSPECTING_REVIEWER_PROVIDER/MODEL); sin configurar usa Claude Code con haiku (tu sesión).
+vision:
+  # Valoración visual de las capturas durante el escaneo (optativa), como «proveedor/modelo»:
+  # claude-cli/haiku o codex-cli/gpt-6-luna (tu sesión, sin clave), anthropic/... u openai/...
+  # (por API). Vacío = sin valoración visual. PROSPECTING_VISION_PROVIDER/MODEL mandan sobre esto.
+  model: ""
+
+reviewer:
+  # Modelo del revisor (proveedor/modelo). PROSPECTING_REVIEWER_PROVIDER/MODEL en .env manda
+  # sobre esto. Calibrado el 28/11/2026 contra 17 decisiones a mano: claude-cli/haiku acertó
+  # 15/17 con ganchos concretos; openai/gpt-4o-mini 13/17 y con ganchos genéricos.
+  # claude-cli usa tu sesión de Claude Code (sin clave de API). Compara con:
+  #   prospecting_bot.py review --calibrar --modelo openai/gpt-4o-mini
+  model: claude-cli/haiku
+  min_score: 85            # puntuación por reglas desde la que se revisa (0 = todo lo que encaja)
+  max_per_lot: 40          # revisiones por lote
+  workers: 3               # revisiones en paralelo
+  auto_analyze: true       # si dice «analizar», se encola el análisis completo
+  max_auto_analyses_per_day: 4
+
+# Análisis completo (/analyze con Claude Code en modo no interactivo). Lo lanzan el revisor IA
+# (si dice «analizar») o tú desde la bandeja con «Analizar a fondo».
+# Usa tu sesión de Claude Code y, si el potencial sale medio o alto, el presupuesto de
+# DataForSEO de deep_analysis en config/scoring.yaml. Nunca envía emails: solo deja borradores.
+autopilot:
+  analyze_min_score: 80    # solo para «analyze» sin revisor (modo antiguo)
+  max_analyses_per_lot: 3
+  timeout_minutes: 30
+  # Tope en USD por análisis. Déjalo en 0 si usas una suscripción de Claude: Claude Code
+  # calcula un coste teórico y cortaría análisis que no te cuestan nada extra.
+  max_budget_usd: 0
+  # Quién hace el análisis completo, como «proveedor/modelo»:
+  #   claude-cli/opus (o vacío: el modelo por defecto de tu Claude Code). Hace las 3 fases.
+  #   codex-cli/gpt-6.2-sol (o codex-cli: el modelo por defecto de tu Codex). Sigue los mismos
+  #   comandos y skills leyéndolos, con los mismos bloqueos (.codex/rules y el hook del repo) y
+  #   solo escribe en prospects/ y pipeline/. No tiene DataForSEO ni claude-seo: salta la fase 2.
+  # PROSPECTING_ANALYSIS_PROVIDER/MODEL/EFFORT mandan sobre esto.
+  model: ""
+  effort: medium           # solo codex-cli: minimal|low|medium|high|xhigh
+  # Herramientas extra que el análisis puede usar sin preguntar (por ejemplo, los scripts de
+  # claude-seo). Lo que no esté permitido se deniega y el análisis lo anota como limitación.
+  extra_allowed_tools: []
+
 search:
-  listings_per_query: 8
+  listings_per_query: 100
   location_code: 2724
   language_code: es

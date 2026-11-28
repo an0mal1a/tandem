@@ -1,47 +1,47 @@
-# Borrador de email de contacto: {{nombre}}
+# Secuencia de contacto: {{empresa}}
 
-Para: {{destinatario}}
-Estado: BORRADOR (no enviado)
-Ángulo: {{angulo_de_playbooks/sales-angles.md}}
+Para: {{email publicado por el negocio, o vacío}}
+Ángulo: {{el hecho principal en una línea, p. ej. «la carta no se ve en el móvil»}}
+Lector: {{perfil de playbooks/reader-profiles.md}}
 
-## Asuntos (elige uno)
+## Email 1 · día 0
+Asuntos:
+1. {{1-5 palabras, minúscula, algo suyo}}
+2. {{...}}
+3. {{...}}
 
-1. {{asunto_1}}
-2. {{asunto_2}}
-3. {{asunto_3}}
+Cuerpo:
+Hola, equipo de {{empresa}}:
 
-## Cuerpo (esto es lo único que se envía)
+{{Una frase con algo bueno y verdadero de su negocio (reseñas, años, una foto). Opcional.}}
+{{El hecho, en lenguaje de su cliente y con el lugar exacto. La circunstancia, no la culpa.}}
+{{Por qué importa, sin cifras ni dramas.}}
 
-Hola, equipo de {{nombre}}:
+{{Lo que tienes preparado + UNA pregunta de sí o no.}}
 
-{{lo_que_he_visto_con_su_nombre_en_lenguaje_de_cliente}}
+## Email 2 · día 4
+Cuerpo:
+Hola de nuevo:
 
-{{lo_que_les_cuesta_en_una_frase}}
+{{Algo nuevo y útil: el segundo hallazgo probado, ya resuelto en una frase. Se entiende sin
+haber leído el email 1.}}
 
-{{lo_que_hago_yo_como_resultado}} {{una_sola_pregunta_con_la_oferta_de_entrada}}
+## Email 3 · día 11 · cierre
+Cuerpo:
+Hola:
 
-Un saludo,
-{{firma}}
+{{Despedida de verdad: es el último, puerta abierta, sin presión.}}
 
-{{linea_de_baja}}
-
-## Versión WhatsApp (opcional, 40-60 palabras)
-
-{{whatsapp}}
+## WhatsApp (opcional)
+{{20-60 palabras, sin enlaces, una pregunta. Solo si el negocio publica un WhatsApp de empresa.}}
 
 ---
+## Notas internas (no se envían)
 
-## Notas internas (NO copiar al enviar)
+- «{{frase del email}}» -> [V: {{ruta de raw/ o derived/}} "{{cita}}"]
+- «{{frase del email}}» -> [V: ...]
+- Por qué este ángulo y este lector: ...
+- Cuándo enviarlo: ...
+- Qué NO se ha dicho a propósito (y por qué): ...
 
-### Respaldo de cada observación
-
-- "{{frase_del_cuerpo}}" → [V: ruta "cita"] / [D] (por qué)
-
-### Cuándo enviarlo
-
-{{recomendacion_de_fecha_y_motivo}}. Antes de enviar, volver a mirar la web por si ha cambiado.
-
-### Qué comprobar antes de enviar
-
-- Nombre del destinatario o del equipo: {{revisar}}
-- Que la oferta de entrada de `config/profile.md` sigue vigente: {{revisar}}
+(Sin firma ni línea de baja en los cuerpos: las añade la bandeja desde config/outreach.yaml.)

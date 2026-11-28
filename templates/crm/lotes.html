@@ -1,0 +1,103 @@
+{% extends "crm/_base.html" %}
+{% import "crm/_ui.html" as ui with context %}
+{% block crumbs %}<span>Prospección</span>{{ ui.icon('chevron', 'crumb-sep') }}<span class="crumb-now" aria-current="page">Lotes</span>{% endblock %}
+{% block main %}
+{% set job_labels = {'queued': 'En cola', 'running': 'Analizando', 'done': 'Listo', 'failed': 'Falló'} %}
+{% set job_tones = {'queued': 'slate', 'running': 'violet', 'done': 'emerald', 'failed': 'rose'} %}
+<header class="page-head">
+  <div>
+    <h1>Lotes, cola y correo</h1>
+    <p class="sub">Los procesos se lanzan en segundo plano; el registro queda en <span class="mono">pipeline/review/bandeja-procesos.log</span>. Para que corra solo, mira el cron del README.</p>
+  </div>
+</header>
+
+<section class="launchers" aria-label="Lanzar procesos">
+  <form method="post" action="{{ url_for('lanzar') }}" class="launcher">
+    <input type="hidden" name="token" value="{{ token }}">
+    <p class="launcher-title">{{ ui.icon('search') }}Buscar negocios nuevos</p>
+    <p class="launcher-text">Descubre fichas en Ibiza, escanea sus webs y puntúa. Usa DataForSEO con los topes de config/ibiza.yaml.</p>
+    <button class="btn primary sm" name="tipo" value="lote">Lanzar lote</button>
+  </form>
+  <form method="post" action="{{ url_for('lanzar') }}" class="launcher">
+    <input type="hidden" name="token" value="{{ token }}">
+    <p class="launcher-title">{{ ui.icon('sparkles') }}Revisor IA</p>
+    <p class="launcher-text">Pasa el revisor a lo pendiente que llega a {{ thresholds.review }} puntos y encola lo aprobado.</p>
+    <button class="btn sm" name="tipo" value="revisor">Pasar el revisor</button>
+  </form>
+  <form method="post" action="{{ url_for('lanzar') }}" class="launcher">
+    <input type="hidden" name="token" value="{{ token }}">
+    <p class="launcher-title">{{ ui.icon('play') }}Cola de análisis</p>
+    <p class="launcher-text">Procesa los análisis completos en cola, con el tope diario de la configuración.</p>
+    <button class="btn sm" name="tipo" value="cola">Procesar la cola</button>
+  </form>
+  <form method="post" action="{{ url_for('sincronizar') }}" class="launcher">
+    <input type="hidden" name="token" value="{{ token }}">
+    <p class="launcher-title">{{ ui.icon('refresh') }}Leer el correo</p>
+    <p class="launcher-text">{% if can_sync %}Trae respuestas, bajas y rebotes por IMAP.{% if sync %} Última lectura: <span class="num">{{ fmt(sync) }}</span>.{% endif %}{% else %}Configura PROSPECTING_IMAP_* para leer las respuestas.{% endif %}</p>
+    <button class="btn sm" {% if not can_sync %}disabled{% endif %}>Leer respuestas</button>
+  </form>
+</section>
+
+<section class="card" aria-labelledby="modelos">
+  <header class="card-head"><h2 id="modelos">{{ ui.icon('cpu') }}Modelos</h2><span class="card-meta">«proveedor/modelo» en la configuración; las variables PROSPECTING_&lt;PAPEL&gt;_* mandan sobre ella</span></header>
+  <table class="table flush">
+    <thead><tr><th scope="col" class="col-name">Papel</th><th scope="col">Proveedor y modelo</th><th scope="col">Razonamiento</th><th scope="col">Se configura en</th></tr></thead>
+    <tbody>
+      {% for title, what, where, m in models %}
+      <tr>
+        <td class="col-name"><span class="row-name">{{ title }}</span><span class="cell-sub">{{ what }}</span></td>
+        <td>{% if m.provider %}<span class="mono">{{ m.provider }}/{{ m.model or 'predeterminado' }}</span>{% if not m.valid %} {{ ui.chip('Proveedor no válido', 'rose') }}<span class="cell-sub bad-text">Usa claude-cli, codex-cli, anthropic u openai</span>{% endif %}<span class="cell-sub">desde {{ m.origin }}</span>{% else %}{{ ui.chip('Desactivado', 'slate') }}{% endif %}</td>
+        <td>{% if m.effort %}<span class="mono">{{ m.effort }}</span>{% else %}<span class="faint">—</span>{% endif %}</td>
+        <td><span class="mono muted">{{ where }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card" aria-labelledby="cola">
+  <header class="card-head"><h2 id="cola">Cola de análisis completos</h2><span class="card-meta num">{{ jobs|selectattr('status', 'in', ['queued', 'running'])|list|length }} pendientes</span></header>
+  {% if jobs %}
+  <table class="table flush">
+    <thead><tr><th scope="col" class="col-name">Negocio</th><th scope="col">Estado</th><th scope="col">Origen</th><th scope="col">Encolado</th><th scope="col">Terminado</th></tr></thead>
+    <tbody>
+      {% for j in jobs %}
+      <tr>
+        <td class="col-name"><a class="row-link" href="{{ url_for('lead', lead_id=j.lead_id) }}">{{ j.name }}</a>{% if j.error %}<span class="cell-sub bad-text">{{ j.error }}</span>{% endif %}</td>
+        <td>{{ ui.chip(job_labels[j.status], job_tones[j.status]) }}</td>
+        <td>{{ j.origin }}</td>
+        <td class="nowrap num muted">{{ fmt(j.created_at) }}</td>
+        <td class="nowrap num muted">{{ fmt(j.finished_at) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="card-body muted">Vacía.</p>{% endif %}
+</section>
+
+<section class="card" aria-labelledby="lotes-bot">
+  <header class="card-head"><h2 id="lotes-bot">Lotes del bot</h2></header>
+  {% if runs %}
+  <table class="table flush">
+    <thead><tr><th scope="col">Tipo</th><th scope="col">Inicio</th><th scope="col">Fin</th><th scope="col">Resumen</th></tr></thead>
+    <tbody>
+      {% for r in runs %}
+      <tr>
+        <td class="nowrap"><span class="row-name">{{ r.kind }}</span></td>
+        <td class="nowrap num muted">{{ fmt(r.started_at) }}</td>
+        <td class="nowrap num muted">{{ fmt(r.finished_at) if r.finished_at else 'en marcha o interrumpido' }}</td>
+        <td class="wrap"><span class="kv-list">{% for k, v in r.summary.items() %}<span><span class="muted">{{ k }}</span> <span class="num">{{ v }}</span></span>{% endfor %}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="card-body muted">Aún no hay lotes registrados.</p>{% endif %}
+</section>
+
+<section class="card" aria-labelledby="eventos">
+  <header class="card-head"><h2 id="eventos">{{ ui.icon('history') }}Últimos eventos</h2></header>
+  <ol class="log">
+    {% for e in events %}<li><time class="num">{{ fmt(e.at) }}</time><span class="log-kind">{{ e.kind }}</span><span class="log-detail">{% if e.lead_id %}<a href="{{ url_for('lead', lead_id=e.lead_id) }}">ficha</a> · {% endif %}{{ e.detail }}</span></li>{% else %}<li class="muted">Sin eventos.</li>{% endfor %}
+  </ol>
+</section>
+{% endblock %}

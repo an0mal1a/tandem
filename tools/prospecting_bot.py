@@ -1,7 +1,25 @@
-"""Ejecuta un lote de prospección o abre la bandeja local."""
+"""Piloto automático de prospección: descubre, filtra, puntúa, revisa con IA, analiza y sigue.
+
+    run         lote completo: descubre fichas, descarta lo que no encaja, escanea la web del
+                resto (web propia o red social, email de contacto, capturas), puntúa de 0 a 100,
+                pasa el revisor IA a lo que supera reviewer.min_score y analiza a fondo lo que
+                el revisor aprueba (deja la secuencia de emails como borrador)
+    review      revisor IA sobre lo ya puntuado (relee la portada si hace falta)
+    rescore     recalcula la puntuación por reglas de lo ya evaluado (sin red)
+    worker      procesa la cola de análisis completos
+    analyze     encola y analiza una ficha (--lead ID) o simula el modo antiguo (--dry-run)
+    sync        lee las respuestas del buzón (IMAP) y para las secuencias que corresponda
+    categories  comprueba gratis que las categorías de config/ibiza.yaml existen
+    serve       abre la bandeja en http://127.0.0.1:8765
+
+Nada de esto envía emails: solo se envían desde la bandeja, con el botón «Enviar».
+"""
 from __future__ import annotations
 
 import argparse
+import difflib
+import json
+import os
 import logging
 import sqlite3
 from contextlib import ExitStack, closing, contextmanager
@@ -10,10 +28,19 @@ from pathlib import Path
 
 import httpx
 
+import autopilot
 import common
+import contacts
+import crm as crm_module
 import fetch
+import lead_score
+import reviewer as ai_reviewer
 import screenshot
-from discovery import BudgetReached, DataForSEO, ProviderError, csv_businesses, load_settings
+from discovery import (BudgetReached, CategoryCache, DataForSEO, ProviderError, csv_businesses, load_settings,
+                       unknown_categories, words)
+from crm import CRM
+from llm import LLM, LLMError, parse_spec
+from mailer import MailConfig, MailError
 from review_queue import ReviewQueue
 from site_review import SiteReviewer, Vision
 
@@ -33,13 +60,32 @@ def worker_lock(root: Path):
         yield
 
 
-def discover(queue: ReviewQueue, provider: DataForSEO, settings: dict, zones: list[str], sectors: list[str]) -> int:
+def checked_categories(queue: ReviewQueue, provider: DataForSEO | None, settings: dict) -> dict[str, list[str]]:
+    """Categorías por sector que DataForSEO reconoce. Las desconocidas se avisan y no se buscan."""
+    cache = CategoryCache(queue.root / "categories.json")
+    try:
+        known = cache.load(provider)
+    except ProviderError as exc:
+        LOG.warning("No se pudieron comprobar las categorías (%s). Se buscan todas.", exc)
+        known = {}
+    missing = unknown_categories(settings, known)
+    for sector, bad in missing.items():
+        LOG.warning("Sector %s: DataForSEO no reconoce %s. Revisa config/ibiza.yaml con «categories --check».",
+                    sector, ", ".join(bad))
+    return {key: [c for c in sector["categories"] if c not in missing.get(key, [])]
+            for key, sector in settings["sectors"].items()}
+
+
+def discover(queue: ReviewQueue, provider: DataForSEO, settings: dict, zones: list[str], sectors: list[str],
+             categories_by_sector: dict[str, list[str]] | None = None) -> int:
     queries = successes = 0
     limit = settings["search"]["listings_per_query"]
     for zone in zones:
         coordinates = settings["zones"][zone]
         for sector in sectors:
-            categories = settings["sectors"][sector]["categories"]
+            categories = (categories_by_sector or {}).get(sector, settings["sectors"][sector]["categories"])
+            if not categories:
+                continue
             query = f'{zone}/{coordinates}/{sector}/{",".join(categories)}/{limit}'
             try:
                 businesses, offset = provider.discover(zone, coordinates, sector, categories, limit, queue.offset(query))
@@ -76,12 +122,59 @@ def browser_for(resources: ExitStack, enabled: bool):
     return browser
 
 
+def save_contacts(crm: CRM | None, lead_id: str, review: dict) -> None:
+    found = (review.get("scan") or {}).get("emails") or []
+    if crm is None or not found:
+        return
+    domains = {item["email"].partition("@")[2] for item in found}
+    crm.save_contacts(lead_id, found, {domain: contacts.mx_ok(domain) for domain in domains})
+
+
+def evaluate(queue: ReviewQueue, reviewer: SiteReviewer, provider: DataForSEO | None, settings: dict,
+             source: str, limit: int, refresh: bool, crm: CRM | None = None) -> dict:
+    """Embudo: descarta sin descargar lo que no encaja, revisa la web del resto y puntúa."""
+    counts = {"skipped": 0, "reviewed": 0, "hot": 0, "warm": 0}
+    names = queue.name_counts()
+    chain_min = settings.get("scoring", {}).get("chain_min_listings", 3)
+    for lead_id, business in queue.unassessed(None, refresh, source):
+        chain = names[words(business.name)] >= chain_min
+        pre = lead_score.prescreen(business, settings, chain)
+        if pre["skip_reason"]:
+            queue.assess(lead_id, lead_score.skipped(pre))
+            counts["skipped"] += 1
+            continue
+        if counts["reviewed"] >= limit:
+            continue
+        try:
+            review = asdict(reviewer.review(lead_id, business, provider, settings))
+        except Exception as exc:  # noqa: BLE001: una ficha rara no debe tumbar el lote entero
+            LOG.warning("%s · no se pudo revisar (%s: %s). Queda pendiente para el próximo lote.",
+                        business.name, type(exc).__name__, str(exc)[:120])
+            counts["failed"] = counts.get("failed", 0) + 1
+            if reviewer.browser is not None and not reviewer.browser.is_connected():
+                LOG.error("Chromium se ha cerrado: paro el lote. Relánzalo para seguir con las pendientes.")
+                break
+            continue
+        lead = lead_score.score(business, review, settings, chain)
+        review.update(lead=lead, priority=lead["score"], opportunity=lead["pitch"] or review["opportunity"])
+        queue.assess(lead_id, review)
+        counts["reviewed"] += 1
+        counts[lead["band"]] = counts.get(lead["band"], 0) + 1
+        LOG.info("%s · %s · %s/100 (%s)", business.name, review["status"], lead["score"], lead["band"])
+    return counts
+
+
 def run_lot(args, queue: ReviewQueue, settings: dict) -> int:
     zones = args.zone or list(settings["zones"])
     sectors = args.sector or list(settings["sectors"])
     if set(zones) - settings["zones"].keys() or set(sectors) - settings["sectors"].keys():
-        raise ValueError("Municipio o sector desconocido. Consulta config/ibiza.yaml.")
-    vision = Vision.from_env() if not args.no_browser else None
+        raise ValueError("Zona o sector desconocido. Consulta config/ibiza.yaml.")
+    vision = Vision.from_env(str((settings.get("vision") or {}).get("model") or "")) if not args.no_browser else None
+    if vision:
+        LOG.info("Valoración visual de las capturas: %s", vision.label)
+    crm = CRM(queue, settings=settings)
+    run_id = crm.start_run("lote")
+    summary_out: dict = {}
     with worker_lock(queue.root), ExitStack() as resources:
         provider = None
         if not args.csv or args.search_missing:
@@ -98,17 +191,216 @@ def run_lot(args, queue: ReviewQueue, settings: dict) -> int:
         if args.csv:
             queue.add(list(csv_businesses(args.csv, settings)))
         else:
-            failures = discover(queue, provider, settings, zones, sectors)
-        candidates = queue.unassessed(args.limit, args.refresh, source)
-        for lead_id, business in candidates:
-            review = reviewer.review(lead_id, business, provider, settings)
-            queue.assess(lead_id, asdict(review))
-            LOG.info("%s · %s · %s", business.name, review.status, review.priority)
-        LOG.info("%s negocios evaluados en este lote. %s candidatos en la bandeja.",
-                 len(candidates), queue.summary()["pending"])
+            categories = checked_categories(queue, provider, settings)
+            failures = discover(queue, provider, settings, zones, sectors, categories)
+        counts = evaluate(queue, reviewer, provider, settings, source, args.limit, args.refresh, crm)
+        summary = queue.summary(**thresholds(settings))
+        LOG.info("Lote: %s webs revisadas, %s fichas fuera de perfil, %s calientes y %s templadas nuevas. "
+                 "%s por revisar en la bandeja.", counts["reviewed"], counts["skipped"], counts.get("hot", 0),
+                 counts.get("warm", 0), summary["pending"])
+        summary_out.update(counts)
         if provider:
             LOG.info("DataForSEO: %s peticiones, USD %.4f informados por la API.", provider.calls, provider.cost)
-        return 1 if failures else 0
+            summary_out.update(api_calls=provider.calls, api_cost_usd=round(provider.cost, 4))
+        if not args.no_review:
+            results = review_stage(queue, crm, settings, client, enqueue=not args.no_analyze)
+            summary_out["ai"] = {d: sum(1 for r in results if r["decision"] == d)
+                                 for d in ("analizar", "descartar", "dudoso", "error")}
+        resources.close()
+        if not args.no_analyze:
+            done = work_jobs(queue, crm, settings)
+            failures += sum(1 for r in done if r["status"] == "failed")
+            summary_out["analyses"] = len(done)
+    crm.finish_run(run_id, summary_out)
+    return 1 if failures else 0
+
+
+def review_stage(queue: ReviewQueue, crm: CRM, settings: dict, client: httpx.Client, ids: list[str] | None = None,
+                 limit: int | None = None, min_score: int | None = None, enqueue: bool = True,
+                 model: str = "", save: bool = True) -> list[dict]:
+    try:
+        if model:  # --modelo manda sobre las variables de entorno y sobre la configuración
+            provider, name = parse_spec(model)
+            os.environ["PROSPECTING_REVIEWER_PROVIDER"] = provider
+            os.environ["PROSPECTING_REVIEWER_MODEL"] = name
+        llm = LLM.from_env("REVIEWER", default=str((settings.get("reviewer") or {}).get("model") or ""))
+    except LLMError as exc:
+        LOG.warning("Revisor IA desactivado: %s", exc)
+        return []
+    site = SiteReviewer(client, queue.assets)
+    return ai_reviewer.run(queue, crm, settings, llm, ids, limit, min_score, site.rescan, enqueue, save)
+
+
+def work_jobs(queue: ReviewQueue, crm: CRM, settings: dict, maximum: int | None = None) -> list[dict]:
+    """Procesa la cola de análisis completos. Requiere el bloqueo del trabajador."""
+    crm.reset_running_jobs()
+    queue.abandon_running()
+    maximum = maximum or int((settings.get("autopilot") or {}).get("max_analyses_per_lot") or 3)
+    results = []
+    while len(results) < maximum and (job := crm.next_job()):
+        try:
+            result = autopilot.analyze_lead(queue, crm, job["lead_id"], settings)
+        except (ValueError, RuntimeError, OSError) as exc:
+            crm.finish_job(job["id"], False, str(exc))
+            results.append({"status": "failed", "error": str(exc)})
+            continue
+        crm.finish_job(job["id"], result["status"] == "done", result.get("error", ""))
+        results.append(result)
+    return results
+
+
+def worker_command(args, queue: ReviewQueue, settings: dict) -> int:
+    crm = CRM(queue, settings=settings)
+    try:
+        with worker_lock(queue.root):
+            results = work_jobs(queue, crm, settings, args.max)
+    except RuntimeError as exc:
+        LOG.info("%s Los trabajos en cola los recogerá ese proceso.", exc)
+        return 0
+    LOG.info("Cola: %s análisis procesados.", len(results))
+    return 1 if any(r["status"] == "failed" for r in results) else 0
+
+
+def review_command(args, queue: ReviewQueue, settings: dict) -> int:
+    crm = CRM(queue, settings=settings)
+    ids = args.lead
+    truth: dict[str, str] = {}
+    if args.calibrar:
+        from contextlib import closing as closing_
+        with closing_(queue.connect()) as conn:
+            truth = {r["id"]: r["decision"] for r in conn.execute(
+                "SELECT id, decision FROM leads WHERE decision IN ('interested', 'discarded') AND assessment IS NOT NULL")}
+        ids = list(truth)
+        if not ids:
+            LOG.info("No hay decisiones tuyas («Me interesa» o «Descartar») con las que comparar.")
+            return 0
+    with httpx.Client(timeout=10, follow_redirects=False, trust_env=False,
+                      headers={"User-Agent": fetch.USER_AGENT, "Accept-Language": "es-ES,es;q=0.9,en;q=0.7"}) as client:
+        if args.rehacer and not ids:
+            ids = crm.for_review(int(args.min_score if args.min_score is not None else
+                                     (settings.get("reviewer") or {}).get("min_score", 85)),
+                                 args.limit or 200, redo=True)
+        results = review_stage(queue, crm, settings, client, ids, args.limit or (len(ids) if ids else None),
+                               args.min_score, not (args.no_enqueue or args.calibrar), args.modelo, not args.calibrar)
+    if not results:
+        LOG.info("No hay fichas pendientes del revisor IA.")
+    for r in results:
+        mark = ""
+        if truth:
+            yours = {"interested": "analizar", "discarded": "descartar"}[truth[r["lead_id"]]]
+            mark = "= " if r["decision"] == yours else ("~ " if r["decision"] == "dudoso" else "X ")
+            mark += f"(tú: {'interesa' if yours == 'analizar' else 'descartado'}) "
+        detail = f"gancho {r.get('hook_strength', '-')} encaje {r.get('fit', '-')} · {r.get('hook') or r.get('summary', '')}"
+        print(f"{mark}{r['decision']:10} {r.get('name', r['lead_id'])[:42]:42} {detail[:150]}")
+    if truth:
+        valid = [r for r in results if r["decision"] != "error"]
+        same = sum(1 for r in valid if r["decision"] == {"interested": "analizar", "discarded": "descartar"}[truth[r["lead_id"]]])
+        missed = sum(1 for r in valid if truth[r["lead_id"]] == "interested" and r["decision"] == "descartar")
+        wasted = sum(1 for r in valid if truth[r["lead_id"]] == "discarded" and r["decision"] == "analizar")
+        doubt = sum(1 for r in valid if r["decision"] == "dudoso")
+        print(f"\nCoinciden {same}/{len(valid)} · dudosos {doubt} · descartaría algo que te interesó: {missed} · "
+              f"analizaría algo que descartaste: {wasted}")
+    return 1 if any(r["decision"] == "error" for r in results) else 0
+
+
+def rescore_command(args, queue: ReviewQueue, settings: dict) -> int:
+    """Recalcula la puntuación por reglas sin volver a descargar nada."""
+    import json as jsonlib
+    from contextlib import closing as closing_
+    from discovery import Business, words as words_
+    names = queue.name_counts()
+    chain_min = settings.get("scoring", {}).get("chain_min_listings", 3)
+    changed = 0
+    with closing_(queue.connect()) as conn:
+        rows = conn.execute("SELECT id, business, assessment FROM leads WHERE assessment IS NOT NULL").fetchall()
+    crm = CRM(queue, settings=settings)
+    for row in rows:
+        business = Business(**{**jsonlib.loads(row["business"]),
+                               "category_ids": tuple(jsonlib.loads(row["business"]).get("category_ids") or ())})
+        review = jsonlib.loads(row["assessment"])
+        chain = names[words_(business.name)] >= chain_min
+        if review.get("status") == "skipped":
+            lead = lead_score.prescreen(business, settings, chain)
+            if not lead["skip_reason"]:
+                continue  # Ahora encajaría: se revisará en el próximo lote (se re-evalúa a los 30 días).
+            review.update(lead=lead)
+        else:
+            if "scan" not in review and crm.contacts(row["id"]):
+                review["scan"] = {"emails": crm.contacts(row["id"])}
+            lead = lead_score.score(business, review, settings, chain)
+            if lead["skip_reason"]:
+                review = lead_score.skipped(lead)
+            else:
+                review.update(lead=lead, priority=lead["score"])
+        before = jsonlib.loads(row["assessment"]).get("priority")
+        queue.assess(row["id"], review)
+        changed += before != review["priority"]
+    LOG.info("Puntuación recalculada: %s fichas, %s con cambios.", len(rows), changed)
+    return 0
+
+
+def sync_command(args, queue: ReviewQueue, settings: dict) -> int:
+    cfg = MailConfig.from_env()
+    if cfg is None or not cfg.can_receive:
+        LOG.error("Falta configurar el correo (PROSPECTING_SMTP_* y PROSPECTING_IMAP_* en .env).")
+        return 1
+    crm = CRM(queue, settings=settings)
+    result = crm_module.sync_mail(crm, cfg)
+    LOG.info("Buzón: %s mensajes leídos, %s guardados en conversaciones (%s).", result.get("read", 0),
+             result.get("stored", 0), ", ".join(f"{k} {v}" for k, v in result.items()
+                                                 if k in ("respuesta", "baja", "rebote", "ausencia") and v) or "nada nuevo")
+    return 0
+
+
+def thresholds(settings: dict) -> dict:
+    rules = settings.get("scoring", {})
+    return {"warm": int(rules.get("warm", 60)), "hot": int(rules.get("hot", 80))}
+
+
+def categories_command(args, queue: ReviewQueue, settings: dict) -> int:
+    provider = DataForSEO.connect(1)
+    try:
+        known = CategoryCache(queue.root / "categories.json").load(provider, refresh=args.refresh)
+    finally:
+        provider.client.close()
+    if args.search:
+        term = words(args.search).replace(" ", "_")
+        found = sorted(((n, c) for n, c in known.items() if term in n), key=lambda item: -item[1])
+        for name, count in found[:60]:
+            print(f"{name:45} {count:>10}")
+        return 0 if found else 1
+    missing = unknown_categories(settings, known)
+    for sector, bad in missing.items():
+        for category in bad:
+            close = difflib.get_close_matches(category, known, n=3, cutoff=0.6)
+            print(f"{sector}: «{category}» no existe." + (f" Parecidas: {', '.join(close)}" if close else ""))
+    if not missing:
+        total = sum(len(sector["categories"]) for sector in settings["sectors"].values())
+        print(f"Las {total} categorías de config/ibiza.yaml existen en DataForSEO.")
+    return 1 if missing else 0
+
+
+def analyze_command(args, queue: ReviewQueue, settings: dict) -> int:
+    crm = CRM(queue, settings=settings)
+    if args.retry:
+        if not queue.forget_analysis(args.retry):
+            raise ValueError("No hay un análisis terminado para esa ficha.")
+        args.lead = args.retry
+    if args.lead:
+        if args.dry_run:
+            result = autopilot.analyze_lead(queue, crm, args.lead, settings, dry_run=True)
+            print(json.dumps({key: result.get(key) for key in ("slug", "prompt", "command")}, ensure_ascii=False, indent=2))
+            return 0
+        crm.enqueue(args.lead, "manual")
+        return worker_command(argparse.Namespace(max=args.limit), queue, settings)
+    with worker_lock(queue.root):
+        results = autopilot.analyze_hot(queue, settings, args.limit, args.dry_run)
+    if not results:
+        LOG.info("No hay prospectos calientes con web pendientes de análisis.")
+    for result in results:
+        if args.dry_run:
+            print(json.dumps({key: result[key] for key in ("slug", "prompt", "command")}, ensure_ascii=False, indent=2))
+    return 1 if any(result["status"] == "failed" for result in results) else 0
 
 
 def positive_int(raw: str) -> int:
@@ -127,12 +419,37 @@ def main(argv: list[str] | None = None) -> int:
     run = actions.add_parser("run", help="Descubre, revisa y guarda un lote")
     run.add_argument("--csv", type=Path, help="Usa un CSV como fuente en lugar de descubrir fichas por API")
     run.add_argument("--search-missing", action="store_true", help="Con CSV, consulta DataForSEO para localizar webs")
-    run.add_argument("--limit", type=positive_int, default=45, help="Máximo de negocios a evaluar por lote")
+    run.add_argument("--limit", type=positive_int, default=45, help="Máximo de webs a revisar por lote (las fichas fuera de perfil no cuentan)")
     run.add_argument("--max-api-calls", type=positive_int, default=45, help="Máximo de peticiones a DataForSEO por lote")
-    run.add_argument("--zone", action="append", help="Limita el descubrimiento a un municipio. Se puede repetir")
+    run.add_argument("--zone", action="append", help="Limita el descubrimiento a una zona. Se puede repetir")
     run.add_argument("--sector", action="append", help="Limita el descubrimiento a un sector. Se puede repetir")
     run.add_argument("--refresh", action="store_true", help="Incluye fichas evaluadas que sigan pendientes")
     run.add_argument("--no-browser", action="store_true", help="Consulta páginas sin capturas ni valoración visual")
+    run.add_argument("--no-review", action="store_true", help="No pases el revisor IA")
+    run.add_argument("--no-analyze", action="store_true", help="No encoles ni lances análisis completos")
+    cats = actions.add_parser("categories", help="Comprueba las categorías de config/ibiza.yaml (gratis)")
+    cats.add_argument("--check", action="store_true", help="Lista las categorías configuradas que no existen (por defecto)")
+    cats.add_argument("--search", help="Busca categorías que contengan un texto, p. ej. consult")
+    cats.add_argument("--refresh", action="store_true", help="Vuelve a descargar el listado aunque esté guardado")
+    analyze = actions.add_parser("analyze", help="Análisis completo de una ficha (--lead) o de las calientes (modo antiguo)")
+    analyze.add_argument("--lead", metavar="ID", help="Encola y analiza esta ficha (el id sale en la bandeja)")
+    analyze.add_argument("--limit", type=positive_int, help="Máximo de análisis (por defecto, el de config/ibiza.yaml)")
+    analyze.add_argument("--dry-run", action="store_true", help="Muestra qué se lanzaría sin ejecutar nada")
+    analyze.add_argument("--retry", metavar="ID", help="Repite el análisis de esa ficha")
+    review = actions.add_parser("review", help="Revisor IA sobre lo ya puntuado")
+    review.add_argument("--lead", action="append", metavar="ID", help="Revisa esta ficha aunque ya esté revisada. Se puede repetir")
+    review.add_argument("--limit", type=positive_int, help="Máximo de fichas (por defecto reviewer.max_per_lot)")
+    review.add_argument("--min-score", type=int, help="Puntuación mínima (por defecto reviewer.min_score)")
+    review.add_argument("--no-enqueue", action="store_true", help="No encoles análisis completos para lo aprobado")
+    review.add_argument("--rehacer", action="store_true", help="Vuelve a revisar también lo ya revisado")
+    review.add_argument("--calibrar", action="store_true",
+                        help="Compara el revisor con tus decisiones a mano (Me interesa / Descartar). No guarda nada")
+    review.add_argument("--modelo", default="", metavar="PROVEEDOR/MODELO",
+                        help="Otro modelo solo para esta ejecución, p. ej. claude-cli/haiku u openai/gpt-4o-mini")
+    actions.add_parser("rescore", help="Recalcula la puntuación por reglas de lo ya evaluado (sin red)")
+    worker = actions.add_parser("worker", help="Procesa la cola de análisis completos")
+    worker.add_argument("--max", type=positive_int, help="Máximo de análisis en esta ejecución")
+    actions.add_parser("sync", help="Lee las respuestas del buzón (IMAP)")
     serve = actions.add_parser("serve", help="Abre la bandeja en http://127.0.0.1:8765")
     serve.add_argument("--port", type=positive_int, default=8765, help="Puerto local")
     args = parser.parse_args(argv)
@@ -145,11 +462,23 @@ def main(argv: list[str] | None = None) -> int:
         queue = ReviewQueue(args.data_dir)
         if args.action == "run":
             return run_lot(args, queue, settings)
+        if args.action == "categories":
+            return categories_command(args, queue, settings)
+        if args.action == "analyze":
+            return analyze_command(args, queue, settings)
+        if args.action == "review":
+            return review_command(args, queue, settings)
+        if args.action == "rescore":
+            return rescore_command(args, queue, settings)
+        if args.action == "worker":
+            return worker_command(args, queue, settings)
+        if args.action == "sync":
+            return sync_command(args, queue, settings)
         from review_web import create_app
 
         create_app(queue, settings).run(host="127.0.0.1", port=args.port, debug=False, use_reloader=False)
         return 0
-    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+    except (OSError, ValueError, RuntimeError, sqlite3.Error, MailError, LLMError) as exc:
         LOG.error("%s", exc)
         return 1
 

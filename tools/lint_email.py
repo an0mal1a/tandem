@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Comprueba que un borrador de email vende y no audita.
+"""Comprueba una secuencia de emails antes de enviarla.
 
-Lee el borrador de prospects/<slug>/outreach/ (el más reciente) o una ruta, y valida solo lo
-que se enviaría (asuntos, cuerpo y WhatsApp), nunca las "Notas internas":
+Lee prospects/<slug>/outreach/secuencia-*.md (o el email-*.md antiguo, o una ruta) y valida
+solo lo que se envía: asuntos, cuerpos y WhatsApp. Las notas internas (desde '---') no se
+evalúan, salvo para exigir que los hechos citados tengan evidencia [V: ...].
 
-    - sin jerga técnica ni argumentos de seguridad
-    - sin marcadores sin rellenar ([Apellidos], {{empresa}}) ni etiquetas [V: ...]
-    - entre min_words y max_words palabras en el cuerpo (config/scoring.yaml)
-    - exactamente una pregunta (una sola petición) y ningún enlace fuera de la firma
-    - tres asuntos de máximo 8 palabras, sin emojis ni gritos
-    - sin cifras inventadas (porcentajes, importes), sin insultos a la web, sin servilismo
-    - firma y línea de baja presentes
+Bloquean el envío desde la bandeja (lo que puede ofender o meter en un lío):
+    - juicios sobre la web o el negocio que pueden ofender (anticuada, fea, chapuza...)
+    - argumentos de seguridad o legales (van por /disclose, nunca como venta)
+    - marcadores sin rellenar o etiquetas [V: ...] en el texto
+    - enlaces en el primer email
+
+Errores (se ven en rojo; corrígelos salvo que tengas un buen motivo):
+    - reproches e imperativos (deberíais, perdéis clientes, nadie...), comparaciones con la
+      competencia, cifras inventadas, jerga técnica, frases de IA o de plantilla
+    - longitud fuera de config/outreach.yaml, más de una pregunta, asuntos largos o vendedores
 
     uv run python tools/lint_email.py <slug | ruta.md>
 """
@@ -21,163 +25,237 @@ import re
 import sys
 from pathlib import Path
 
-import yaml
-
 import common
+import sequence
 
-JARGON = [
-    r"\bseo\b", r"\bh[1-6]\b", r"\bmeta\b", r"schema", r"wordpress", r"\bplugins?\b", r"\bcms\b",
-    r"jquery", r"responsive", r"\bhtml\b", r"\bcss\b", r"\bhttps?\b(?!://)", r"cach[eé]", r"backlinks?",
-    r"indexa\w*", r"\bcontenidos?\b", r"\benlaces?\b", r"relleno", r"core web vitals", r"\bstack\b",
-    r"framework", r"anal[ií]tica", r"conversi[oó]n", r"\bcta\b", r"landing", r"\bux\b", r"\bui\b",
-    r"\bfrontend\b", r"\bbackend\b", r"servidor", r"hosting", r"dominio", r"\bsitemap\b",
-    r"posicionamiento", r"\bkeywords?\b", r"\bmóvil first\b", r"\bapi\b",
+OFFENSIVE = [
+    r"anticuad[ao]s?", r"\bviej[ao]s?\b", r"\bfe[ao]s?\b", r"obsolet[ao]s?", r"desfasad[ao]s?", r"de hace (?:unos )?años",
+    r"se ve antigu[ao]", r"\bantigu[ao]\b", r"chapuza", r"desastre", r"horrible", r"penos[ao]", r"\bcutre", r"lamentable",
+    r"vergüenza", r"vergonzos[ao]", r"mal hech[ao]", r"no funciona", r"\brot[ao]s?\b", r"da pena", r"deja mucho que desear",
+    r"p[ée]sim[ao]", r"nefast[ao]", r"amateur", r"poco profesional", r"descuidad[ao]", r"abandonad[ao]", r"\bmala\b",
+    r"\bmalo\b", r"un error grave", r"errores graves",
 ]
-SECURITY = [r"vulnerab", r"\bhack\w*", r"brecha", r"exploit", r"instalador", r"expuest\w*", r"inyecci", r"malware", r"seguridad"]
-HARSH = [r"\bfea\b", r"\bfeo\b", r"chapuza", r"mal hecha", r"horrible", r"desastre", r"vergüenza", r"penosa", r"obsoleta"]
-SERVILE = [r"perd[oó]n por", r"no quiero (?:robar|molestar)", r"\bestimad[oa]", r"espero que se encuentre", r"disculpad"]
-INVENTED_FIGURES = re.compile(r"\d+\s?%|\d+\s?(?:€|euros)|[+\-]\s?\d+\s?%|x\d+\b", re.I)
-WEAK_SUBJECTS = re.compile(r"mini-?informe|ideas para la web|auditor[ií]a|an[aá]lisis", re.I)
+REPROACH = [
+    r"deber[ií]ais", r"deber[ií]as", r"\bdeb[eé]is\b", r"ten[eé]is que", r"tienes que", r"\bhay que\b", r"necesit[aá]is",
+    r"os falta\b", r"est[aá]is perdiendo", r"\bperd[eé]is\b", r"perdiendo clientes", r"\bnadie\b", r"ning[uú]n cliente",
+    r"\bse van?\b a la competencia", r"os est[aá] costando",
+]
+COMPETITION = [r"competencia", r"competidor", r"vuestros vecinos", r"otros (?:restaurantes|hoteles|negocios) (?:de la zona|de ibiza) (?:tienen|ya)"]
+SECURITY = [
+    r"vulnerab", r"\bhack\w*", r"brecha", r"exploit", r"instalador", r"expuest[ao]s?", r"inyecci", r"malware", r"seguridad",
+    r"\bcookies?\b", r"\brgpd\b", r"\bgdpr\b", r"protecci[oó]n de datos", r"aviso legal", r"\blssi\b", r"multa", r"sanci[oó]n",
+    r"certificado", r"\bssl\b", r"no es segur[ao]",
+]
+JARGON = [
+    r"\bseo\b", r"\bh[1-6]\b", r"\bmeta\b", r"schema", r"wordpress", r"\bplugins?\b", r"\bcms\b", r"jquery", r"responsive",
+    r"\bhtml\b", r"\bcss\b", r"cach[eé]", r"backlinks?", r"indexa\w*", r"core web vitals", r"\bstack\b", r"framework",
+    r"anal[ií]tica", r"conversi[oó]n", r"\bcta\b", r"landing", r"\bux\b", r"\bui\b", r"frontend", r"backend", r"servidor",
+    r"hosting", r"\bsitemap\b", r"posicionamiento", r"keywords?", r"mobile first", r"\bapi\b", r"tr[aá]fico", r"\brebote\b",
+    r"usabilidad", r"lighthouse", r"pagespeed", r"\bdominio\b", r"plantilla de wix",
+]
+AI_TELLS = [
+    r"—", r"espero que (?:este|estéis|estés|se encuentre|os encontréis)", r"me llamo", r"mi nombre es", r"te escribo porque",
+    r"os escribo porque", r"quer[ií]a comentar", r"al siguiente nivel", r"potenciar", r"impulsar vuestro", r"soluci[oó]n integral",
+    r"sinergia", r"aprovechar al m[aá]ximo", r"no es (?:solo )?\w+(?: \w+)?, es\b", r"\bsin m[aá]s\b", r"en resumen",
+    r"hoy en d[ií]a", r"en la era digital", r"mundo digital", r"presencia (?:digital|online)", r"perd[oó]n por",
+    r"no quiero (?:robar|molestar)", r"\bestimad[oa]s?\b", r"disculpad la molestia", r"de calidad\b", r"a medida de vuestras necesidades",
+]
+INVENTED_FIGURES = re.compile(r"\d+\s?%|\d+\s?(?:€|euros)|[+\-]\s?\d+\s?%|\bx\d+\b|\bel doble\b|\bel triple\b", re.I)
+SALESY_SUBJECT = re.compile(r"informe|auditor[ií]a|an[aá]lisis|propuesta|oferta|presupuesto|gratis|urgente|oportunidad|descuento|mejora tu|mejorar vuestra", re.I)
+FAKE_THREAD = re.compile(r"^\s*(re|fwd?|rv)\s*:", re.I)
 EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿]")
-PLACEHOLDER = re.compile(r"\[[^\]\n]{1,40}\]|\{\{[^}]*\}\}")
-URL = re.compile(r"https?://\S+", re.I)
-
-
-def _config() -> dict:
-    return yaml.safe_load((common.CONFIG / "scoring.yaml").read_text(encoding="utf-8")).get("outreach", {})
+PLACEHOLDER = re.compile(r"\[[^\]\n]{1,60}\]|\{\{[^}]*\}\}|<[A-ZÁÉÍÓÚ][^>]{0,40}>")
+URL = re.compile(r"https?://\S+|www\.\S+|\b[a-z0-9-]+\.(?:com|es|dev|net|org)\b(?:/\S*)?", re.I)
+OPENS_WITH_SELF = re.compile(r"^\s*(?:hola[^\n]*\n+)?\s*(soy pablo|me llamo|mi nombre)", re.I)
 
 
 def find_draft(target: str) -> Path | None:
     path = Path(target)
     if path.suffix == ".md" and path.exists():
         return path
-    folder = common.prospect_dir(target) / "outreach"
-    drafts = sorted(folder.glob("email-*.md")) if folder.exists() else []
-    return drafts[-1] if drafts else None
-
-
-def sections(text: str) -> dict[str, str]:
-    """Trocea por '## ' y descarta todo lo que viene desde '## Notas internas' (o '---')."""
-    out: dict[str, str] = {}
-    current = None
-    for line in text.splitlines():
-        if line.startswith("## "):
-            current = line[3:].strip().lower()
-            if current.startswith("notas internas") or current.startswith("respaldo") or current.startswith("cuándo"):
-                current = None
-                continue
-            out[current] = ""
-        elif line.strip() == "---":
-            current = None
-        elif current is not None:
-            out[current] += line + "\n"
-    return out
-
-
-def _pick(secs: dict[str, str], prefix: str) -> str:
-    return next((v for k, v in secs.items() if k.startswith(prefix)), "")
-
-
-def body_parts(body: str) -> tuple[str, str]:
-    """Devuelve (texto del mensaje, firma+baja). El mensaje va entre el saludo y el 'Un saludo'."""
-    lines = body.strip().splitlines()
-    start = next((i + 1 for i, l in enumerate(lines) if re.match(r"\s*(hola|buenas|buenos d)", l, re.I)), 0)
-    end = next((i for i, l in enumerate(lines) if re.match(r"\s*(un saludo|saludos|un abrazo|gracias)\b", l, re.I)), len(lines))
-    return "\n".join(lines[start:end]).strip(), "\n".join(lines[end:]).strip()
+    return sequence.latest_draft(target)
 
 
 def _hits(patterns: list[str], text: str) -> list[str]:
     return sorted({m.group(0).lower() for p in patterns for m in re.finditer(p, text, re.I)})
 
 
-def lint_text(text: str, cfg: dict) -> dict[str, list[str]]:
+def _words(text: str) -> int:
+    return len(re.findall(r"\w+", text))
+
+
+def _range(cfg: dict, key: str, default: tuple[int, int]) -> tuple[int, int]:
+    value = (cfg.get("words") or {}).get(key) or default
+    return int(value[0]), int(value[1])
+
+
+def lint_step(body: str, subjects: list[str], step: int, closing: bool, cfg: dict,
+              require_options: bool = True) -> dict[str, list[str]]:
+    """Un email de la secuencia (sin firma ni pie). Devuelve errors, warnings y hard (⊆ errors).
+
+    En el borrador se piden tres asuntos; al enviar solo se mira el elegido (require_options=False)."""
     errors: list[str] = []
     warnings: list[str] = []
-    secs = sections(text)
-    body_full = _pick(secs, "cuerpo")
-    subjects_raw = _pick(secs, "asuntos")
-    whatsapp = _pick(secs, "versión whatsapp") or _pick(secs, "version whatsapp")
-    if not body_full.strip():
-        return {"errors": ["No hay sección '## Cuerpo'"], "warnings": []}
-    message, tail = body_parts(body_full)
+    hard: list[str] = []
 
-    # --- cuerpo
-    words = len(message.split())
-    lo, hi = cfg.get("min_words", 60), cfg.get("max_words", 130)
-    if words > hi:
-        errors.append(f"Cuerpo de {words} palabras: máximo {hi}. Quita lo que no venda.")
-    elif words < lo:
-        errors.append(f"Cuerpo de {words} palabras: mínimo {lo}. Falta decir qué ven, qué pierden y qué ofreces.")
-    for label, pats in (("Jerga técnica", JARGON), ("Argumento de seguridad", SECURITY),
-                        ("Lenguaje duro con la web", HARSH), ("Tono servil o formal", SERVILE)):
-        found = _hits(pats, message)
+    def fail(message: str, blocking: bool = False) -> None:
+        errors.append(message)
+        if blocking:
+            hard.append(message)
+
+    if not body.strip():
+        fail("El cuerpo está vacío.", True)
+        return {"errors": errors, "warnings": warnings, "hard": hard}
+    found = _hits(OFFENSIVE, body)
+    if found:
+        fail(f"Puede ofender: {', '.join(found)}. Describe lo que ve su cliente, sin juzgar la web.", True)
+    found = _hits(SECURITY, body)
+    if found:
+        fail(f"Habla de seguridad o de temas legales ({', '.join(found)}): eso va por /disclose, nunca en la venta.", True)
+    marks = sorted(set(PLACEHOLDER.findall(body)))
+    if marks:
+        fail(f"Quedan marcadores o etiquetas sin rellenar: {', '.join(marks[:4])}.", True)
+    if URL.search(body):
+        fail("Hay enlaces en el cuerpo. El primer email va sin enlaces (la web sale en la firma).", step == 1)
+    found = _hits(REPROACH, body)
+    if found:
+        fail(f"Suena a reproche o a afirmación que no puedes probar: {', '.join(found)}.")
+    found = _hits(COMPETITION, body)
+    if found:
+        fail(f"Compara con la competencia ({', '.join(found)}): al dueño le escuece y no lo puedes probar bien.")
+    if INVENTED_FIGURES.search(body):
+        fail("Cifras de porcentajes, dinero o multiplicadores: no se pueden probar en un primer contacto.")
+    found = _hits(JARGON, body)
+    if found:
+        fail(f"Jerga técnica: {', '.join(found)}. Dilo como lo notaría su cliente.")
+    found = _hits(AI_TELLS, body)
+    if found:
+        fail(f"Frases de plantilla o de IA: {', '.join(found)}.")
+    if re.search(r"contestad «?baja|responde[dm]?e? «?\"?baja", body, re.I):
+        warnings.append("La línea de baja la añade la herramienta al enviar: quítala del cuerpo.")
+    if OPENS_WITH_SELF.search(body):
+        warnings.append("Empieza hablando de ti. Abre con lo que has visto de su negocio.")
+    if not re.match(r"\s*(hola|buenas|buenos d[ií]as)", body, re.I):
+        warnings.append("No empieza con un saludo («Hola, ...»).")
+
+    lo, hi = _range(cfg, "first" if step == 1 else "followup", (40, 95) if step == 1 else (18, 75))
+    count = _words(body)
+    if count > hi:
+        fail(f"Email {step}: {count} palabras, máximo {hi}. Quita lo que no ayude a que contesten.")
+    elif count < lo:
+        fail(f"Email {step}: {count} palabras, mínimo {lo}.")
+    questions = body.count("?")
+    if step == 1 and questions != 1:
+        fail(f"El primer email debe tener exactamente una pregunta (tiene {questions}): la petición.")
+    elif step > 1 and questions > 1:
+        fail(f"Email {step}: {questions} preguntas. Una como mucho.")
+    if closing and not re.search(r"\b(último|ultimo|no vuelvo|no os escribo|lo dejo|cierro)\b", body, re.I):
+        warnings.append("El email de cierre no dice que es el último. Dilo y cúmplelo.")
+
+    if step == 1:
+        if require_options and len(subjects) < 2:
+            fail("Faltan asuntos: pon tres opciones en el email 1.")
+        if not subjects:
+            fail("Falta el asunto.", True)
+        for subject in subjects:
+            n = len(subject.split())
+            if n == 0 or n > 5:
+                fail(f"Asunto «{subject}»: {n} palabras. Entre 1 y 5, como un email entre conocidos.")
+            if FAKE_THREAD.match(subject):
+                fail(f"Asunto «{subject}»: nada de Re:/Fwd: falsos.", True)
+            if EMOJI.search(subject) or "!" in subject or re.search(r"\b[A-ZÁÉÍÓÚÑ]{4,}\b", subject):
+                fail(f"Asunto «{subject}»: sin emojis, exclamaciones ni mayúsculas.")
+            if SALESY_SUBJECT.search(subject):
+                fail(f"Asunto «{subject}»: suena a venta o a informe. Mejor algo concreto de su negocio.")
+            for found in _hits(OFFENSIVE + SECURITY, subject):
+                fail(f"Asunto «{subject}»: «{found}» no puede ir en un asunto.", True)
+    return {"errors": errors, "warnings": warnings, "hard": hard}
+
+
+def lint_whatsapp(text: str, cfg: dict) -> dict[str, list[str]]:
+    errors: list[str] = []
+    lo, hi = _range(cfg, "whatsapp", (20, 60))
+    count = _words(text)
+    if count > hi or count < lo:
+        errors.append(f"WhatsApp de {count} palabras: entre {lo} y {hi}.")
+    for label, patterns in (("Puede ofender", OFFENSIVE), ("Seguridad o temas legales", SECURITY),
+                            ("Jerga técnica", JARGON), ("Reproche", REPROACH)):
+        found = _hits(patterns, text)
         if found:
-            errors.append(f"{label} en el cuerpo: {', '.join(found)}")
-    if PLACEHOLDER.search(message + "\n" + tail):
-        errors.append("Quedan marcadores sin rellenar o etiquetas [V:...] en el texto que se envía: "
-                      + ", ".join(sorted(set(PLACEHOLDER.findall(message + "\n" + tail)))[:4]))
-    if INVENTED_FIGURES.search(message):
-        errors.append("Cifras o porcentajes en el cuerpo: no se prometen resultados ni se citan datos sin respaldo")
-    questions = message.count("?")
-    if questions == 0:
-        errors.append("Falta la pregunta final con la oferta de entrada (una sola petición)")
-    elif questions > 1:
-        errors.append(f"{questions} preguntas: debe haber una sola petición")
-    if URL.search(message):
-        errors.append("Enlaces en el cuerpo: solo va el de la firma")
-    if not re.search(r"\bbaja\b", tail, re.I):
-        errors.append("Falta la línea de baja (LSSI) al final")
-    if not re.search(r"impablo\.dev", tail, re.I):
-        warnings.append("La firma no incluye https://impablo.dev")
-    if len(re.findall(r"[¿?]", message)) and not message.strip().splitlines()[-1].strip().endswith(("?", "!", ".")):
-        warnings.append("Revisa el final del último párrafo")
+            errors.append(f"WhatsApp. {label}: {', '.join(found)}.")
+    if PLACEHOLDER.search(text):
+        errors.append("WhatsApp: quedan marcadores sin rellenar.")
+    if URL.search(text):
+        errors.append("WhatsApp: sin enlaces en el primer mensaje.")
+    if text.count("?") > 1:
+        errors.append("WhatsApp: una sola pregunta.")
+    return {"errors": errors, "warnings": []}
 
-    # --- asuntos
-    subjects = [re.sub(r"^\s*\d+[.)]\s*", "", l).strip() for l in subjects_raw.splitlines() if l.strip()]
-    if len(subjects) != 3:
-        errors.append(f"Debe haber 3 asuntos (hay {len(subjects)})")
-    for s in subjects:
-        if len(s.split()) > 8:
-            errors.append(f"Asunto de más de 8 palabras: '{s}'")
-        if EMOJI.search(s) or (len(s) > 6 and s.upper() == s):
-            errors.append(f"Asunto con emojis o en mayúsculas: '{s}'")
-        if WEAK_SUBJECTS.search(s):
-            warnings.append(f"Asunto que suena a agencia: '{s}'")
-        if _hits(JARGON + SECURITY, s):
-            errors.append(f"Jerga o seguridad en un asunto: '{s}'")
 
-    # --- whatsapp
-    if whatsapp.strip() and not re.fullmatch(r"\s*\{\{.*\}\}\s*", whatsapp.strip()):
-        n = len(whatsapp.split())
-        if n > cfg.get("max_whatsapp_words", 65):
-            errors.append(f"WhatsApp de {n} palabras: máximo {cfg.get('max_whatsapp_words', 65)}")
-        found = _hits(JARGON + SECURITY + HARSH, whatsapp)
-        if found:
-            errors.append(f"Jerga o lenguaje duro en WhatsApp: {', '.join(found)}")
-        if PLACEHOLDER.search(whatsapp):
-            errors.append("Marcadores sin rellenar en WhatsApp")
-    return {"errors": errors, "warnings": warnings, "words": [str(words)]}
+def lint_text(text: str, cfg: dict | None = None) -> dict[str, list[str]]:
+    cfg = cfg if cfg is not None else sequence.load_outreach()
+    seq = sequence.parse(text)
+    errors: list[str] = []
+    warnings: list[str] = []
+    hard: list[str] = []
+    if not seq.steps:
+        return {"errors": ["No hay ningún «## Email 1 · día 0» con «Cuerpo:»."], "warnings": [], "hard": []}
+    max_steps = int((cfg.get("sequence") or {}).get("max_steps") or 3)
+    if seq.legacy:
+        warnings.append("Borrador con el formato antiguo (un solo email). Rehazlo como secuencia con /email.")
+    if len(seq.steps) > max_steps:
+        errors.append(f"{len(seq.steps)} emails: máximo {max_steps} (config/outreach.yaml, ver el aviso legal).")
+    numbers = [s.number for s in seq.steps]
+    if numbers != list(range(1, len(numbers) + 1)):
+        errors.append(f"Los emails deben ir numerados 1, 2, 3... (hay {numbers}).")
+    if seq.steps[0].day != 0:
+        errors.append("El email 1 es el día 0.")
+    days = [s.day for s in seq.steps]
+    if days != sorted(days) or len(set(days)) != len(days):
+        errors.append(f"Los días deben ir creciendo (hay {days}).")
+    if not seq.legacy and len(seq.steps) > 1 and not seq.steps[-1].closing:
+        warnings.append("El último email no está marcado como «cierre».")
+    if not seq.legacy:
+        if not seq.angle:
+            warnings.append("Falta «Ángulo:» en la cabecera.")
+        if not seq.reader:
+            warnings.append("Falta «Lector:» en la cabecera (quién crees que lo va a leer).")
+    if not seq.to:
+        warnings.append("Falta «Para:» con el email de contacto (se puede poner en la bandeja).")
+    for step in seq.steps:
+        result = lint_step(step.body, step.subjects, step.number, step.closing, cfg)
+
+        def label(message: str, n: int = step.number) -> str:
+            return message if message.startswith("Email") else f"Email {n}: {message}"
+
+        errors += [label(e) for e in result["errors"]]
+        warnings += [label(w) for w in result["warnings"]]
+        hard += [label(e) for e in result["hard"]]
+    if seq.whatsapp:
+        errors += lint_whatsapp(seq.whatsapp, cfg)["errors"]
+    if "[V:" not in seq.notes:
+        errors.append("Las notas internas no tienen evidencia [V: ...]: cada error que se menciona tiene que estar probado.")
+    return {"errors": errors, "warnings": warnings, "hard": hard}
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Lint de borradores de email de venta.")
-    ap.add_argument("target", help="slug del prospecto o ruta a un .md")
-    args = ap.parse_args(argv)
-    draft = find_draft(args.target)
-    if draft is None:
-        print(f"No hay borrador para '{args.target}' (prospects/<slug>/outreach/email-*.md)", file=sys.stderr)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("target", help="slug del prospecto o ruta a un borrador .md")
+    args = parser.parse_args(argv)
+    path = find_draft(args.target)
+    if path is None:
+        print(f"No hay borradores para {args.target}", file=sys.stderr)
         return 2
-    result = lint_text(draft.read_text(encoding="utf-8"), _config())
-    print(f"Borrador: {draft}")
-    if result.get("words"):
-        print(f"Palabras del cuerpo: {result['words'][0]}")
-    for w in result["warnings"]:
-        print(f"AVISO  {w}")
+    result = lint_text(path.read_text(encoding="utf-8"))
+    print(f"Revisando {path.relative_to(common.ROOT) if path.is_relative_to(common.ROOT) else path}")
     for e in result["errors"]:
-        print(f"ERROR  {e}")
-    print("RESULTADO: " + ("FALLA" if result["errors"] else "OK"))
+        print(f"  ERROR{' (bloquea el envío)' if e in result['hard'] else ''}: {e}")
+    for w in result["warnings"]:
+        print(f"  AVISO: {w}")
+    if not result["errors"]:
+        print("  OK: la secuencia se puede enviar." + (" Revisa los avisos." if result["warnings"] else ""))
     return 1 if result["errors"] else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

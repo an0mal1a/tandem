@@ -1,0 +1,72 @@
+{% import "crm/_ui.html" as ui with context %}
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ sheets[sheet] }}{% endblock %} · Prospección Ibiza</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='crm.css') }}">
+</head>
+<body>
+  {% include "crm/_icons.html" %}
+  <a class="skip" href="#main">Saltar al contenido</a>
+  <div class="app">
+    <aside class="rail">
+      <a class="brand" href="{{ url_for('hoy') }}">
+        <span class="brand-mark">{{ ui.icon('mark') }}</span>
+        <span class="brand-name">Prospección<small>Ibiza · bandeja local</small></span>
+      </a>
+
+      <section class="quota" aria-label="Envíos de hoy">
+        <p class="quota-head"><span>Enviados hoy</span><span class="quota-n num"><b>{{ tabs.sent_today }}</b>/{{ tabs.limits.total }}</span></p>
+        {{ ui.meter(tabs.sent_today, tabs.limits.total, 'accent', tabs.sent_today ~ ' de ' ~ tabs.limits.total ~ ' envíos de hoy') }}
+        <p class="quota-meta">Primeros emails <span class="num">{{ tabs.first_today }}/{{ tabs.limits.first }}</span></p>
+      </section>
+
+      <nav class="nav" aria-label="Secciones">
+        {% for group, keys in nav %}
+        <p class="nav-label">{{ group }}</p>
+        <ul>
+          {% for key in keys %}
+          {% set n = tabs.get(key) or (tabs.jobs if key == 'lotes' else 0) %}
+          <li><a href="{{ url_for(key) }}"{% if key == sheet %} aria-current="page"{% endif %}>{{ ui.icon(icons[key]) }}<span class="nav-text">{{ sheets[key] }}</span>{% if n %}<span class="count c-{{ key }} num"><span class="visually-hidden">: </span>{{ n }}</span>{% endif %}</a></li>
+          {% endfor %}
+        </ul>
+        {% endfor %}
+      </nav>
+
+      <div class="rail-foot">
+        {% if test_mode %}{{ ui.chip('Modo prueba', 'amber') }}{% endif %}
+        {% if mail_ready %}
+        <p class="sender"><span class="dot t-emerald" aria-hidden="true"></span><span class="visually-hidden">Envía desde </span><span class="sender-addr">{{ mail_from }}</span></p>
+        {% else %}
+        <p class="sender is-off"><span class="dot t-rose" aria-hidden="true"></span>Correo sin configurar</p>
+        {% endif %}
+      </div>
+    </aside>
+
+    <div class="stage">
+      <header class="topbar">
+        <nav class="crumbs" aria-label="Estás en">
+          {% block crumbs %}<span class="crumb-now" aria-current="page">{{ sheets[sheet] }}</span>{% endblock %}
+        </nav>
+        <div class="topbar-tools">
+          {% if tabs.jobs %}<a class="live" href="{{ url_for('lotes') }}"><span class="live-dot" aria-hidden="true"></span>{{ tabs.jobs }} en análisis</a>{% endif %}
+          <form class="search" role="search" method="get" action="{{ url_for('prospectos') }}">
+            {{ ui.icon('search') }}
+            <label class="visually-hidden" for="q-top">Buscar un negocio</label>
+            <input id="q-top" type="search" name="q" placeholder="Buscar negocio, email o categoría">
+            <input type="hidden" name="todo" value="1">
+          </form>
+        </div>
+      </header>
+      <main id="main" class="work">
+        {% for message in get_flashed_messages() %}
+        <p class="notice" role="status">{{ ui.icon('info') }}<span>{{ message }}</span></p>
+        {% endfor %}
+        {% block main %}{% endblock %}
+      </main>
+    </div>
+  </div>
+</body>
+</html>

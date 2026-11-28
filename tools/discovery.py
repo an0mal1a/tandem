@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import json
 import os
 import re
 import unicodedata
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -75,6 +77,13 @@ class Business:
     claimed: bool = False
     has_hours: bool = False
     seasonal: bool = False
+    category: str = ""
+    category_ids: tuple[str, ...] = ()
+    phone: str = ""
+    rating: float = 0.0
+    photos: int = 0
+    description: str = ""
+    hours: str = ""
 
     @property
     def identity(self) -> str:
@@ -112,10 +121,13 @@ def csv_businesses(path: Path, settings: dict):
                 reviews = max(0, int(row.get("reviews") or 0))
             except ValueError as exc:
                 raise ValueError(f"CSV, línea {line}: reviews debe ser un número entero.") from exc
+            category = (row.get("category") or "").strip()
             yield Business(
                 name=name, town=(row.get("town") or "Ibiza").strip(), sector=sector,
                 url=url, listing_url=website_url(row.get("gbp") or ""),
                 address=(row.get("address") or "").strip(), reviews=reviews,
+                category=category, category_ids=(category,) if category else (),
+                phone=(row.get("phone") or "").strip(),
             )
 
 
@@ -143,6 +155,27 @@ class DataForSEO:
         client = httpx.Client(base_url="https://api.dataforseo.com/v3/", auth=(user, password), timeout=35)
         return cls(client, max_calls)
 
+    def _status(self, data: dict) -> list[dict]:
+        task = (data.get("tasks") or [{}])[0]
+        for status in (data, task):
+            if status.get("status_code") != 20000:
+                raise ProviderError(f"DataForSEO {status.get('status_code')}: {status.get('status_message')}")
+        return task.get("result") or []
+
+    def categories(self) -> dict[str, int]:
+        """Categorías de Google con el número de negocios de cada una. DataForSEO no lo cobra."""
+        try:
+            response = self.client.get("business_data/business_listings/categories")
+            response.raise_for_status()
+            data = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise ProviderError(f"DataForSEO no devolvió el listado de categorías: {exc}") from exc
+        rows = []
+        for row in self._status(data):
+            rows.extend(row.get("items") or [row])
+        return {row["category_name"]: int(row.get("business_count") or 0)
+                for row in rows if isinstance(row, dict) and row.get("category_name")}
+
     def _request(self, endpoint: str, payload: dict) -> list[dict]:
         if self.calls >= self.max_calls:
             raise BudgetReached(f"Se alcanzó el límite de {self.max_calls} peticiones de DataForSEO.")
@@ -154,11 +187,7 @@ class DataForSEO:
         except (httpx.HTTPError, ValueError) as exc:
             raise ProviderError(f"DataForSEO no respondió correctamente en {endpoint}: {exc}") from exc
         self.cost += float(data.get("cost") or 0)
-        task = (data.get("tasks") or [{}])[0]
-        for status in (data, task):
-            if status.get("status_code") != 20000:
-                raise ProviderError(f"DataForSEO {status.get('status_code')}: {status.get('status_message')}")
-        return task.get("result") or []
+        return self._status(data)
 
     def discover(self, town: str, coordinates: str, sector: str, categories: list[str],
                  limit: int, offset: int) -> tuple[list[Business], int]:
@@ -183,11 +212,30 @@ class DataForSEO:
                 if item.get("type") == "organic"]
 
 
+DAYS = (("monday", "lunes"), ("tuesday", "martes"), ("wednesday", "miércoles"), ("thursday", "jueves"),
+        ("friday", "viernes"), ("saturday", "sábado"), ("sunday", "domingo"))
+
+
+def _clock(value: dict | None) -> str:
+    value = value or {}
+    return f"{int(value.get('hour') or 0):02d}:{int(value.get('minute') or 0):02d}"
+
+
+def summarize_hours(timetable: dict) -> str:
+    days = []
+    for key, label in DAYS:
+        slots = [slot for slot in timetable.get(key) or [] if isinstance(slot, dict)]
+        if slots:
+            days.append(f"{label} " + ", ".join(f"{_clock(s.get('open'))}-{_clock(s.get('close'))}" for s in slots))
+    return "; ".join(days)
+
+
 def from_listing(item: dict, fallback_town: str, sector: str) -> Business | None:
     name = (item.get("title") or "").strip()
     address = item.get("address") or ""
     info = item.get("address_info") or {}
-    hours = item.get("work_hours") or {}
+    # La API anida el horario y el estado en work_time.work_hours.
+    hours = (item.get("work_time") or {}).get("work_hours") or item.get("work_hours") or {}
     status = hours.get("current_status") or item.get("current_status")
     country = (info.get("country_code") or "ES").upper()
     if not name or status == "closed_forever" or country != "ES":
@@ -205,10 +253,51 @@ def from_listing(item: dict, fallback_town: str, sector: str) -> Business | None
     elif cid.isdigit():
         listing = f"https://www.google.com/maps?cid={cid}"
     rating = item.get("rating") or {}
+    timetable = hours.get("timetable") or {}
+    category_ids = tuple(c for c in item.get("category_ids") or [] if isinstance(c, str) and c)
     return Business(
         name=name, town=info.get("city") or fallback_town, sector=sector,
         url=website_url(item.get("url") or item.get("domain") or ""), listing_url=listing,
         address=address, source_id=place_id or cid, source="dataforseo",
         reviews=int(rating.get("votes_count") or 0), claimed=item.get("is_claimed") is True,
-        has_hours=any((hours.get("timetable") or {}).values()), seasonal=status == "temporarily_closed",
+        has_hours=any(timetable.values()), seasonal=status == "temporarily_closed",
+        category=(item.get("category") or "").strip(), category_ids=category_ids,
+        phone=(item.get("phone") or "").strip(), rating=float(rating.get("value") or 0),
+        photos=int(item.get("total_photos") or 0), description=(item.get("description") or "").strip()[:600],
+        hours=summarize_hours(timetable),
     )
+
+
+class CategoryCache:
+    """Listado gratuito de categorías de DataForSEO, guardado 30 días para validar la configuración."""
+
+    MAX_AGE = timedelta(days=30)
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def load(self, provider: DataForSEO | None = None, refresh: bool = False) -> dict[str, int]:
+        if self.path.exists() and not refresh:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            fetched = datetime.fromisoformat(data["fetched_at"])
+            if provider is None or datetime.now(timezone.utc) - fetched < self.MAX_AGE:
+                return data["categories"]
+        if provider is None:
+            return {}
+        categories = provider.categories()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps({"fetched_at": datetime.now(timezone.utc).isoformat(),
+                                         "categories": categories}, ensure_ascii=False), encoding="utf-8")
+        return categories
+
+
+def unknown_categories(settings: dict, known: dict[str, int]) -> dict[str, list[str]]:
+    """Categorías configuradas que DataForSEO no reconoce, por sector."""
+    if not known:
+        return {}
+    missing = {}
+    for key, sector in settings["sectors"].items():
+        bad = [c for c in sector["categories"] if c not in known]
+        if bad:
+            missing[key] = bad
+    return missing

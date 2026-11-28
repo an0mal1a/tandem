@@ -36,3 +36,14 @@ def test_ignores_other_tools_and_bad_input():
     assert run_hook("nmap x", tool="Read").returncode == 0
     r = subprocess.run([sys.executable, str(HOOK)], input="no es json", capture_output=True, text=True)
     assert r.returncode == 0
+
+
+def test_env_file_is_never_read_from_the_shell():
+    for command in ("cat .env", "head -5 ../.env", "grep -oE '^[A-Z_]+=' .env", "cp .env /tmp/x",
+                    "sed -n 1p /mnt/repo/.env", "cat .env.local"):
+        result = run_hook(command)
+        assert result.returncode == 2 and "credenciales" in result.stderr, command
+    for command in ("uv run --env-file .env python tools/prospecting_bot.py review",
+                    "uv run --env-file=.env python tools/x.py", "cat .env.example", "ls .envrc",
+                    "uv run python tools/fetch.py slug"):
+        assert run_hook(command).returncode == 0, command

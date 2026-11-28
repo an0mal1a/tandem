@@ -1,0 +1,63 @@
+# Contacto y envío: lo usan tools/crm.py, tools/mailer.py, tools/lint_email.py y la bandeja.
+# Las credenciales SMTP/IMAP van en .env (ver .env.example), nunca aquí.
+
+sender:
+  name: Pablo Diez
+  # Firma que la herramienta añade al enviar. El redactor NO la escribe en el cuerpo.
+  signature: |
+    Pablo Diez
+    Webs y programas a medida · Ibiza
+    impablo.dev
+  # Firma corta para los seguimientos (mismo hilo).
+  short_signature: |
+    Pablo
+  # Pie de TODOS los mensajes comerciales: quién escribe, de dónde sale la dirección y cómo
+  # darse de baja (LSSI art. 20-21 y RGPD art. 14). {source} es «vuestra web» o «vuestra ficha
+  # de Google» según dónde se encontró el email.
+  footer: "Os escribo a esta dirección porque aparece en {source}. Si no queréis más mensajes, contestad «baja» y no vuelvo a escribir."
+
+# Secuencia de primer contacto. Días desde el email 1.
+# OJO LEGAL (España): la LSSI art. 21 exige consentimiento previo para comunicaciones
+# comerciales por email, también entre empresas. Mandar MÁS DE 3 a un mismo destinatario en un
+# año sin ese consentimiento pasa de infracción leve a grave (art. 38.3.b). Por eso el máximo
+# por defecto es 3. Súbelo solo si asumes ese riesgo.
+sequence:
+  max_steps: 3
+  days: [0, 4, 11]
+  # Días buenos para enviar (0 = lunes): martes a jueves. Los seguimientos caen en el primero
+  # de estos días a partir de su fecha.
+  send_weekdays: [1, 2, 3]
+  # Franja en hora de Ibiza. Fuera de ella, la bandeja avisa (no bloquea).
+  send_window: ["09:00", "13:00"]
+  timezone: Europe/Madrid
+
+limits:
+  # Topes diarios de envío (primer contacto y total). Protegen el dominio y el volumen legal.
+  daily_first_touch: 15
+  daily_total: 30
+  # Emails de Gmail, Hotmail, etc. publicados por el negocio: se avisan como «gratuito».
+  # true = no se pueden enviar desde la bandeja.
+  block_free_email_domains: false
+
+# Longitud del cuerpo (sin firma ni pie). Lo comprueba tools/lint_email.py.
+words:
+  first: [40, 95]
+  followup: [18, 75]
+  whatsapp: [20, 60]
+
+replies:
+  # Avisa en «Hoy» si una respuesta lleva más de estas horas sin contestar.
+  answer_within_hours: 4
+  # «Ahora no» sin fecha: recordatorio a los N días.
+  not_now_days: 90
+  # Respuesta automática de ausencia: se aplazan los seguimientos N días.
+  out_of_office_days: 7
+
+# Modelo para «Sugerir respuesta» en la bandeja, como «proveedor/modelo»:
+#   claude-cli/sonnet      Claude Code con tu sesión (sin clave)
+#   codex-cli/gpt-6.2-sol  Codex con tu sesión (sin clave); razonamiento con PROSPECTING_WRITER_EFFORT
+#   anthropic/claude-sonnet-5-5 u openai/<modelo>  por API (necesitan su clave)
+# PROSPECTING_WRITER_PROVIDER/MODEL mandan sobre esto. Vacío: Claude Code con cli_model.
+writer:
+  model: claude-cli/sonnet
+  cli_model: sonnet

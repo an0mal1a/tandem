@@ -179,7 +179,10 @@ def capture(browser, url: str, viewport: dict, tag: str, out_dir, mobile: bool, 
     except Exception as exc:  # noqa: BLE001
         result["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
     finally:
-        context.close()
+        try:
+            context.close()
+        except Exception:  # noqa: BLE001: si Chromium se cerró solo, no tumbes el lote
+            pass
 
     imgs = sorted((r for r in requests if r["type"] == "image"), key=lambda r: -r["bytes"])
     result["requests"] = {

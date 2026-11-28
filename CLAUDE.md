@@ -6,6 +6,27 @@ del email. El criterio principal es la renovación: diseño antiguo, tecnología
 entiende el negocio al entrar, móvil, conversión y confianza.
 Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/scoring.yaml`.
 
+## Piloto automático (antes de las 3 fases)
+
+`tools/prospecting_bot.py run` (o el cron) encadena:
+
+1. **Descubre** fichas en Ibiza (DataForSEO Business Listings).
+2. **Escanea gratis**: descarta lo que no encaja con `config/ibiza.yaml` (sectores A/B/C,
+   categorías excluidas), mira si tiene web propia o solo redes, lee la portada y las páginas de
+   contacto y aviso legal (emails publicados, con su fuente) y hace capturas.
+3. **Puntúa por reglas** de 0 a 100 (sector 35, actividad 25, hueco digital 30, contacto 10;
+   competencia -15).
+4. **Revisor IA** (`tools/reviewer.py`, modelo barato, criterios en `playbooks/reviewer.md`) para
+   lo que pasa de `reviewer.min_score` (85): `analizar`, `descartar` (competencia, web correcta,
+   cadenas...) o `dudoso`.
+5. **Análisis completo** (`/analyze` en modo no interactivo) de lo aprobado, con tope diario.
+   Deja `analysis.md` y la secuencia de emails como borrador.
+6. **Bandeja** (`prospecting_bot.py serve`, navegación lateral y lista con panel): Pablo revisa y pulsa
+   «Enviar» (SMTP). Envíos, respuestas (IMAP, `sync`), seguimientos, bajas y rebotes quedan
+   registrados en `pipeline/review/queue.sqlite3` (`tools/crm.py`).
+
+Lo que vendo no es solo web: también software a medida (ángulos S en `playbooks/sales-angles.md`).
+
 ## Flujo (3 fases, de más barata a más cara)
 
 1. **Triaje (gratis)**: skill `triage`. Descarga pasiva, detección de stack, señales on-page,
@@ -14,9 +35,10 @@ Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/
    nueva (`nueva|mejorar|mantener`).
 2. **Análisis profundo (cuesta API)**: skill `deep-analysis`. Solo si el potencial es `medio` o
    `alto` (o si el usuario pasa `--deep`). Usa claude-seo (`/seo ...`) y DataForSEO.
-3. **Outreach**: skill `outreach` + agente `outreach-writer`. Solo borrador, nunca se envía.
+3. **Outreach**: skill `outreach` + agente `outreach-writer`. Deja una secuencia de 3 emails
+   (`outreach/secuencia-<fecha>.md`) que se envía desde la bandeja, nunca desde un agente.
 
-Comandos: `/analyze`, `/batch`, `/redesign`, `/email`, `/disclose`, `/status`.
+Comandos: `/autopilot`, `/analyze`, `/batch`, `/redesign`, `/email`, `/disclose`, `/status`.
 
 La valoración mira, entre otras cosas, tres cosas que el dueño nota enseguida: si cada línea de
 su negocio se reconoce a primera vista (p. ej. el restaurante), si la web es intuitiva y si se
@@ -37,7 +59,9 @@ ve anticuada. También compara lo que dice la web con lo que dice su ficha de Go
    de costes de claude-seo y respeta `deep_analysis` en `config/scoring.yaml`.
 5. **Siempre España y español en DataForSEO** (valores en `scoring.yaml`). Los defaults de la
    herramienta son EE. UU./inglés y dan datos que no sirven.
-6. **Nunca envíes ni programes emails ni mensajes.** Solo escribe borradores en `outreach/`.
+6. **Ningún agente ni el bot envían ni programan emails o mensajes.** Solo escriben borradores en
+   `outreach/`. Envía únicamente Pablo, con el botón «Enviar» de la bandeja, que comprueba
+   bajas, topes diarios y el lint antes de usar el SMTP y lo registra todo.
 7. **Hallazgos de seguridad no son un gancho comercial.** Van a la sección 8 del análisis y se
    gestionan con `/disclose` (ver `playbooks/security-disclosure.md`), en un mensaje aparte y
    sin oferta de servicios.
@@ -50,11 +74,14 @@ ve anticuada. También compara lo que dice la web con lo que dice su ficha de Go
     que no has abierto. Anota siempre las razones para NO vender (`counter_signals`): si la web
     está bien, el veredicto es `mantener`. Tecnología vieja no es un fallo de seguridad.
 
-11. **El email es una venta en lenguaje de cliente, no un informe.** Habla de lo que ve su
-    cliente (la carta no se encuentra, no hay botón para reservar, se ve de hace años), no de
-    lo que mide la herramienta. Sin jerga, sin seguridad, sin cifras, una sola pregunta (el
-    boceto gratis de `config/profile.md`). Reglas en `playbooks/email-style.md` y ángulos en
-    `playbooks/sales-angles.md`. Antes de entregar un borrador: `uv run python tools/lint_email.py <slug>`.
+11. **El email busca una respuesta y no puede ofender.** Se pueden señalar errores, pero solo
+    los probados (`[V: ...]` en las notas internas) y contados como hechos que ve su cliente y
+    como circunstancia, nunca como culpa: nada de «anticuada», «fea», «deberíais», «perdéis
+    clientes», comparaciones con la competencia, jerga, seguridad ni cifras. Una sola pregunta
+    de sí o no (notas, boceto o vídeo). Máximo 3 emails por secuencia (LSSI). Reglas en
+    `playbooks/email-style.md`, `playbooks/sales-angles.md` y `playbooks/reader-profiles.md`.
+    Antes de entregar: `uv run python tools/lint_email.py <slug>` (la bandeja no deja enviar lo
+    que el lint marca como ofensivo).
 
 ## Estilo
 
@@ -77,13 +104,19 @@ prospects/<slug>/
                render.json
     derived/   stack.json, triage.json, legacy.json, first_screen.json, assessment.json,
                renewal.json, text/ (lo calculado o puntuado a partir de raw/)
-    outreach/  borradores de email
+    outreach/  secuencias de email (secuencia-AAAA-MM-DD.md; las antiguas email-*.md se leen igual)
 ```
 
 ## Herramientas (siempre con `uv run python tools/...`)
 
 `new_prospect.py`, `fetch.py <slug>`, `stack.py <slug>`, `legacy.py <slug>`,
 `firstscreen.py <slug>`, `score.py <slug>`, `assess.py <slug> [--hints]`,
-`check_evidence.py <slug>`, `lint_email.py <slug>`, `pipeline.py list|set|show|due`.
+`check_evidence.py <slug>`, `lint_email.py <slug>`, `pipeline.py list|set|show|due`,
+`prospecting_bot.py run|review|rescore|worker|analyze|sync|categories|serve` (piloto
+automático: `lead_score.py` puntúa, `reviewer.py` filtra con IA, `autopilot.py` lanza los
+análisis, `crm.py` lleva hilos y seguimientos, `mailer.py` envía y lee el correo,
+`contacts.py` saca los emails publicados, `sequence.py` lee las secuencias, `replies.py`
+sugiere respuestas). Envío y correo se configuran en `.env` (ver `.env.example`) y
+`config/outreach.yaml`.
 Capturas (necesita Chrome y `uv sync --extra render`):
 `uv run --extra render python tools/screenshot.py <slug>`.

@@ -41,6 +41,7 @@ variables de entorno, usa un `.env` local (ignorado por git, ver `.env.example`)
 /email ejemplo-com                           # rehace el borrador
 /disclose ejemplo-com                        # aviso de seguridad (sin venta)
 /status                                      # pipeline y seguimientos pendientes
+/autopilot                                   # lote del piloto automático y resumen
 ```
 
 Google Maps casi nunca se deja leer de forma automática. Si falla, pega el texto de la
@@ -70,64 +71,174 @@ archivo de `inbox/` y pásalo con `--gbp`.
 Todo lo que se afirma en `analysis.md` lleva etiqueta de evidencia y se comprueba con
 `tools/check_evidence.py` y el agente `evidence-reviewer`.
 
-## Bot de prospección para Ibiza
+## Piloto automático: de la ficha de Google al email enviado
 
-El bot busca negocios en cinco municipios, comprueba si tienen una web propia y prepara una
-bandeja local de revisión. El piloto cubre clínicas privadas, chárter y excursiones, y gestión de
-villas. Las zonas, categorías y motivos comerciales se editan en [config/ibiza.yaml](config/ibiza.yaml).
+El bot hace la parte que da pereza y te deja solo lo que necesita tu criterio. Cada lote:
+
+1. **Descubre** fichas de Google en Ibiza con DataForSEO Business Listings, sector por sector.
+2. **Filtra sin gastar**: descarta lo que no encaja con el perfil (bares, comercio,
+   peluquerías...) y las fichas sin actividad, sin descargar su web.
+3. **Escanea la web** de los que encajan, en modo pasivo: si es propia o solo redes, la portada,
+   las páginas de contacto y aviso legal (emails publicados, con la página donde aparecen),
+   capturas y señales de antigüedad.
+4. **Puntúa de 0 a 100**: sector (35) + actividad (25) + hueco digital (30) + contacto (10). Las
+   fichas que se anuncian también como diseño web o software pierden 15 (competencia).
+5. **Revisor IA**: lo que pasa de 85 lo mira un modelo barato con el dossier y las capturas y
+   decide `analizar`, `descartar` (agencias que ya hacen webs, webs correctas, cadenas...) o
+   `dudoso`. Criterios en [playbooks/reviewer.md](playbooks/reviewer.md): edítalos cuando veas
+   que se equivoca.
+6. **Análisis completo** de lo aprobado (`/analyze` con Claude Code en modo no interactivo,
+   máximo `reviewer.max_auto_analyses_per_day` al día). Deja `analysis.md` y una secuencia de 3
+   emails como borrador. Nunca envía nada.
+7. **Bandeja**: tú lo lees, lo retocas si quieres y pulsas **Enviar**. Los seguimientos se
+   programan solos (martes a jueves) y se paran en cuanto responden.
 
 ### Primer lote
 
-1. Ejecuta `uv sync --extra render` y `uv run --extra render playwright install chromium`.
-2. Si todavía no tienes `.env`, copia `.env.example`. Rellena `DATAFORSEO_USERNAME` con
-   el usuario de la API y `DATAFORSEO_PASSWORD` con su contraseña API.
-3. Ejecuta el lote y abre la bandeja.
+1. `uv sync --extra render` y `uv run --extra render playwright install chromium`.
+2. Copia `.env.example` a `.env` y rellena `DATAFORSEO_USERNAME` y `DATAFORSEO_PASSWORD`
+   (las credenciales de la API, no las de la web).
+3. Comprueba gratis que las categorías del perfil existen y busca otras si hace falta:
 
-```bash
-uv run --env-file .env --extra render python tools/prospecting_bot.py run
-uv run python tools/prospecting_bot.py serve
-```
+   ```bash
+   uv run --env-file .env python tools/prospecting_bot.py categories --check
+   uv run --env-file .env python tools/prospecting_bot.py categories --search consult
+   ```
 
-Entra en <http://127.0.0.1:8765>. **Por revisar** muestra hasta diez casos, ordenados
-por prioridad. **Todos** permite comprobar también los casos con poca evidencia y los
-que conviene mantener. Usa **Me interesa**, **Revisar después** o **Descartar** para
-guardar tu decisión. La bandeja y las capturas están en `pipeline/review/`. El panel responde
-solo en tu equipo y se puede abrir mientras corre un lote.
+4. Lanza el lote y abre la bandeja:
+
+   ```bash
+   uv run --env-file .env --extra render python tools/prospecting_bot.py run
+   uv run python tools/prospecting_bot.py serve
+   ```
+
+   Entra en <http://127.0.0.1:8765>. A la izquierda, la navegación (con lo enviado hoy frente
+   al tope diario y lo pendiente de cada sección); arriba, la ruta y un buscador de negocios:
+
+   | Sección | Qué hay |
+   |---------|---------|
+   | **Hoy** | Lo que toca hacer, por urgencia: respuestas sin contestar, seguimientos que vencen, borradores listos, dudosos del revisor, recordatorios de «ahora no». Las cifras de los últimos 30 días (respuestas, interesados, rebotes, bajas) y el embudo por fases. |
+   | **Prospectos** | Lista y panel lateral: eliges un negocio y a la derecha ves su puntuación desglosada, el veredicto del revisor IA, el contacto, el siguiente paso, tu decisión y las capturas, sin perder la lista. La barra del embudo filtra por fase; además hay filtros por etapa, sector, web y email, búsqueda y orden. |
+   | **Para enviar** | Primeros emails listos para revisar y enviar. |
+   | **Seguimientos** | Emails 2 y 3 vencidos, de hoy y de los próximos 7 días, y los recordatorios de «ahora no». |
+   | **Conversaciones** | Lista de hilos a la izquierda y la conversación a la derecha: los mensajes, un cuadro para escribir, «Sugerir respuesta con IA» y los estados (interesado, ahora no, ganado, baja...). |
+   | **Enviados** | Registro de todo lo enviado. |
+   | **Lotes** | Lanzar procesos, el modelo que usa cada papel (y de dónde sale), la cola de análisis, los lotes del bot y los últimos eventos. |
+
+   En la ficha de cada negocio: el revisor IA (a favor y en contra), la secuencia editable con el
+   botón **Enviar ahora**, el análisis completo, el historial y, al lado, los datos, los emails
+   encontrados (con su fuente), el desglose de puntos y las capturas. **Analizar a fondo** lanza
+   el análisis de cualquier ficha a mano.
+
+Para un primer lote pequeño: `run --sector agencias --sector consultoras --limit 10
+--max-api-calls 8 --no-analyze`. Desde Claude Code también puedes usar `/autopilot`.
+
+### Análisis completo automático
+
+- Se encola cuando el revisor IA dice `analizar` (hasta `reviewer.max_auto_analyses_per_day`
+  al día) o cuando pulsas **Analizar a fondo** en la bandeja, y se procesa hasta
+  `autopilot.max_analyses_per_lot` (3) por ejecución del `worker`. Usa tu sesión de Claude Code
+  (`claude -p`) y, si el potencial sale medio o alto, el presupuesto de DataForSEO de
+  `deep_analysis` en `config/scoring.yaml`. Al terminar, la secuencia aparece en **Para enviar**.
+- Corre con permisos mínimos: solo escribe en `prospects/`, solo ejecuta los scripts del repo,
+  puede usar DataForSEO y no tiene acceso libre a la red. Lo demás se deniega y queda anotado
+  como limitación. Si quieres darle más (por ejemplo, los scripts de claude-seo), añádelo a
+  `autopilot.extra_allowed_tools`.
+- La ficha de Google que devuelve DataForSEO se guarda como `raw/gbp.md` del prospecto, así
+  que el análisis la usa como evidencia.
+- El análisis no necesita ninguna clave de API: usa tu sesión de Claude Code. Las claves de
+  `.env` (Anthropic, OpenAI, DataForSEO) no se le pasan; DataForSEO lo usa a través de su MCP.
+- Ver qué se lanzaría sin ejecutar nada: `prospecting_bot.py analyze --dry-run`. Repetir uno
+  fallido: `prospecting_bot.py analyze --retry <id>` (el id sale en la bandeja).
+- **Con Codex en vez de Claude Code**: `autopilot.model: codex-cli/gpt-6.2-sol` (y
+  `autopilot.effort`) en `config/ibiza.yaml`, o `PROSPECTING_ANALYSIS_PROVIDER=codex-cli`. Codex
+  lee `CLAUDE.md`, el comando `/analyze` y las skills y hace el mismo trabajo, con estas
+  diferencias: no tiene la fase 2 (ni DataForSEO ni claude-seo; queda anotado en Limitaciones),
+  corre en el sandbox de Codex con escritura solo en `prospects/` y `pipeline/` y red para la
+  descarga pasiva, las reglas de `.codex/rules/passive.rules` le prohíben los escáneres, y el
+  mismo hook de observación pasiva de Claude (`.codex/hooks.json`) le bloquea los envíos de
+  formularios y la lectura de `.env`. Antes de cada análisis se comprueba que `.codex/hooks.json`
+  solo tiene ese hook; si cambia, no se lanza.
+
+### Modelos por papel
+
+Cada papel se elige como «proveedor/modelo». Proveedores: `claude-cli` y `codex-cli` (tu sesión,
+sin clave) y `anthropic` u `openai` (API, con su clave en `.env`). Las variables
+`PROSPECTING_<PAPEL>_PROVIDER`, `_MODEL` y `_EFFORT` mandan sobre la configuración; `_EFFORT`
+(`minimal` a `xhigh`) solo cuenta con `codex-cli`. La sección **Lotes** de la bandeja muestra lo
+que está en uso y de dónde sale.
+
+| Papel | Configuración | Variables | Proveedores |
+|-------|---------------|-----------|-------------|
+| Revisor IA | `reviewer.model` en `config/ibiza.yaml` (`claude-cli/haiku`) | `PROSPECTING_REVIEWER_*` | los cuatro |
+| Análisis completo | `autopilot.model` y `autopilot.effort` en `config/ibiza.yaml` | `PROSPECTING_ANALYSIS_*` | `claude-cli`, `codex-cli` |
+| Sugerir respuesta | `writer.model` en `config/outreach.yaml` (`claude-cli/sonnet`) | `PROSPECTING_WRITER_*` | los cuatro |
+| Valoración visual | `vision.model` en `config/ibiza.yaml` (vacío: sin valoración) | `PROSPECTING_VISION_*` | los cuatro |
+
+Para comparar revisores con tus propias decisiones: `prospecting_bot.py review --calibrar
+--modelo codex-cli/gpt-6-luna`.
 
 ### Fuentes, límites y evaluación visual
 
-- El descubrimiento utiliza [DataForSEO Business Listings](https://docs.dataforseo.com/v3/business_data/business_listings/search/live/).
-  El lote evalúa hasta 45 negocios y realiza como máximo 45 peticiones a DataForSEO,
-  contando tanto la búsqueda de fichas como la búsqueda orgánica de las webs que faltan.
-  La salida indica las peticiones y el coste que devuelve el proveedor. Puedes reducir el
-  alcance con `--zone Eivissa --sector salud --limit 12 --max-api-calls 10`.
-- **Web propia no localizada** significa que la búsqueda por nombre y localidad no produjo
-  un dominio verificable. **Por verificar** cubre, entre otros, dominios dudosos y páginas
-  que bloquean la lectura. Si una ficha está cerrada temporalmente, la bandeja lo indica.
-- Las capturas y las reglas locales detectan problemas medibles de móvil y señales
-  de antigüedad. Para puntuar también estética, claridad y llamadas a la acción a partir
-  de las capturas, añade a `.env` una `ANTHROPIC_API_KEY` y configura
-  `PROSPECTING_VISION_MODEL` con un [modelo de Claude compatible con imágenes](https://platform.claude.com/docs/en/build-with-claude/vision).
-  Esa opción envía las capturas públicas a Anthropic y se factura aparte.
-- Puedes probar sin DataForSEO con
-  `uv run --extra render python tools/prospecting_bot.py run --csv inbox/urls.csv`.
-  Admite `name,url,gbp` y, si los tienes, `town,sector,address,reviews`.
-  `gbp` debe ser un enlace si quieres abrirlo desde la bandeja.
-  Añade `--search-missing` y carga `.env` si quieres usar la API con ese CSV.
-  Para volver a evaluar casos pendientes, añade `--refresh`.
+- `--max-api-calls` (45 por defecto) limita las peticiones de pago a DataForSEO: búsquedas de
+  fichas y búsquedas de la web de quien no la tiene en la ficha. El listado de categorías es
+  gratis. La salida del lote indica las peticiones y el coste que devuelve la API.
+- `--limit` (45) limita las webs revisadas por lote; las fichas fuera de perfil no cuentan.
+- **Sin web propia** significa que la búsqueda por nombre y localidad no encontró un dominio
+  verificable. **Web por confirmar** cubre dominios dudosos y webs que bloquean la lectura.
+- Las capturas y las reglas locales detectan problemas medibles de móvil y señales de
+  antigüedad. Para puntuar también estética, claridad y llamadas a la acción a partir de las
+  capturas, pon en `vision.model` (o en `PROSPECTING_VISION_PROVIDER` y
+  `PROSPECTING_VISION_MODEL`) un modelo que acepte imágenes: `claude-cli/haiku` o
+  `codex-cli/gpt-6-luna` usan tu sesión; `anthropic/...` u `openai/...` usan la API y su clave.
+  El proveedor es uno solo de esos cuatro nombres, no una lista. Envía las capturas públicas
+  (dos por web revisada) a ese proveedor. Sin esto, el bot funciona igual con las reglas locales.
+- Sin DataForSEO: `run --csv inbox/urls.csv` (columnas `name,url,gbp` y, si las tienes,
+  `town,sector,address,reviews,category,phone`). Con `--search-missing` busca las webs que
+  falten. `--refresh` vuelve a evaluar lo pendiente.
 
-### Ejecución semanal
+### Correo: enviar y leer respuestas
 
-Después de revisar el piloto, puedes programar el mismo comando en cron o en el programador
-del equipo donde se vaya a ejecutar. Ejemplo en cron en Linux o WSL, los lunes a las 09:00
-del equipo. Sustituye las dos rutas por las tuyas.
+1. Usa un **dominio o subdominio secundario** para la prospección (por ejemplo,
+   `impablo.es` o `hola.impablo.dev`) con su propio buzón, y configura **SPF, DKIM y DMARC** en
+   el DNS (tu proveedor de correo te da los registros). Si algo sale mal, la reputación que
+   sufre no es la del dominio principal. Si es nuevo, caliéntalo 3-4 semanas con pocos envíos.
+2. En `.env` (ver `.env.example`): `PROSPECTING_MAIL_FROM` (por defecto
+   `Pablo Diez <hola@impablo.dev>`), `PROSPECTING_SMTP_HOST`, `PROSPECTING_SMTP_SECURITY`
+   (`ssl` o `starttls`), `PROSPECTING_SMTP_PASSWORD` y, para leer respuestas,
+   `PROSPECTING_IMAP_HOST`. Con `PROSPECTING_IMAP_SENT_FOLDER` guarda una copia en Enviados.
+3. **Prueba primero en modo prueba**: con `PROSPECTING_MAIL_TEST_TO=tu-email` todos los envíos
+   van a ti, con una nota de a quién iban. Quítalo cuando el flujo te convenza.
+4. Abre la bandeja con el `.env` cargado: `uv run --env-file .env python tools/prospecting_bot.py serve`.
+
+Los emails salen en texto plano, sin seguimiento de aperturas ni de clics (se mide la
+respuesta), con cabecera `List-Unsubscribe` y un pie con de dónde sale la dirección y cómo
+darse de baja. Topes diarios en [config/outreach.yaml](config/outreach.yaml) (15 primeros
+contactos, 30 en total). Una baja o un rebote bloquean esa dirección para siempre. Si los
+rebotes pasan del 2 %, «Hoy» avisa en rojo.
+
+`sync` lee el buzón (solo lo que responde a tus envíos) y clasifica cada mensaje: respuesta
+(para la secuencia), baja (bloquea), rebote (bloquea y cierra) o ausencia (aplaza los
+seguimientos 7 días).
+
+### Ejecución programada (cron)
+
+En Linux o WSL. Sustituye las rutas. Lote los lunes a las 09:00, cola de análisis cada hora
+de 9 a 20 y buzón cada 15 minutos en horario laboral:
 
 ```cron
-0 9 * * 1 cd /ruta/al/proyecto && /ruta/a/uv run --locked --env-file .env --extra render python tools/prospecting_bot.py run >> pipeline/review-lotes.log 2>&1
+0 9 * * 1    cd /ruta/al/proyecto && /ruta/a/uv run --locked --env-file .env --extra render python tools/prospecting_bot.py run >> pipeline/review-lotes.log 2>&1
+30 9-20 * * * cd /ruta/al/proyecto && /ruta/a/uv run --locked --env-file .env python tools/prospecting_bot.py worker >> pipeline/review-lotes.log 2>&1
+*/15 8-21 * * * cd /ruta/al/proyecto && /ruta/a/uv run --locked --env-file .env python tools/prospecting_bot.py sync >> pipeline/review-sync.log 2>&1
 ```
 
-El bot guarda el punto de continuación de cada búsqueda y conserva tus decisiones al
-volver a encontrar el mismo negocio.
+El bot guarda por dónde va cada búsqueda, así que cada semana trae fichas nuevas, y conserva
+tus decisiones aunque vuelva a encontrar el mismo negocio. Nada de esto envía emails: solo se
+envían desde la bandeja, con el botón.
+
+Otros subcomandos: `review` (pasa el revisor IA a lo ya puntuado; `--lead ID` para una ficha),
+`rescore` (recalcula la puntuación sin red), `analyze --lead ID` (análisis completo de una
+ficha).
 
 ## Antes de usarlo en serio (revisa esto)
 
@@ -137,10 +248,17 @@ volver a encontrar el mismo negocio.
   `playbooks/claude-seo-integration.md`.
 - **Código de localización de España** en DataForSEO: `2724`. Compruébalo en su endpoint de
   localizaciones y, si quieres, usa el de las Islas Baleares.
-- **Emails en frío**: la LSSI exige identificarte y ofrecer una forma de darse de baja. Las
-  plantillas lo incluyen, pero no soy abogado: valídalo si vas a escalar el envío.
-- **Datos personales (RGPD)**: guarda solo datos de empresa y emails corporativos, y anota
-  las bajas en `prospects/<slug>/notes.md`.
+- **Emails en frío y la LSSI (importante)**: en España, el art. 21 de la LSSI exige
+  consentimiento previo para enviar comunicaciones comerciales por email, también a empresas.
+  Escribir a un email publicado por el negocio sin ese consentimiento es, en la práctica, una
+  infracción leve (multa de hasta 30.000 €); mandar **más de 3 en un año** al mismo destinatario
+  pasa a grave (art. 38.3.b, de 30.001 a 150.000 €). Por eso la secuencia tiene 3 emails como
+  máximo, cada mensaje dice de dónde sale la dirección y cómo darse de baja, las bajas se
+  respetan al instante y el volumen es bajo y enviado a mano. Esto reduce el riesgo, no lo
+  elimina: no soy abogado, valídalo antes de escalar.
+- **Datos personales (RGPD)**: se guardan solo emails publicados por el propio negocio, con la
+  página y la fecha en que se encontraron (art. 14). Si alguien pregunta de dónde sacaste su
+  email, la ficha lo dice.
 
 ## Tests
 

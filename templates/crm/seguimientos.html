@@ -1,0 +1,54 @@
+{% extends "crm/_base.html" %}
+{% import "crm/_ui.html" as ui with context %}
+{% block crumbs %}<span>Bandeja</span>{{ ui.icon('chevron', 'crumb-sep') }}<span class="crumb-now" aria-current="page">Seguimientos</span>{% endblock %}
+{% macro group(items, title, tone, primary) %}
+{% if items %}
+<tbody>
+  <tr class="group-row"><th scope="rowgroup" colspan="4">{{ ui.chip(title, tone) }}<span class="muted num">{{ items|length }}</span></th></tr>
+  {% for f in items %}
+  <tr>
+    <td class="col-name"><a class="row-link" href="{{ url_for('lead', lead_id=f.lead_id) }}#m{{ f.id }}">{{ f.name }}</a><span class="cell-sub">Email {{ f.step }}{% if f.kind == 'cierre' %} · cierre{% endif %}</span></td>
+    <td class="nowrap num">{{ f.due_at[8:10] }}/{{ f.due_at[5:7] }}{% if f.days < 0 %}<span class="cell-sub bad-text">hace {{ -f.days }} d</span>{% elif f.days > 0 %}<span class="cell-sub">en {{ f.days }} d</span>{% else %}<span class="cell-sub">hoy</span>{% endif %}</td>
+    <td class="wrap"><span class="cell-text clamp">{{ (f.body or '')[:180] }}</span></td>
+    <td class="act"><a class="btn sm{{ ' primary' if primary else '' }}" href="{{ url_for('lead', lead_id=f.lead_id) }}#m{{ f.id }}">Revisar y enviar</a></td>
+  </tr>
+  {% endfor %}
+</tbody>
+{% endif %}
+{% endmacro %}
+{% block main %}
+<header class="page-head">
+  <div>
+    <h1>Seguimientos <span class="h-count num">{{ buckets.vencidos|length + buckets.hoy|length }}</span></h1>
+    <p class="sub">Solo aparece el siguiente email de cada secuencia en marcha. Cada uno añade algo nuevo; si no te convence, «No enviar este». En cuanto respondan, se paran todos.</p>
+  </div>
+</header>
+{% if not (buckets.vencidos or buckets.hoy or buckets.proximos or buckets.recordatorios) %}
+{% call ui.empty('No hay seguimientos pendientes', 'Aparecen cuando envías el primer email de una secuencia.', 'clock') %}<a class="btn" href="{{ url_for('enviar') }}">{{ ui.icon('send') }}Para enviar</a>{% endcall %}
+{% else %}
+{% if buckets.vencidos or buckets.hoy or buckets.proximos %}
+<div class="table-wrap">
+  <table class="table">
+    <thead><tr><th scope="col" class="col-name">Negocio</th><th scope="col">Fecha</th><th scope="col">Empieza así</th><th scope="col"><span class="visually-hidden">Acción</span></th></tr></thead>
+    {{ group(buckets.vencidos, 'Vencidos', 'rose', True) }}
+    {{ group(buckets.hoy, 'Hoy', 'amber', True) }}
+    {{ group(buckets.proximos, 'Próximos 7 días', 'slate', False) }}
+  </table>
+</div>
+{% endif %}
+{% if buckets.recordatorios %}
+<h2 class="section-title pad">Recordatorios de «ahora no»</h2>
+<div class="table-wrap">
+  <table class="table">
+    <thead><tr><th scope="col" class="col-name">Negocio</th><th scope="col">Recordar el</th><th scope="col">Email</th><th scope="col"><span class="visually-hidden">Acción</span></th></tr></thead>
+    <tbody>
+      {% for r in buckets.recordatorios %}
+      <tr><td class="col-name"><span class="row-name">{{ r.name }}</span></td><td class="num">{{ r.remind_at }}</td><td><span class="addr">{{ r.to_addr }}</span></td>
+        <td class="act"><a class="btn sm" href="{{ url_for('hilo', thread_id=r.thread_id) }}#responder">Escribir</a></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

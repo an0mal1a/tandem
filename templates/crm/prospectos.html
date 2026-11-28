@@ -1,0 +1,107 @@
+{% extends "crm/_base.html" %}
+{% import "crm/_ui.html" as ui with context %}
+{% block crumbs %}<span>Prospección</span>{{ ui.icon('chevron', 'crumb-sep') }}<a href="{{ url_for('prospectos') }}"{% if not (stage or phase or args) %} aria-current="page" class="crumb-now"{% endif %}>Prospectos</a>{% if stage or phase %}{{ ui.icon('chevron', 'crumb-sep') }}<span class="crumb-now" aria-current="page">{% if stage %}{{ stages[stage] }}{% else %}{{ (pipe.phases|selectattr('key', 'equalto', phase)|first).label }}{% endif %}</span>{% endif %}{% endblock %}
+{% macro sorthead(key, label, cls="") -%}
+{%- set next_dir = 'asc' if (sort == key and desc) else 'desc' -%}
+<th scope="col" class="{{ cls }}"{% if sort == key %} aria-sort="{{ 'descending' if desc else 'ascending' }}"{% endif %}><a class="sort{% if sort == key %} is-sorted{% endif %}" href="{{ url_for('prospectos', orden=key, dir=next_dir, **args) }}">{{ label }}{% if sort == key %}{{ ui.icon('down' if desc else 'up') }}{% endif %}</a></th>
+{%- endmacro %}
+{% block main %}
+<div class="split">
+  <div class="split-main">
+    <header class="page-head">
+      <div>
+        <h1>Prospectos <span class="h-count num">{{ total }}</span></h1>
+        <p class="sub">{% if stage %}Etapa «{{ stages[stage] }}»{% elif phase %}Fase «{{ (pipe.phases|selectattr('key', 'equalto', phase)|first).label }}»{% elif show_all %}Todo, incluido lo descartado, lo cerrado y lo sin escanear{% elif args %}Activos con los filtros de abajo{% else %}Activos: los {{ pipe.total }} del embudo y {{ stage_counts.descartado_ia }} que descartó la IA, por si rescatas alguno{% endif %}</p>
+      </div>
+      <div class="actions">
+        {% if args %}<a class="btn ghost" href="{{ url_for('prospectos') }}">Quitar filtros</a>{% endif %}
+        {% if show_all %}<a class="btn" href="{{ url_for('prospectos') }}">Solo activos</a>{% else %}<a class="btn" href="{{ url_for('prospectos', todo=1) }}">Ver todo</a>{% endif %}
+      </div>
+    </header>
+
+    <div class="pad">{{ ui.pipeline(pipe, phase) }}</div>
+
+    <form class="filters" method="get" action="{{ url_for('prospectos') }}" role="search" aria-label="Filtrar prospectos">
+      {% if phase and not stage %}<input type="hidden" name="fase" value="{{ phase }}">{% endif %}
+      {% if show_all %}<input type="hidden" name="todo" value="1">{% endif %}
+      <input type="hidden" name="orden" value="{{ sort }}">
+      <input type="hidden" name="dir" value="{{ 'desc' if desc else 'asc' }}">
+      <label class="field"><span class="visually-hidden">Etapa</span>
+        <select name="etapa"{% if stage %} class="is-set"{% endif %}>
+          <option value="">Etapa</option>
+          {% for key, label in stages.items() %}{% if stage_counts[key] %}<option value="{{ key }}"{% if key == stage %} selected{% endif %}>{{ label }} ({{ stage_counts[key] }})</option>{% endif %}{% endfor %}
+        </select>
+      </label>
+      <label class="field"><span class="visually-hidden">Sector</span>
+        <select name="sector"{% if sector %} class="is-set"{% endif %}>
+          <option value="">Sector</option>
+          {% for s in sectors %}<option{% if s == sector %} selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="field"><span class="visually-hidden">Web</span>
+        <select name="web"{% if web %} class="is-set"{% endif %}>
+          <option value="">Web</option>
+          {% for key, label in verdicts.items() %}<option value="{{ key }}"{% if key == web %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="field"><span class="visually-hidden">Email</span>
+        <select name="email"{% if email %} class="is-set"{% endif %}>
+          <option value="">Email</option>
+          <option value="con"{% if email == 'con' %} selected{% endif %}>Con email</option>
+          <option value="sin"{% if email == 'sin' %} selected{% endif %}>Sin email</option>
+        </select>
+      </label>
+      {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
+      <button class="btn">Filtrar</button>
+      {% if query %}<a class="chip-btn" href="{{ url_for('prospectos', **dict(request.args|items|rejectattr(0, 'in', ['q', 'pagina', 'sel']))) }}" title="Quitar la búsqueda">Búsqueda: «{{ query }}»{{ ui.icon('x') }}<span class="visually-hidden">quitar</span></a>{% endif %}
+    </form>
+
+    {% if not rows %}
+    {% call ui.empty('No hay prospectos con este filtro', 'Prueba con otra etapa o quita los filtros.', 'search') %}<a class="btn" href="{{ url_for('prospectos', todo=1) }}">Ver todo</a>{% endcall %}
+    {% else %}
+    <div class="table-wrap">
+      <table class="table leads">
+        <thead>
+          <tr>
+            {{ sorthead('negocio', 'Negocio', 'col-name') }}
+            {{ sorthead('etapa', 'Etapa · web') }}
+            {{ sorthead('puntos', 'Puntos', 'n') }}
+            {{ sorthead('resenas', 'Contacto · reseñas', 'hide-md') }}
+            {{ sorthead('actividad', 'Actividad', 'n hide-md hide-lg') }}
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+          {% set is_sel = r.id == sel %}
+          <tr{% if is_sel %} class="is-selected"{% endif %}>
+            <td class="col-name">
+              {% if r.assessed %}<a class="row-link" href="{{ url_for('prospectos', sel=r.id, orden=sort, dir='desc' if desc else 'asc', pagina=number, **args) }}"{% if is_sel %} aria-current="true"{% endif %}>{{ r.name }}</a>{% else %}<span class="row-name">{{ r.name }}</span>{% endif %}
+              <span class="cell-sub">{{ r.category or '—' }}{% if r.town %} · {{ r.town }}{% endif %}{% if r.competitor %} · <span class="warn-text">competencia</span>{% endif %}</span>
+            </td>
+            <td>{{ ui.chip(r.stage_label ~ (' ' ~ r.t_sent ~ '/' ~ r.t_steps if r.stage == 'secuencia' else ''), stage_tones.get(r.stage, 'slate')) }}<span class="cell-sub">{{ verdicts.get(r.web_status, 'Sin valorar') }}{% if r.ai and r.ai_hook_strength is not none %} · gancho {{ r.ai_hook_strength }}/3{% endif %}</span></td>
+            <td class="n">{% if r.assessed and r.band != 'skip' %}<span class="score t-{{ ui.band_tone(r.band) }} num">{{ r.priority }}</span>{% elif r.assessed %}<span class="muted num">{{ r.priority }}</span>{% endif %}</td>
+            <td class="col-contact hide-md">{% if r.email %}<span class="addr">{{ r.email }}</span>{% elif r.phone %}<span class="addr">tel. {{ r.phone }}</span>{% else %}<span class="muted">Sin contacto</span>{% endif %}<span class="cell-sub">{% if r.reviews %}{{ r.reviews }} reseñas{% if r.rating %} · {{ '%.1f'|format(r.rating) }} de 5{% endif %}{% else %}sin reseñas{% endif %}{% if r.email_kind == 'gratuito' %} · buzón gratuito{% endif %}</span></td>
+            <td class="n num muted hide-md hide-lg col-when"><span title="{{ fmt(r.t_updated or r.assessed_at) }}">{{ ago(r.t_updated or r.assessed_at) }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if pages > 1 %}
+    <nav class="pager" aria-label="Páginas">
+      {% if number > 1 %}<a class="btn sm" href="{{ url_for('prospectos', pagina=number-1, orden=sort, dir='desc' if desc else 'asc', **args) }}">Anteriores</a>{% endif %}
+      <span class="num">Página {{ number }} de {{ pages }}</span>
+      {% if number < pages %}<a class="btn sm" href="{{ url_for('prospectos', pagina=number+1, orden=sort, dir='desc' if desc else 'asc', **args) }}">Siguientes</a>{% endif %}
+    </nav>
+    {% endif %}
+    <p class="fine pad">{{ offset + 1 }}–{{ offset + rows|length }} de {{ total }}. Elige un negocio para verlo en el panel; la ficha completa tiene la secuencia y el análisis.</p>
+    {% endif %}
+  </div>
+
+  <aside class="panel" aria-label="Prospecto elegido">
+    {% if selected %}{% include "crm/_panel.html" %}{% else %}
+    {% call ui.empty('Ningún prospecto elegido', 'Elige un negocio de la lista para ver aquí su resumen.', 'users') %}{% endcall %}
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

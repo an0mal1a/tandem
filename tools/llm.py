@@ -1,0 +1,266 @@
+"""Llamadas a un modelo con salida JSON estructurada (y capturas opcionales).
+
+Proveedores:
+    claude-cli   Claude Code en modo no interactivo (`claude -p`). Usa tu sesión: sin clave de API.
+                 Para mirar capturas solo puede leer esos archivos.
+    codex-cli    Codex en modo no interactivo (`codex exec`). Usa tu sesión de Codex: sin clave de
+                 API. Sandbox de solo lectura, sin hooks y con las capturas adjuntas.
+    anthropic    API de Anthropic (ANTHROPIC_API_KEY).
+    openai       API de OpenAI (OPENAI_API_KEY).
+
+Se configura por papel: REVIEWER (revisor IA), WRITER («Sugerir respuesta») y VISION (valoración
+visual de las capturas durante el escaneo).
+
+    PROSPECTING_REVIEWER_PROVIDER=claude-cli|codex-cli|anthropic|openai
+    PROSPECTING_REVIEWER_MODEL=haiku | gpt-6-luna | claude-haiku-5-5 | <modelo de OpenAI>
+    PROSPECTING_REVIEWER_EFFORT=low        (solo codex-cli: minimal|low|medium|high|xhigh)
+
+Sin variables, cada papel usa lo que diga su configuración («proveedor/modelo», p. ej.
+reviewer.model en config/ibiza.yaml). El revisor, además, reutiliza PROSPECTING_VISION_* si
+existe; si no hay nada, claude-cli.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+import httpx
+
+PROVIDERS = ("claude-cli", "codex-cli", "anthropic", "openai")
+CLI_PROVIDERS = ("claude-cli", "codex-cli")
+KEYS = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+DEFAULT_MODELS = {"claude-cli": "haiku", "anthropic": "claude-haiku-5-5"}
+EFFORTS = ("minimal", "low", "medium", "high", "xhigh")
+# Razonamiento por defecto con codex-cli: tareas cortas de clasificar o redactar.
+DEFAULT_EFFORT = {"REVIEWER": "low", "VISION": "low", "WRITER": "medium"}
+# Lo que nunca se pasa a `claude -p` ni a `codex exec`: con una clave de API facturarían por API en
+# vez de usar tu sesión, y el resto son credenciales que el modelo no necesita.
+STRIPPED_ENV = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DATAFORSEO_USERNAME", "DATAFORSEO_LOGIN",
+                "DATAFORSEO_PASSWORD", "PROSPECTING_SMTP_PASSWORD", "PROSPECTING_IMAP_PASSWORD")
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+def parse_spec(spec: str) -> tuple[str, str]:
+    """«codex-cli/gpt-6-luna» -> (codex-cli, gpt-6-luna). Un nombre suelto («haiku») es claude-cli."""
+    spec = (spec or "").strip()
+    if not spec:
+        return "", ""
+    provider, sep, model = spec.partition("/")
+    provider = provider.strip().lower()
+    if provider in PROVIDERS:
+        return provider, model.strip()
+    return "claude-cli", spec
+
+
+@dataclass
+class Answer:
+    data: dict
+    model: str
+    cost_usd: float | None = None
+
+
+@dataclass
+class LLM:
+    provider: str
+    model: str
+    key: str = ""
+    timeout: int = 120
+    effort: str = ""
+
+    @property
+    def label(self) -> str:
+        return f"{self.provider}/{self.model or 'predeterminado'}"
+
+    @classmethod
+    def configured(cls, role: str, default: str = "") -> bool:
+        prefix = f"PROSPECTING_{role.upper()}_"
+        return bool(os.environ.get(prefix + "PROVIDER", "").strip() or os.environ.get(prefix + "MODEL", "").strip()
+                    or (default or "").strip())
+
+    @classmethod
+    def from_env(cls, role: str = "REVIEWER", cli_model: str = "", default: str = "") -> LLM:
+        """Proveedor y modelo del papel: variables PROSPECTING_<PAPEL>_* o, si no hay, `default`
+        («proveedor/modelo» de la configuración)."""
+        role = role.upper()
+        prefix = f"PROSPECTING_{role}_"
+        provider = os.environ.get(prefix + "PROVIDER", "").strip().lower()
+        model = os.environ.get(prefix + "MODEL", "").strip()
+        if not provider and not model and default:
+            provider, model = parse_spec(default)
+        if not provider and not model and role == "REVIEWER":
+            # Reutiliza la configuración de visión del bot si existe.
+            provider = os.environ.get("PROSPECTING_VISION_PROVIDER", "").strip().lower()
+            model = os.environ.get("PROSPECTING_VISION_MODEL", "").strip()
+            if model and not provider:
+                provider = "anthropic" if os.environ.get("ANTHROPIC_API_KEY") else "openai"
+        return cls.build(role, provider, model, cli_model)
+
+    @classmethod
+    def build(cls, role: str, provider: str, model: str, cli_model: str = "") -> LLM:
+        role = role.upper()
+        prefix = f"PROSPECTING_{role}_"
+        provider = (provider or "claude-cli").strip().lower()
+        if provider not in PROVIDERS:
+            raise LLMError(f"{prefix}PROVIDER debe ser uno de: {', '.join(PROVIDERS)}.")
+        model = model or (cli_model if provider == "claude-cli" and cli_model else DEFAULT_MODELS.get(provider, ""))
+        if not model and provider != "codex-cli":
+            raise LLMError(f"Falta {prefix}MODEL para el proveedor {provider}.")
+        effort = os.environ.get(prefix + "EFFORT", "").strip().lower() or DEFAULT_EFFORT.get(role, "")
+        if effort and effort not in EFFORTS:
+            raise LLMError(f"{prefix}EFFORT debe ser uno de: {', '.join(EFFORTS)}.")
+        key = ""
+        if provider in KEYS:
+            key = os.environ.get(KEYS[provider], "")
+            if not key:
+                raise LLMError(f"El proveedor {provider} necesita {KEYS[provider]} en .env.")
+        return cls(provider, model, key, effort=effort if provider == "codex-cli" else "")
+
+    def json(self, prompt: str, schema: dict, images: list[Path] | tuple = (), system: str = "") -> Answer:
+        images = [Path(p) for p in images if Path(p).is_file()]
+        if self.provider == "claude-cli":
+            return self._cli(prompt, schema, images, system)
+        if self.provider == "codex-cli":
+            return self._codex(prompt, schema, images, system)
+        if self.provider == "anthropic":
+            return self._anthropic(prompt, schema, images, system)
+        return self._openai(prompt, schema, images, system)
+
+    # --- Claude Code -------------------------------------------------------------------
+
+    def _cli(self, prompt: str, schema: dict, images: list[Path], system: str) -> Answer:
+        binary = shutil.which("claude")
+        if not binary:
+            raise LLMError("No se encuentra el ejecutable claude. Instala Claude Code o configura una API.")
+        cmd = [binary, "-p", "--model", self.model, "--output-format", "json", "--no-session-persistence",
+               "--strict-mcp-config", "--setting-sources", "", "--json-schema", json.dumps(schema),
+               "--permission-mode", "dontAsk"]
+        if system:
+            cmd += ["--append-system-prompt", system]
+        if images:
+            cmd += ["--tools", "Read", "--allowedTools", ",".join(f"Read({p.resolve()})" for p in images)]
+            prompt += "\n\nCapturas (ábrelas con Read antes de responder):\n" + "\n".join(
+                f"- {p.resolve()}" for p in images)
+        else:
+            cmd += ["--tools", ""]
+        env = {k: v for k, v in os.environ.items() if k not in STRIPPED_ENV}
+        cwd = images[0].parent if images else Path.home()
+        try:
+            done = subprocess.run(cmd, input=prompt, capture_output=True, text=True, env=env, cwd=cwd,
+                                  timeout=self.timeout, check=False)
+        except subprocess.TimeoutExpired as exc:
+            raise LLMError(f"Claude Code no respondió en {self.timeout} s.") from exc
+        try:
+            output = json.loads(done.stdout or "{}")
+        except ValueError as exc:
+            raise LLMError((done.stderr or done.stdout or "Salida no válida de claude -p")[-400:]) from exc
+        data = output.get("structured_output")
+        if output.get("is_error") or not isinstance(data, dict):
+            raise LLMError(str(output.get("result") or output.get("subtype") or "Sin respuesta estructurada")[:400])
+        return Answer(data, self.label, output.get("total_cost_usd"))
+
+    # --- Codex -------------------------------------------------------------------------
+
+    def _codex(self, prompt: str, schema: dict, images: list[Path], system: str) -> Answer:
+        binary = shutil.which("codex")
+        if not binary:
+            raise LLMError("No se encuentra el ejecutable codex. Instala Codex o elige otro proveedor.")
+        env = {k: v for k, v in os.environ.items() if k not in STRIPPED_ENV}
+        text = (system + "\n\n" if system else "") + prompt
+        if images:
+            text += "\n\nImágenes adjuntas, en este orden: " + ", ".join(p.stem for p in images) + "."
+        text += "\n\nNo ejecutes comandos ni leas archivos: responde solo con el JSON del esquema."
+        with tempfile.TemporaryDirectory(prefix="prospecting-codex-") as tmp:
+            folder = Path(tmp)
+            (folder / "schema.json").write_text(json.dumps(schema), encoding="utf-8")
+            answer = folder / "answer.json"
+            # Sin hooks (los tuyos de usuario no pintan nada aquí), sandbox de solo lectura, sin sesión
+            # guardada y en una carpeta vacía. Las imágenes van al final: -i acepta varias seguidas y el
+            # prompt entra por stdin.
+            cmd = [binary, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral",
+                   "--disable", "hooks", "--color", "never", "-C", str(folder),
+                   "--output-schema", str(folder / "schema.json"), "-o", str(answer)]
+            if self.model:
+                cmd += ["--model", self.model]
+            if self.effort:
+                cmd += ["-c", f'model_reasoning_effort="{self.effort}"']
+            if images:
+                cmd += ["--image", *[str(p.resolve()) for p in images]]
+            try:
+                done = subprocess.run(cmd, input=text, capture_output=True, text=True, env=env, cwd=folder,
+                                      timeout=self.timeout, check=False)
+            except subprocess.TimeoutExpired as exc:
+                raise LLMError(f"Codex no respondió en {self.timeout} s.") from exc
+            raw = answer.read_text(encoding="utf-8").strip() if answer.is_file() else ""
+            if done.returncode or not raw:
+                raise LLMError(("Codex: " + (done.stderr or done.stdout or "sin respuesta").strip())[-400:])
+        try:
+            data = json.loads(raw)
+        except ValueError as exc:
+            raise LLMError("Codex devolvió un JSON no válido.") from exc
+        if not isinstance(data, dict):
+            raise LLMError("Codex no devolvió un objeto JSON.")
+        return Answer(data, self.label)
+
+    # --- APIs --------------------------------------------------------------------------
+
+    @staticmethod
+    def _b64(path: Path) -> str:
+        return base64.b64encode(path.read_bytes()).decode("ascii")
+
+    def _anthropic(self, prompt: str, schema: dict, images: list[Path], system: str) -> Answer:
+        content = []
+        for path in images:
+            content.append({"type": "text", "text": path.stem})
+            content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                                         "data": self._b64(path)}})
+        content.append({"type": "text", "text": prompt + "\n\nResponde con la herramienta answer."})
+        body = {"model": self.model, "max_tokens": 1500,
+                "tools": [{"name": "answer", "description": "Respuesta estructurada", "input_schema": schema}],
+                "tool_choice": {"type": "tool", "name": "answer"},
+                "messages": [{"role": "user", "content": content}]}
+        if system:
+            body["system"] = system
+        try:
+            response = httpx.post("https://api.anthropic.com/v1/messages", timeout=self.timeout, json=body,
+                                  headers={"x-api-key": self.key, "anthropic-version": "2023-06-01"})
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise LLMError(f"Anthropic: {exc}") from exc
+        data = next((item.get("input") for item in response.json().get("content", [])
+                     if item.get("type") == "tool_use"), None)
+        if not isinstance(data, dict):
+            raise LLMError("Anthropic no devolvió la respuesta estructurada.")
+        return Answer(data, self.label)
+
+    def _openai(self, prompt: str, schema: dict, images: list[Path], system: str) -> Answer:
+        content = []
+        for path in images:
+            content.append({"type": "text", "text": path.stem})
+            content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{self._b64(path)}"}})
+        content.append({"type": "text", "text": prompt + "\n\nResponde solo con el JSON del esquema."})
+        messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": content}]
+        try:
+            response = httpx.post("https://api.openai.com/v1/chat/completions", timeout=self.timeout,
+                                  headers={"Authorization": f"Bearer {self.key}"}, json={
+                                      "model": self.model, "max_completion_tokens": 6000, "messages": messages,
+                                      "response_format": {"type": "json_schema", "json_schema": {
+                                          "name": "answer", "strict": True, "schema": schema}}})
+            response.raise_for_status()
+            message = response.json()["choices"][0]["message"]
+        except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
+            raise LLMError(f"OpenAI: {exc}") from exc
+        if message.get("refusal") or not message.get("content"):
+            raise LLMError("OpenAI no devolvió una respuesta.")
+        try:
+            return Answer(json.loads(message["content"]), self.label)
+        except ValueError as exc:
+            raise LLMError("OpenAI devolvió un JSON no válido.") from exc

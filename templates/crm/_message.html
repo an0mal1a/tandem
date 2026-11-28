@@ -1,0 +1,60 @@
+{# Un email de la secuencia o de la conversación. Variables: msg, next (opcional). #}
+{% import "crm/_ui.html" as ui with context %}
+{% set editable = msg.direction == 'out' and msg.status in ['draft', 'failed'] %}
+<article class="mail {{ msg.direction }} status-{{ msg.status }}{% if editable %} is-editable{% endif %}" id="m{{ msg.id }}">
+  <header class="mail-head">
+    <span class="mail-step">{% if msg.direction == 'in' %}{{ ui.icon('inbox') }}{% else %}{{ ui.icon('send') }}{% endif %}{% if msg.step %}Email {{ msg.step }}{% if msg.kind == 'cierre' %} · cierre{% endif %}{% elif msg.direction == 'in' %}{{ {'respuesta': 'Respuesta', 'baja': 'Baja', 'rebote': 'Rebote', 'ausencia': 'Ausencia'}.get(msg.kind, 'Recibido') }}{% else %}Respuesta tuya{% endif %}</span>
+    <span class="mail-state">
+      {% if msg.status == 'sent' %}{{ ui.chip('Enviado', 'slate') }}<span class="num">{{ fmt(msg.sent_at) }}</span>
+      {% elif msg.status == 'received' %}{{ ui.chip('Recibido', 'emerald') }}<span class="num">{{ fmt(msg.received_at) }}</span><span class="addr">{{ msg.from_addr }}</span>
+      {% elif msg.status == 'skipped' %}{{ ui.chip('No se enviará', 'slate') }}
+      {% elif msg.status == 'failed' %}{{ ui.chip('Falló', 'rose') }}<span class="bad-text">{{ msg.error }}</span>
+      {% elif msg.due_at %}{{ ui.chip('Toca el ' ~ msg.due_at[8:10] ~ '/' ~ msg.due_at[5:7], 'amber') }}
+      {% elif msg.step and msg.step > 1 %}{{ ui.chip('Día ' ~ msg.day_offset ~ ' tras el email 1', 'slate') }}
+      {% else %}{{ ui.chip('Borrador', 'slate') }}{% endif %}
+    </span>
+  </header>
+  {% if editable %}
+  <form method="post" action="{{ url_for('send_message', message_id=msg.id) }}" class="mail-form">
+    <input type="hidden" name="token" value="{{ token }}">
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    <div class="mail-fields">
+      <label class="mail-field"><span>Para</span><input type="email" name="to" value="{{ msg.to_addr or '' }}" {% if msg.step and msg.step > 1 %}readonly{% endif %} required></label>
+      {% if msg.step == 1 %}
+      <label class="mail-field"><span>Asunto</span>
+        <select name="subject">
+          {% for s in msg.subjects or [] %}<option{% if s == msg.subject %} selected{% endif %}>{{ s }}</option>{% endfor %}
+          {% if msg.subject and msg.subject not in (msg.subjects or []) %}<option selected>{{ msg.subject }}</option>{% endif %}
+        </select>
+      </label>
+      <label class="mail-field"><span>Otro asunto</span><input type="text" name="subject_custom" value="" placeholder="Escribe otro asunto"></label>
+      {% else %}
+      <p class="mail-field is-static"><span>Asunto</span>{{ msg.preview.subject if msg.preview else '' }} <span class="muted">en el mismo hilo</span></p>
+      {% endif %}
+    </div>
+    <textarea name="body" rows="{{ 12 if msg.step == 1 else 7 }}" aria-label="Cuerpo del email {{ msg.step }}">{{ msg.body }}</textarea>
+    {% if msg.hard or msg.soft %}
+    <ul class="lint" aria-label="Avisos del lint">
+      {% for e in msg.hard %}<li class="is-hard">{{ ui.icon('alert') }}<span>{{ e }}</span></li>{% endfor %}
+      {% for e in msg.soft %}<li class="is-soft">{{ ui.icon('info') }}<span>{{ e }}</span></li>{% endfor %}
+    </ul>
+    {% endif %}
+    <details class="disclosure">
+      <summary>{{ ui.icon('chevron', 'disclosure-icon') }}Ver exactamente lo que se envía (firma y pie incluidos)</summary>
+      <pre class="mail-body">{{ msg.preview.body if msg.preview else '' }}</pre>
+    </details>
+    <footer class="mail-actions">
+      <button class="btn" formaction="{{ url_for('save_message', message_id=msg.id) }}">Guardar cambios</button>
+      {% if msg.step and msg.step > 1 %}<button class="btn ghost" formaction="{{ url_for('skip_message', message_id=msg.id) }}">No enviar este</button>{% endif %}
+      <span class="spacer"></span>
+      {% if not mail_ready %}<span class="muted">Configura el correo para poder enviar.</span>{% endif %}
+      <button class="btn primary" {% if not mail_ready %}disabled{% endif %}>{{ ui.icon('send') }}Enviar ahora</button>
+    </footer>
+  </form>
+  {% else %}
+  <div class="mail-read">
+    {% if msg.subject %}<p class="mail-subject">{{ msg.subject }}</p>{% endif %}
+    <pre class="mail-body">{{ msg.body }}</pre>
+  </div>
+  {% endif %}
+</article>

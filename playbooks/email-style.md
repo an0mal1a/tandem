@@ -1,103 +1,157 @@
-# Estilo de los emails de contacto: vender, no auditar
+# Cómo escribe Pablo a un negocio que no le conoce
 
-El email no es un informe. Es una venta: que el dueño del negocio sienta "me están diciendo
-algo que me cuesta clientes" y "este tío me lo arregla". Todo el análisis técnico se queda en
-`analysis.md`; al email solo llega lo que un cliente nota con los ojos.
+La meta de la secuencia es una respuesta, no una venta. Quien contesta «vale, mándalo» ya
+está medio dentro: el boceto o las notas hacen el resto. Lo comprueba
+`tools/lint_email.py`, y la bandeja no deja enviar lo que puede ofender.
 
-## Las 3 reglas que mandan
+## La regla que manda sobre todas
 
-1. **Habla de lo que ve su cliente, no de lo que mide Pablo.** Solo observaciones que el
-   dueño pueda comprobar en 10 segundos abriendo su web en el móvil: "no se ve dónde reservar",
-   "la carta está escondida", "parece una web de hace años". Nada que requiera saber de
-   webs para entenderlo.
-2. **Cuenta lo que pierde y lo que gana, en su idioma:** reservas, mesas, clientes que
-   llaman, imagen de calidad. Nunca "contenido", "enlaces", "SEO", "responsive", "plugin".
-3. **Ofrece el siguiente paso más fácil de decir que sí:** un boceto gratis de cómo quedaría
-   SU página de inicio (ver `config/profile.md`, "Oferta de entrada"). Es lo que más vende: lo
-   ven, no lo imaginan.
+**Nadie se tiene que sentir atacado.** Puedes señalar un error, pero tiene que estar probado
+(con una captura o un archivo en las notas `[V: ...]`) y lo tienes que contar de forma que el
+dueño, su sobrino que hizo la web o la agencia que se la lleva puedan leerlo sin ponerse a la
+defensiva. Escribe como si el email fuera a acabar reenviado a quien hizo la web, porque
+muchas veces acaba así.
 
-## Estructura (100-130 palabras)
+En la práctica:
 
-1. **Qué he visto, con SU nombre** (1 o 2 frases). Empieza por lo que más se nota. Si la web
-   cuenta una cosa y Google otra (por ejemplo, en Google son restaurante y en la web no se
-   nota), ese es el mejor gancho: lo entienden al instante.
-2. **Qué les cuesta** (1 frase): "quien llega desde el móvil se va sin reservar".
-3. **Qué hago yo** (1 o 2 frases, como resultado): "hago webs que se entienden en cinco
-   segundos: la carta a la vista, reservar en un toque y un diseño actual".
-4. **Una sola pregunta** con el boceto gratis. Termina en pregunta fácil de contestar.
+1. **Hechos, no juicios.** «En el móvil, el teléfono queda debajo de tres pantallas de fotos»
+   se puede comprobar. «La web está anticuada» es una opinión que hiere y no ayuda.
+2. **El problema es de la circunstancia, no de una persona.** «Pasa mucho con las plantillas»,
+   «suele quedarse así después de cambiar de carta», «es normal cuando la web se hizo antes de
+   abrir el restaurante». Nunca «quien os la hizo».
+3. **Empieza por algo bueno que sea verdad.** Reseñas, años abiertos, una foto que luce, una
+   carta que da hambre. Una frase, concreta. Si no hay nada bueno y verdadero, no inventes:
+   ve directo al hecho.
+4. **Sin reproches ni imperativos.** Nada de «deberíais», «tenéis que», «hay que», «os falta»,
+   «estáis perdiendo clientes». Tú no sabes si pierden clientes; sí sabes lo que ve quien entra.
+5. **Sin comparaciones.** Ni con la competencia ni con «otros restaurantes de la zona».
+6. **Nunca seguridad ni temas legales** (cookies, RGPD, certificados, versiones viejas). Eso va
+   por `/disclose`, en otro mensaje y sin venta.
+7. **Sin cifras que no puedas probar** (porcentajes, euros, «el doble de reservas»).
 
-## Tono
+## Estructura del email 1 (40-95 palabras sin firma)
 
-- Español de tú a tú entre profesionales: "vosotros" si es una empresa. Frases cortas.
-- Seguro, no servil: nada de "perdón por molestar", "no quiero robaros tiempo", "estimado/a".
-- Cercano, no colega: nada de "crack", "bro", ni bromas.
-- Empático con la web: nunca insultes ni a la web ni a quien la hizo. "Se ve de hace años" es
-  la frase más dura. Nunca "fea", "mal hecha", "chapuza".
-- Sin falsa urgencia, sin miedo, sin cifras inventadas ("perdéis un 40% de clientes" no).
-  Lo que no puedes demostrar, se dice como pregunta o como probabilidad ("seguramente").
+1. **Saludo.** «Hola, equipo de Can Xumeu:» o «Hola, Marta:» si consta el nombre.
+2. **Lo que has visto de bueno** (una frase, opcional si no hay nada verdadero).
+3. **El hecho**, en lenguaje de su cliente, con el lugar exacto: «al abrir la web en el móvil,
+   lo primero que sale es...». Uno, como mucho dos si son de la misma idea.
+4. **Por qué importa**, sin dramatizar y sin cifras: «y quien busca dónde cenar esa noche suele
+   decidir con lo primero que ve».
+5. **Qué tienes preparado** y **una sola pregunta**, de las que se contestan con un «sí»:
+   «He apuntado otras dos cosas que se arreglan rápido. ¿Os las mando?» o «¿Os preparo un
+   boceto de cómo quedaría la portada?».
 
-## Prohibido en el cuerpo (lo comprueba `tools/lint_email.py`)
+Pablo no se presenta al principio: la firma ya dice quién es. Si hace falta, media frase al
+final («soy de aquí, de Ibiza»). Ni «Me llamo», ni «Espero que estéis bien», ni «Os escribo
+porque».
 
-- Jerga: SEO, H1, meta, schema, WordPress, plugin, CMS, jQuery, responsive, HTML, CSS, HTTPS,
-  caché, backlinks, indexar, "contenido", "enlaces", "texto de relleno", "Core Web Vitals",
-  "stack", "framework", "analítica", "conversión", "CTA", "landing", "UX/UI".
-- Cualquier hallazgo de seguridad como argumento (van aparte, con `/disclose`).
-- Marcadores sin rellenar como `[Apellidos]` o `{{empresa}}`: si el perfil no los tiene,
-  avisa a Pablo en vez de enviarlos.
-- Adjuntos, más de un enlace (solo el portfolio de la firma), dos peticiones, más de una
-  pregunta.
+La firma, la web y la línea de baja **no se escriben en el cuerpo**: las añade la herramienta
+desde `config/outreach.yaml` al enviar.
 
-## Asuntos (tres, máximo 8 palabras, sin emojis ni mayúsculas gritonas)
+## Seguimientos (email 2 y 3)
 
-Mejor un asunto que nombre su problema o su negocio que uno genérico.
+Cada uno trae algo nuevo y se entiende solo, sin haber leído el anterior. Se envían en el mismo
+hilo («Re: asunto original» de verdad, no falso). Si responden, se paran solos.
 
-- "Vuestro restaurante no se ve en la web"
-- "Que os reserven más desde el móvil"
-- "Cómo se ve {{empresa}} en el móvil"
-- "Boceto de web para {{empresa}}"
+- **Email 2 (día 4, 18-75 palabras): da algo.** El segundo hallazgo probado, ya resuelto en una
+  frase («la carta en PDF se puede pasar a una página que se lee en el móvil sin ampliar»), o
+  una idea concreta para su caso. Termina con una pregunta suave o sin pregunta.
+- **Email 3 (día 11, cierre): se despide de verdad.** Corto. Dice que es el último y lo cumple.
+  Deja la puerta abierta sin presión: «Si en algún momento os encaja, me escribís y os lo
+  preparo. No os vuelvo a escribir por esto.»
+- Nada de «solo quería saber si lo visteis» ni de «vuelvo a escribiros por si acaso».
 
-Evita "Ideas para la web de..." o "Mini-informe": suenan a agencia.
+Máximo 3 mensajes (ver el aviso legal en `config/outreach.yaml`).
 
-## Ejemplo
+## Asuntos
 
-Caso: en Google son restaurante, en la web cuesta verlo y no hay botón para reservar.
+Tres opciones en el email 1, de 1 a 5 palabras, en minúscula, como un email entre conocidos.
+Que nombre algo suyo, no lo que vendes.
 
-> Asunto: Vuestro restaurante no se ve en la web
+- Bien: «la carta en el móvil», «reservas en can xumeu», «vuestra portada», «una idea para la web».
+- Mal: «Propuesta de diseño web», «Mejora tu presencia online», «¡Oferta!», «Re: vuestra web»
+  (falso), cualquier cosa con «informe», «auditoría», «gratis» o «urgente».
+
+## Cómo suena
+
+- De tú a tú, o de «vosotros» si es un equipo. Frases cortas, palabras de la calle.
+- Habla de lo que ve su cliente: «quien os busca», «quien entra desde Instagram», «un
+  turista que no habla español».
+- Una idea por frase. Sin guiones largos (—), sin «no es X, es Y», sin preguntas que te
+  contestas tú, sin «en la era digital», «presencia online», «llevar al siguiente nivel».
+- Sin enlaces en el primer email. Sin adjuntos. Texto plano.
+
+## Formato del archivo (lo lee la bandeja)
+
+Plantilla en `templates/email-outreach.md`. Va en
+`prospects/<slug>/outreach/secuencia-AAAA-MM-DD.md`:
+
+```text
+# Secuencia de contacto: Nombre del negocio
+
+Para: info@negocio.com
+Ángulo: la carta no se ve en el móvil
+Lector: dueño que lleva la web él mismo
+
+## Email 1 · día 0
+Asuntos:
+1. la carta en el móvil
+2. reservas en can xumeu
+3. vuestra portada
+
+Cuerpo:
+Hola, equipo de Can Xumeu:
+...
+
+## Email 2 · día 4
+Cuerpo:
+...
+
+## Email 3 · día 11 · cierre
+Cuerpo:
+...
+
+## WhatsApp (opcional)
+...
+
+---
+## Notas internas (no se envían)
+- «la carta solo está en PDF» -> [V: raw/html/home.html "carta.pdf"]
+```
+
+## Ejemplos
+
+**Restaurante, la carta no aparece en el móvil** (lector: dueño ocupado)
+
+> Hola, equipo de Can Xumeu:
 >
-> Hola, equipo de {{empresa}}:
+> Vuestras reseñas hablan mucho del arroz de los domingos. Al abrir la web en el móvil, lo
+> primero que sale es una foto a pantalla completa, y la carta y el teléfono quedan bastante
+> más abajo. Pasa mucho con las plantillas que se pensaron para ordenador.
 >
-> Soy Pablo, hago webs a medida en Ibiza. Os encontré en Google como restaurante, pero al entrar en
-> vuestra web cuesta darse cuenta de que lo sois: la carta queda escondida y no hay un botón
-> claro para reservar.
+> He apuntado dos cambios que lo dejan a la vista sin rehacer nada. ¿Os los mando?
+
+**Asesoría, papeles por email** (software, lector: socia analítica)
+
+> Hola, Marta:
 >
-> Quien os busca desde el móvil decide en segundos, y si no lo ve a la primera se va a otro
-> sitio.
+> En vuestra web explicáis muy bien cada trámite. Para mandaros documentos, el camino que
+> se ve es escribir al email general, y con muchos clientes eso acaba en hilos largos.
 >
-> Hago webs que se entienden nada más abrirlas: la carta a la vista, reservar en un toque y un
-> diseño actual. ¿Os preparo un boceto de cómo quedaría vuestra página de inicio? Es gratis y
-> sin compromiso.
+> He hecho un boceto rápido de un área donde cada cliente sube lo suyo y ve en qué punto está.
+> ¿Te lo enseño?
+
+**Seguimiento con valor** (email 2)
+
+> Hola de nuevo:
 >
-> Un saludo,
-> Pablo {{apellidos}}
-> Webs a medida · Ibiza
-> https://impablo.dev
+> Una cosa más que vi: las reseñas en inglés son casi la mitad, y la web solo está en español.
+> Con una versión en inglés de la carta y de cómo llegar, ese cliente ya no tiene que
+> preguntar por WhatsApp.
+
+**Cierre** (email 3)
+
+> Hola:
 >
-> Si no quieres recibir más mensajes míos, respóndeme "baja" y no te escribo más.
-
-## WhatsApp (si se pide)
-
-40-60 palabras, sin asunto, sin firma larga, misma pregunta:
-
-> Hola, soy Pablo, hago webs a medida en Ibiza. Os vi en Google como restaurante, pero en vuestra
-> web cuesta ver la carta y cómo reservar. Hago webs que se entienden al abrirlas. ¿Os
-> preparo un boceto gratis de cómo quedaría vuestra página de inicio?
-
-## Seguimiento (uno solo, a los 7 días)
-
-Dos frases, nada nuevo que explicar: "Hola de nuevo, por si se perdió mi mensaje: ¿os
-preparo el boceto de la página de inicio? Sin compromiso." Después, silencio.
-
-## Legal (LSSI)
-
-Identifícate (nombre y web en la firma) y ofrece la baja en la última línea. Solo
-direcciones corporativas, nunca personales.
+> Os escribo por última vez sobre esto. Si en algún momento queréis ver las ideas para la
+> web, me escribís y os las paso. Que vaya muy bien la temporada.

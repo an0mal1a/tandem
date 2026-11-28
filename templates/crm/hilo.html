@@ -1,0 +1,79 @@
+{% extends "crm/_base.html" %}
+{% import "crm/_ui.html" as ui with context %}
+{% block title %}{{ thread.name }} · conversación{% endblock %}
+{% block crumbs %}<a href="{{ url_for('conversaciones') }}">Conversaciones</a>{{ ui.icon('chevron', 'crumb-sep') }}<span class="crumb-now" aria-current="page">{{ thread.name }}</span>{% endblock %}
+{% block main %}
+<div class="inbox">
+  {% set current = thread.id %}
+  {% include "crm/_threads.html" %}
+
+  <section class="inbox-pane" aria-labelledby="hilo-title">
+    <header class="thread-head">
+      <div>
+        <h2 id="hilo-title" class="thread-title">{{ thread.name }}</h2>
+        <p class="sub"><span class="addr">{{ thread.to_addr }}</span>{% if thread.subject %} · {{ thread.subject }}{% endif %}</p>
+        <p class="panel-chips">
+          {{ ui.chip(thread_labels.get(thread.status, thread.status), thread_tones.get(thread.status, 'slate')) }}
+          {% if thread.outcome %}{{ ui.chip(outcomes[thread.outcome], outcome_tones.get(thread.outcome, 'slate')) }}{% endif %}
+        </p>
+      </div>
+      <div class="actions">
+        <a class="btn" href="{{ url_for('lead', lead_id=thread.lead_id) }}">{{ ui.icon('file') }}Ficha</a>
+        {% if thread.status in ['active', 'paused'] %}
+        <form method="post" action="{{ url_for('pausa', thread_id=thread.id) }}">
+          <input type="hidden" name="token" value="{{ token }}">
+          {% if thread.status == 'active' %}<button class="btn" name="pausar" value="1">{{ ui.icon('pause') }}Pausar la secuencia</button>{% else %}<button class="btn" name="pausar" value="0">{{ ui.icon('play') }}Reanudar la secuencia</button>{% endif %}
+        </form>
+        {% endif %}
+      </div>
+    </header>
+    {% if thread.status in ['active', 'paused'] %}<p class="fine pad">{{ pending|length }} {{ 'email' if pending|length == 1 else 'emails' }} de la secuencia {{ 'pendiente' if pending|length == 1 else 'pendientes' }}. En cuanto respondan, se paran solos.</p>{% endif %}
+
+    <form method="post" action="{{ url_for('estado', thread_id=thread.id) }}" class="outcomes pad">
+      <input type="hidden" name="token" value="{{ token }}">
+      <span class="decision-label">Marcar como</span>
+      <span class="segmented">
+        {% for key, label in [('interesado', 'Interesado'), ('no_interesa', 'No le interesa'), ('ganado', 'Ganado'), ('perdido', 'Perdido'), ('baja', 'Baja')] %}
+        <button name="outcome" value="{{ key }}" aria-pressed="{{ 'true' if thread.outcome == key else 'false' }}">{{ label }}</button>
+        {% endfor %}
+      </span>
+      <span class="remind">
+        <label class="visually-hidden" for="remind-at">Fecha del recordatorio</label>
+        <input id="remind-at" type="date" name="remind_at">
+        <button class="btn sm" name="outcome" value="no_ahora" aria-pressed="{{ 'true' if thread.outcome == 'no_ahora' else 'false' }}">{{ ui.icon('clock') }}Ahora no, recordar</button>
+      </span>
+      {% if thread.outcome %}<button class="btn ghost sm" name="outcome" value="">Quitar estado</button>{% endif %}
+    </form>
+
+    <div class="thread-body">
+      {% for msg in messages if msg.status in ['sent', 'received'] or (msg.step and msg.status in ['draft', 'failed']) %}
+      {% set next = 'hilo' %}
+      {% include "crm/_message.html" %}
+      {% endfor %}
+    </div>
+
+    <section class="composer" id="responder" aria-labelledby="resp">
+      <header class="composer-head">
+        <h3 id="resp">{{ ui.icon('pencil') }}Escribir</h3>
+        <form method="post" action="{{ url_for('sugerir', thread_id=thread.id) }}" class="inline">
+          <input type="hidden" name="token" value="{{ token }}">
+          <button class="chip-btn">{{ ui.icon('sparkles') }}Sugerir respuesta con IA</button>
+        </form>
+      </header>
+      {% if draft and draft.note %}<p class="note">{{ ui.icon('sparkles') }}Sugerencia: {{ draft.note }}</p>{% endif %}
+      <form method="post" action="{{ url_for('responder', thread_id=thread.id) }}" class="mail-form">
+        <input type="hidden" name="token" value="{{ token }}">
+        <p class="mail-field is-static"><span>Para</span><span class="addr">{{ (draft.to_addr if draft else '') or thread.to_addr }}</span></p>
+        <p class="mail-field is-static"><span>Asunto</span>Re: {{ thread.subject or '' }}</p>
+        <textarea name="body" rows="9" aria-label="Mensaje">{{ draft.body if draft else '' }}</textarea>
+        <footer class="mail-actions">
+          <button class="btn" name="accion" value="guardar">Guardar borrador</button>
+          <span class="spacer"></span>
+          <span class="fine">Se envía tal cual, sin firma añadida. La sugerencia nunca se envía sola.</span>
+          <button class="btn primary" name="accion" value="enviar" {% if not mail_ready %}disabled{% endif %}>{{ ui.icon('send') }}Enviar</button>
+        </footer>
+      </form>
+    </section>
+  </section>
+</div>
+{% endblock %}

@@ -102,6 +102,16 @@ def fetch_home(url: str) -> tuple[dict, bool]:
     return res, False
 
 
+def _join(base_url: str, href: str) -> str:
+    """urljoin que ignora enlaces rotos (p. ej. href="[url_boton]" de una plantilla sin rellenar)."""
+    try:
+        url, _ = urldefrag(urljoin(base_url, href))
+        urlparse(url)
+    except ValueError:
+        return ""
+    return url
+
+
 def pick_internal_links(html: str, base_url: str, limit: int) -> list[str]:
     soup = BeautifulSoup(html, "html.parser")
     base_host = _host(base_url)
@@ -111,7 +121,9 @@ def pick_internal_links(html: str, base_url: str, limit: int) -> list[str]:
         href = a["href"].strip()
         if href.lower().startswith(("mailto:", "tel:", "javascript:", "#", "sms:", "whatsapp:")):
             continue
-        url, _ = urldefrag(urljoin(base_url, href))
+        url = _join(base_url, href)
+        if not url:
+            continue
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https") or _host(url) != base_host:
             continue
@@ -137,7 +149,9 @@ def pick_stylesheets(html: str, base_url: str, limit: int) -> list[str]:
     for link in soup.find_all("link", href=True):
         if "stylesheet" not in (link.get("rel") or []):
             continue
-        url, _ = urldefrag(urljoin(base_url, link["href"].strip()))
+        url = _join(base_url, link["href"].strip())
+        if not url:
+            continue
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https") or _host(url) != base_host:
             continue

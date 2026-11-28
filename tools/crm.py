@@ -1,0 +1,914 @@
+"""Seguimiento comercial: revisor IA, contactos, cola de análisis, hilos de email y sugerencias.
+
+Comparte la base de datos de la cola de prospección (pipeline/review/queue.sqlite3).
+
+    ai_reviews    veredicto del revisor IA por ficha
+    contacts      emails publicados por el negocio, con su procedencia (RGPD)
+    jobs          cola de análisis completos (los lanza el revisor o el botón de la bandeja)
+    threads       una conversación por negocio y dirección (la secuencia y lo que venga después)
+    messages      cada email: borradores, enviados, recibidos, rebotes y ausencias
+    suppressions  bajas y rebotes: nunca se vuelve a escribir a esas direcciones
+    events        registro de todo lo que pasa (auditoría)
+    runs          lotes del bot (descubrimiento, revisión, sincronización)
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import common
+import sequence
+from review_queue import ReviewQueue
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS ai_reviews (
+    lead_id TEXT PRIMARY KEY, decision TEXT NOT NULL, result TEXT NOT NULL,
+    model TEXT, cost REAL, reviewed_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS contacts (
+    lead_id TEXT NOT NULL, email TEXT NOT NULL, kind TEXT, source_url TEXT, how TEXT,
+    position INTEGER NOT NULL DEFAULT 0, mx INTEGER, status TEXT NOT NULL DEFAULT 'ok', found_at TEXT,
+    PRIMARY KEY (lead_id, email)
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, lead_id TEXT NOT NULL,
+    status TEXT NOT NULL, origin TEXT, created_at TEXT, started_at TEXT, finished_at TEXT, error TEXT
+);
+CREATE TABLE IF NOT EXISTS threads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id TEXT NOT NULL, slug TEXT, to_addr TEXT, subject TEXT,
+    status TEXT NOT NULL DEFAULT 'draft', outcome TEXT NOT NULL DEFAULT '', angle TEXT, reader TEXT,
+    source_label TEXT, whatsapp TEXT, draft_file TEXT, draft_mtime REAL, remind_at TEXT,
+    created_at TEXT, updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS threads_lead ON threads(lead_id);
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id INTEGER NOT NULL REFERENCES threads(id),
+    direction TEXT NOT NULL, step INTEGER, kind TEXT, status TEXT NOT NULL,
+    subject TEXT, subjects TEXT, body TEXT, from_addr TEXT, to_addr TEXT,
+    message_id TEXT, in_reply_to TEXT, refs TEXT, day_offset INTEGER, due_at TEXT,
+    sent_at TEXT, received_at TEXT, classification TEXT, error TEXT, note TEXT, created_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS messages_mid ON messages(message_id) WHERE message_id IS NOT NULL AND message_id != '';
+CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id);
+CREATE TABLE IF NOT EXISTS suppressions (email TEXT PRIMARY KEY, reason TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, lead_id TEXT, thread_id INTEGER, kind TEXT, detail TEXT
+);
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, started_at TEXT, finished_at TEXT, summary TEXT
+);
+CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+STAGES = {
+    "baja": "Baja",
+    "ganado": "Ganado",
+    "perdido": "Perdido",
+    "respondio": "Respondió",
+    "secuencia": "En secuencia",
+    "cerrado": "Secuencia terminada",
+    "listo": "Borrador listo",
+    "sin_email": "Borrador sin email",
+    "analizando": "Analizando",
+    "en_cola": "En cola de análisis",
+    "analisis_fallido": "Análisis fallido",
+    "analizado": "Analizado sin borrador",
+    "aprobado": "Aprobado por IA",
+    "dudoso": "Revisar a mano",
+    "descartado_ia": "Descartado por IA",
+    "descartado": "Descartado por ti",
+    "pendiente_ia": "Pendiente de revisor",
+    "puntuado": "Puntuado",
+    "fuera": "Fuera de perfil",
+    "descubierto": "Sin escanear",
+}
+STAGE_ORDER = {key: i for i, key in enumerate(STAGES)}
+OUTCOMES = {
+    "": "", "interesado": "Interesado", "no_ahora": "Ahora no", "no_interesa": "No le interesa",
+    "ganado": "Ganado", "perdido": "Perdido", "baja": "Baja", "rebote": "Rebotado",
+    "sin_respuesta": "Sin respuesta",
+}
+
+
+class CRMError(RuntimeError):
+    pass
+
+
+def _n(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
+def _json(raw: str | None, default=None):
+    if not raw:
+        return {} if default is None else default
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return {} if default is None else default
+
+
+@dataclass
+class Limits:
+    first: int
+    total: int
+
+
+class CRM:
+    def __init__(self, queue: ReviewQueue, outreach: dict | None = None, settings: dict | None = None):
+        self.queue = queue
+        self.cfg = outreach if outreach is not None else sequence.load_outreach()
+        self.settings = settings or {}
+        tz = (self.cfg.get("sequence") or {}).get("timezone") or "Europe/Madrid"
+        self.tz = ZoneInfo(tz)
+        with closing(self.connect()) as conn:
+            conn.executescript(SCHEMA)
+
+    def connect(self) -> sqlite3.Connection:
+        return self.queue.connect()
+
+    # --- utilidades ------------------------------------------------------------------
+
+    def today(self) -> date:
+        return datetime.now(self.tz).date()
+
+    def local(self, iso: str | None) -> datetime | None:
+        if not iso:
+            return None
+        try:
+            return datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone(self.tz)
+        except ValueError:
+            return None
+
+    def log(self, conn: sqlite3.Connection, kind: str, detail: str, lead_id: str = "", thread_id: int | None = None) -> None:
+        conn.execute("INSERT INTO events(at, lead_id, thread_id, kind, detail) VALUES (?, ?, ?, ?, ?)",
+                     (common.now_iso(), lead_id, thread_id, kind, detail[:2000]))
+
+    def events(self, lead_id: str = "", limit: int = 50) -> list[dict]:
+        with closing(self.connect()) as conn:
+            sql = "SELECT * FROM events" + (" WHERE lead_id = ?" if lead_id else "") + " ORDER BY id DESC LIMIT ?"
+            rows = conn.execute(sql, ((lead_id, limit) if lead_id else (limit,))).fetchall()
+        return [dict(r) for r in rows]
+
+    # --- revisor IA ------------------------------------------------------------------
+
+    def for_review(self, min_score: int, limit: int, ids: list[str] | None = None, redo: bool = False) -> list[str]:
+        with closing(self.connect()) as conn:
+            if ids:
+                marks = ",".join("?" * len(ids))
+                rows = conn.execute(f"SELECT id FROM leads WHERE id IN ({marks}) AND assessment IS NOT NULL", ids).fetchall()
+                return [r["id"] for r in rows]
+            rows = conn.execute("""
+                SELECT l.id FROM leads l LEFT JOIN ai_reviews r ON r.lead_id = l.id
+                WHERE l.assessment IS NOT NULL AND (r.lead_id IS NULL OR ?) AND l.decision != 'discarded'
+                  AND json_extract(l.assessment, '$.status') != 'skipped' AND l.priority >= ?
+                ORDER BY l.priority DESC, l.assessed_at DESC LIMIT ?
+            """, (int(redo), min_score, limit)).fetchall()
+        return [r["id"] for r in rows]
+
+    def save_review(self, lead_id: str, result: dict, model: str, cost: float | None) -> None:
+        with closing(self.connect()) as conn, conn:
+            conn.execute("INSERT OR REPLACE INTO ai_reviews VALUES (?, ?, ?, ?, ?, ?)",
+                         (lead_id, result["decision"], json.dumps(result, ensure_ascii=False), model, cost, common.now_iso()))
+            self.log(conn, "revisor", f"{result['decision']}: {result.get('summary', '')}", lead_id)
+
+    def review(self, lead_id: str) -> dict | None:
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT * FROM ai_reviews WHERE lead_id = ?", (lead_id,)).fetchone()
+        if not row:
+            return None
+        return {**_json(row["result"]), "model": row["model"], "cost": row["cost"], "reviewed_at": row["reviewed_at"]}
+
+    # --- contactos -------------------------------------------------------------------
+
+    def save_contacts(self, lead_id: str, found: list[dict], mx: dict[str, bool | None] | None = None) -> None:
+        mx = mx or {}
+        with closing(self.connect()) as conn, conn:
+            existing = {r["email"]: r for r in conn.execute("SELECT * FROM contacts WHERE lead_id = ?", (lead_id,))}
+            for position, item in enumerate(found):
+                email = item["email"].lower()
+                domain = email.partition("@")[2]
+                status = existing[email]["status"] if email in existing else ("sin_mx" if mx.get(domain) is False else "ok")
+                conn.execute("""
+                    INSERT INTO contacts(lead_id, email, kind, source_url, how, position, mx, status, found_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(lead_id, email) DO UPDATE SET kind = excluded.kind, source_url = excluded.source_url,
+                        how = excluded.how, position = excluded.position, mx = excluded.mx
+                """, (lead_id, email, item.get("kind", ""), item.get("source_url", ""), item.get("how", ""), position,
+                      None if mx.get(domain) is None else int(bool(mx[domain])), status, common.now_iso()))
+
+    def contacts(self, lead_id: str) -> list[dict]:
+        with closing(self.connect()) as conn:
+            rows = conn.execute("SELECT * FROM contacts WHERE lead_id = ? ORDER BY status != 'ok', position", (lead_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def best_contact(self, lead_id: str) -> dict | None:
+        return next((c for c in self.contacts(lead_id) if c["status"] == "ok"), None)
+
+    def suppressed(self, email: str) -> bool:
+        with closing(self.connect()) as conn:
+            return conn.execute("SELECT 1 FROM suppressions WHERE email = ?", (email.lower(),)).fetchone() is not None
+
+    def suppress(self, conn: sqlite3.Connection, email: str, reason: str) -> None:
+        conn.execute("INSERT OR IGNORE INTO suppressions VALUES (?, ?, ?)", (email.lower(), reason, common.now_iso()))
+
+    # --- cola de análisis ------------------------------------------------------------
+
+    def enqueue(self, lead_id: str, origin: str, kind: str = "analyze") -> bool:
+        with closing(self.connect()) as conn, conn:
+            busy = conn.execute("SELECT 1 FROM jobs WHERE lead_id = ? AND kind = ? AND status IN ('queued', 'running')",
+                                (lead_id, kind)).fetchone()
+            if busy:
+                return False
+            conn.execute("INSERT INTO jobs(kind, lead_id, status, origin, created_at) VALUES (?, ?, 'queued', ?, ?)",
+                         (kind, lead_id, origin, common.now_iso()))
+            self.log(conn, "cola", f"Análisis completo en cola ({origin}).", lead_id)
+        return True
+
+    def auto_jobs_today(self) -> int:
+        start = datetime.combine(self.today(), datetime.min.time(), self.tz).astimezone(timezone.utc)
+        with closing(self.connect()) as conn:
+            return conn.execute("SELECT COUNT(*) FROM jobs WHERE origin = 'revisor' AND created_at >= ?",
+                                (start.strftime("%Y-%m-%dT%H:%M:%SZ"),)).fetchone()[0]
+
+    def next_job(self) -> dict | None:
+        with closing(self.connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1").fetchone()
+            if not row:
+                return None
+            conn.execute("UPDATE jobs SET status = 'running', started_at = ? WHERE id = ?", (common.now_iso(), row["id"]))
+            return dict(row)
+
+    def finish_job(self, job_id: int, ok: bool, error: str = "") -> None:
+        with closing(self.connect()) as conn, conn:
+            conn.execute("UPDATE jobs SET status = ?, finished_at = ?, error = ? WHERE id = ?",
+                         ("done" if ok else "failed", common.now_iso(), error[:1000], job_id))
+
+    def reset_running_jobs(self) -> None:
+        """Con el bloqueo del trabajador tomado, un trabajo 'running' es de un proceso que murió."""
+        with closing(self.connect()) as conn, conn:
+            conn.execute("UPDATE jobs SET status = 'queued', started_at = NULL WHERE status = 'running'")
+
+    def jobs(self, limit: int = 60) -> list[dict]:
+        with closing(self.connect()) as conn:
+            rows = conn.execute("""SELECT j.*, json_extract(l.business, '$.name') AS name FROM jobs j
+                                   LEFT JOIN leads l ON l.id = j.lead_id ORDER BY j.id DESC LIMIT ?""", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def pending_jobs(self) -> int:
+        with closing(self.connect()) as conn:
+            return conn.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued', 'running')").fetchone()[0]
+
+    # --- lotes -----------------------------------------------------------------------
+
+    def start_run(self, kind: str) -> int:
+        with closing(self.connect()) as conn, conn:
+            return conn.execute("INSERT INTO runs(kind, started_at) VALUES (?, ?)", (kind, common.now_iso())).lastrowid
+
+    def finish_run(self, run_id: int, summary: dict) -> None:
+        with closing(self.connect()) as conn, conn:
+            conn.execute("UPDATE runs SET finished_at = ?, summary = ? WHERE id = ?",
+                         (common.now_iso(), json.dumps(summary, ensure_ascii=False), run_id))
+
+    def runs(self, limit: int = 30) -> list[dict]:
+        with closing(self.connect()) as conn:
+            rows = conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [{**dict(r), "summary": _json(r["summary"])} for r in rows]
+
+    def last_run(self, kind: str) -> dict | None:
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT * FROM runs WHERE kind = ? AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1",
+                               (kind,)).fetchone()
+        return {**dict(row), "summary": _json(row["summary"])} if row else None
+
+    # --- borradores e hilos ----------------------------------------------------------
+
+    def thread(self, thread_id: int) -> dict | None:
+        with closing(self.connect()) as conn:
+            row = conn.execute("""SELECT t.*, json_extract(l.business, '$.name') AS name FROM threads t
+                                  LEFT JOIN leads l ON l.id = t.lead_id WHERE t.id = ?""", (thread_id,)).fetchone()
+        return dict(row) if row else None
+
+    def current_thread(self, lead_id: str) -> dict | None:
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT id FROM threads WHERE lead_id = ? ORDER BY id DESC LIMIT 1", (lead_id,)).fetchone()
+        return self.thread(row["id"]) if row else None
+
+    def messages(self, thread_id: int) -> list[dict]:
+        with closing(self.connect()) as conn:
+            rows = conn.execute("""SELECT * FROM messages WHERE thread_id = ?
+                                   ORDER BY COALESCE(sent_at, received_at, '9999'), id""", (thread_id,)).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            item["subjects"] = _json(row["subjects"], [])
+            out.append(item)
+        return out
+
+    def message(self, message_id: int) -> dict | None:
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
+        if not row:
+            return None
+        return {**dict(row), "subjects": _json(row["subjects"], [])}
+
+    def sync_draft(self, lead_id: str, slug: str) -> bool:
+        """Importa (o actualiza) la secuencia que dejó el análisis si es más nueva que la guardada y
+        aún no se ha enviado nada. Devuelve True si hay cambios."""
+        if not slug:
+            return False
+        path = sequence.latest_draft(slug)
+        if path is None:
+            return False
+        mtime = path.stat().st_mtime
+        thread = self.current_thread(lead_id)
+        if thread and (thread["status"] != "draft" or (thread["draft_file"] == path.name and (thread["draft_mtime"] or 0) >= mtime)):
+            return False
+        seq = sequence.parse(path.read_text(encoding="utf-8"))
+        if not seq.steps:
+            return False
+        contact = self.best_contact(lead_id)
+        to = seq.to or (contact["email"] if contact else "")
+        source = "vuestra web"
+        if contact and to == contact["email"] and "google" in (contact.get("source_url") or ""):
+            source = "vuestra ficha de Google"
+        max_steps = int((self.cfg.get("sequence") or {}).get("max_steps") or 3)
+        now = common.now_iso()
+        with closing(self.connect()) as conn, conn:
+            if thread:
+                thread_id = thread["id"]
+                conn.execute("DELETE FROM messages WHERE thread_id = ? AND status IN ('draft', 'failed')", (thread_id,))
+                conn.execute("""UPDATE threads SET slug = ?, to_addr = ?, angle = ?, reader = ?, source_label = ?, whatsapp = ?,
+                                draft_file = ?, draft_mtime = ?, updated_at = ? WHERE id = ?""",
+                             (slug, to, seq.angle, seq.reader, source, seq.whatsapp, path.name, mtime, now, thread_id))
+            else:
+                thread_id = conn.execute("""INSERT INTO threads(lead_id, slug, to_addr, status, angle, reader, source_label,
+                                            whatsapp, draft_file, draft_mtime, created_at, updated_at)
+                                            VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                         (lead_id, slug, to, seq.angle, seq.reader, source, seq.whatsapp, path.name,
+                                          mtime, now, now)).lastrowid
+            for step in seq.steps[:max_steps]:
+                conn.execute("""INSERT INTO messages(thread_id, direction, step, kind, status, subject, subjects, body,
+                                to_addr, day_offset, created_at) VALUES (?, 'out', ?, ?, 'draft', ?, ?, ?, ?, ?, ?)""",
+                             (thread_id, step.number, "cierre" if step.closing else "secuencia",
+                              step.subjects[0] if step.subjects else "", json.dumps(step.subjects, ensure_ascii=False),
+                              step.body, to, step.day, now))
+            self.log(conn, "borrador", f"Secuencia importada de {path.name} ({_n(min(len(seq.steps), max_steps), 'email', 'emails')}).",
+                     lead_id, thread_id)
+        return True
+
+    def save_draft(self, message_id: int, to: str, subject: str, body: str) -> None:
+        msg = self.message(message_id)
+        if not msg or msg["status"] not in ("draft", "failed"):
+            raise CRMError("Ese mensaje ya no es un borrador.")
+        to = to.strip().lower()
+        with closing(self.connect()) as conn, conn:
+            conn.execute("UPDATE messages SET subject = ?, body = ?, to_addr = ? WHERE id = ?",
+                         (subject.strip(), body.replace("\r\n", "\n").strip(), to, message_id))
+            if msg["step"] == 1 and to:
+                conn.execute("UPDATE threads SET to_addr = ?, updated_at = ? WHERE id = ?", (to, common.now_iso(), msg["thread_id"]))
+                conn.execute("UPDATE messages SET to_addr = ? WHERE thread_id = ? AND status = 'draft'", (to, msg["thread_id"]))
+
+    def skip(self, message_id: int) -> None:
+        msg = self.message(message_id)
+        if not msg or msg["status"] != "draft":
+            raise CRMError("Ese mensaje no se puede saltar.")
+        with closing(self.connect()) as conn, conn:
+            conn.execute("UPDATE messages SET status = 'skipped' WHERE id = ?", (message_id,))
+            self.log(conn, "saltado", f"Email {msg['step']} saltado.", "", msg["thread_id"])
+
+    # --- envío -----------------------------------------------------------------------
+
+    def sent_today(self) -> tuple[int, int]:
+        start = datetime.combine(self.today(), datetime.min.time(), self.tz).astimezone(timezone.utc)
+        stamp = start.strftime("%Y-%m-%dT%H:%M:%SZ")
+        with closing(self.connect()) as conn:
+            total = conn.execute("SELECT COUNT(*) FROM messages WHERE direction = 'out' AND status = 'sent' AND sent_at >= ?",
+                                 (stamp,)).fetchone()[0]
+            first = conn.execute("SELECT COUNT(*) FROM messages WHERE direction = 'out' AND status = 'sent' AND step = 1 AND sent_at >= ?",
+                                 (stamp,)).fetchone()[0]
+        return first, total
+
+    def limits(self) -> Limits:
+        raw = self.cfg.get("limits") or {}
+        return Limits(int(raw.get("daily_first_touch") or 15), int(raw.get("daily_total") or 30))
+
+    def check_send(self, msg: dict, thread: dict, to: str) -> list[str]:
+        """Motivos que impiden enviar. Lista vacía = se puede."""
+        problems = []
+        if msg.get("step") == 1 and not (msg.get("subject") or "").strip():
+            problems.append("Falta el asunto.")
+        if not (msg.get("body") or "").strip():
+            problems.append("El cuerpo está vacío.")
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}", to or ""):
+            problems.append("Falta una dirección de email válida.")
+        elif self.suppressed(to):
+            problems.append("Esa dirección pidió la baja o rebotó: no se le vuelve a escribir.")
+        if thread["outcome"] in ("baja", "rebote", "no_interesa", "perdido"):
+            problems.append(f"La conversación está cerrada ({OUTCOMES[thread['outcome']].lower()}).")
+        if msg["direction"] == "out" and msg["step"] and msg["step"] > 1 and thread["status"] == "replied":
+            problems.append("Ya han respondido: la secuencia se paró. Contesta desde la conversación.")
+        first, total = self.sent_today()
+        limits = self.limits()
+        if msg.get("step") == 1 and first >= limits.first:
+            problems.append(f"Tope diario de primeros contactos alcanzado ({limits.first}).")
+        if total >= limits.total:
+            problems.append(f"Tope diario de envíos alcanzado ({limits.total}).")
+        if (self.cfg.get("limits") or {}).get("block_free_email_domains") and to:
+            import contacts
+            if to.partition("@")[2] in contacts.FREE_DOMAINS:
+                problems.append("Los emails gratuitos (Gmail, Hotmail...) están bloqueados en config/outreach.yaml.")
+        return problems
+
+    def preview(self, message_id: int) -> dict:
+        """Lo que se enviaría exactamente: asunto, cuerpo con firma y pie, cabeceras de hilo."""
+        msg = self.message(message_id)
+        if not msg:
+            raise CRMError("No existe ese mensaje.")
+        thread = self.thread(msg["thread_id"])
+        sent = [m for m in self.messages(thread["id"]) if m["status"] in ("sent", "received") and m["message_id"]]
+        subject = msg["subject"]
+        if msg["step"] and msg["step"] > 1 or not subject:
+            base = thread["subject"] or next((m["subject"] for m in sent if m["direction"] == "out"), "") or subject
+            subject = base if base.lower().startswith("re:") else f"Re: {base}"
+        body = msg["body"]
+        if msg["kind"] in ("secuencia", "cierre"):
+            body = sequence.compose(msg["body"], msg["step"] or 1, self.cfg, thread["source_label"] or "vuestra web")
+        elif msg["kind"] == "respuesta_manual":
+            body = msg["body"].rstrip() + "\n"
+        last = sent[-1] if sent else None
+        refs = [m["message_id"] for m in sent]
+        return {"subject": subject, "body": body, "to": msg["to_addr"] or thread["to_addr"],
+                "in_reply_to": last["message_id"] if last else "", "references": refs}
+
+    def lint_problems(self, msg: dict) -> tuple[list[str], list[str]]:
+        """(errores que bloquean el envío, avisos) del cuerpo según tools/lint_email.py."""
+        import lint_email
+        if msg["kind"] not in ("secuencia", "cierre"):
+            hard = [] if not lint_email.PLACEHOLDER.search(msg["body"] or "") else ["Quedan marcadores sin rellenar."]
+            return hard, []
+        subjects = [msg["subject"]] if msg["step"] == 1 and msg["subject"] else []
+        result = lint_email.lint_step(msg["body"] or "", subjects, msg["step"] or 1, msg["kind"] == "cierre",
+                                      self.cfg, require_options=False)
+        hard = result["hard"]
+        soft = [e for e in result["errors"] if e not in hard] + result["warnings"]
+        return hard, soft
+
+    def send(self, message_id: int, transport) -> dict:
+        """Envía un borrador. `transport(to, subject, body, in_reply_to, references) -> (message_id, from)`."""
+        msg = self.message(message_id)
+        if not msg or msg["direction"] != "out" or msg["status"] not in ("draft", "failed"):
+            raise CRMError("Ese mensaje no está pendiente de envío.")
+        thread = self.thread(msg["thread_id"])
+        out = self.preview(message_id)
+        problems = self.check_send(msg, thread, out["to"])
+        hard, _ = self.lint_problems(msg)
+        problems += hard
+        if problems:
+            raise CRMError(" ".join(problems))
+        try:
+            mid, sender = transport(out["to"], out["subject"], out["body"], out["in_reply_to"], out["references"])
+        except Exception as exc:
+            with closing(self.connect()) as conn, conn:
+                conn.execute("UPDATE messages SET status = 'failed', error = ? WHERE id = ?", (str(exc)[:500], message_id))
+                self.log(conn, "error_envio", str(exc), thread["lead_id"], thread["id"])
+            raise CRMError(str(exc)) from exc
+        now = common.now_iso()
+        weekdays = (self.cfg.get("sequence") or {}).get("send_weekdays")
+        with closing(self.connect()) as conn, conn:
+            conn.execute("""UPDATE messages SET status = 'sent', sent_at = ?, message_id = ?, from_addr = ?, to_addr = ?,
+                            subject = ?, body = ?, error = NULL WHERE id = ?""",
+                         (now, mid, sender, out["to"], out["subject"], out["body"], message_id))
+            status, outcome = thread["status"], thread["outcome"]
+            if msg["step"] == 1:
+                status = "active"
+                conn.execute("UPDATE threads SET subject = ? WHERE id = ?", (out["subject"], thread["id"]))
+                for row in conn.execute("SELECT id, day_offset FROM messages WHERE thread_id = ? AND status = 'draft' AND step > 1",
+                                        (thread["id"],)).fetchall():
+                    due = sequence.due_date(self.today(), int(row["day_offset"] or 0), weekdays)
+                    conn.execute("UPDATE messages SET due_at = ? WHERE id = ?", (due.isoformat(), row["id"]))
+            if msg["kind"] == "cierre" and status == "active":
+                status, outcome = "closed", "sin_respuesta"
+            conn.execute("UPDATE threads SET status = ?, outcome = ?, to_addr = ?, updated_at = ? WHERE id = ?",
+                         (status, outcome, out["to"], now, thread["id"]))
+            label = f"Email {msg['step']}" if msg["step"] else "Respuesta"
+            self.log(conn, "enviado", f"{label} enviado a {out['to']}: «{out['subject']}».", thread["lead_id"], thread["id"])
+        return out
+
+    def reply_draft(self, thread_id: int) -> dict | None:
+        with closing(self.connect()) as conn:
+            row = conn.execute("""SELECT * FROM messages WHERE thread_id = ? AND kind = 'respuesta_manual'
+                                  AND status IN ('draft', 'failed') ORDER BY id DESC LIMIT 1""", (thread_id,)).fetchone()
+        return dict(row) if row else None
+
+    def save_reply_draft(self, thread_id: int, body: str, note: str = "") -> int:
+        """Guarda (o sustituye) el borrador de respuesta de una conversación."""
+        thread = self.thread(thread_id)
+        if not thread:
+            raise CRMError("No existe esa conversación.")
+        body = body.replace("\r\n", "\n").strip()
+        last_in = next((m for m in reversed(self.messages(thread_id)) if m["direction"] == "in" and m["from_addr"]
+                        and m["kind"] not in ("rebote", "ausencia")), None)
+        to = last_in["from_addr"] if last_in else thread["to_addr"]
+        draft = self.reply_draft(thread_id)
+        with closing(self.connect()) as conn, conn:
+            if draft:
+                conn.execute("UPDATE messages SET body = ?, to_addr = ?, note = ? WHERE id = ?",
+                             (body, to, note or None, draft["id"]))
+                return draft["id"]
+            return conn.execute("""INSERT INTO messages(thread_id, direction, kind, status, body, to_addr, note, created_at)
+                                   VALUES (?, 'out', 'respuesta_manual', 'draft', ?, ?, ?, ?)""",
+                                (thread_id, body, to, note or None, common.now_iso())).lastrowid
+
+    def reply(self, thread_id: int, body: str, transport) -> dict:
+        """Envía el mensaje escrito a mano dentro de una conversación."""
+        if len(body.strip()) < 2:
+            raise CRMError("El mensaje está vacío.")
+        message_id = self.save_reply_draft(thread_id, body)
+        return self.send(message_id, transport)
+
+    def set_outcome(self, thread_id: int, outcome: str, remind_at: str = "") -> None:
+        if outcome not in OUTCOMES:
+            raise CRMError("Estado desconocido.")
+        thread = self.thread(thread_id)
+        if not thread:
+            raise CRMError("No existe esa conversación.")
+        if outcome == "no_ahora" and not remind_at:
+            days = int((self.cfg.get("replies") or {}).get("not_now_days") or 90)
+            remind_at = (self.today() + timedelta(days=days)).isoformat()
+        closed = outcome in ("baja", "rebote", "no_interesa", "perdido", "ganado")
+        with closing(self.connect()) as conn, conn:
+            status = "closed" if closed else ("replied" if thread["status"] == "replied" else thread["status"])
+            conn.execute("UPDATE threads SET outcome = ?, remind_at = ?, status = ?, updated_at = ? WHERE id = ?",
+                         (outcome, remind_at if outcome == "no_ahora" else None, status, common.now_iso(), thread_id))
+            if closed or outcome in ("interesado", "no_ahora"):
+                conn.execute("UPDATE messages SET status = 'skipped' WHERE thread_id = ? AND status = 'draft' AND step > 1", (thread_id,))
+            if outcome == "baja" and thread["to_addr"]:
+                self.suppress(conn, thread["to_addr"], "baja")
+            self.log(conn, "estado", f"Marcado como «{OUTCOMES[outcome] or 'sin estado'}»"
+                     + (f", recordar el {remind_at}" if outcome == "no_ahora" else "") + ".", thread["lead_id"], thread_id)
+
+    def pause(self, thread_id: int, paused: bool) -> None:
+        thread = self.thread(thread_id)
+        if not thread or thread["status"] not in ("active", "paused"):
+            raise CRMError("Solo se puede pausar una secuencia en marcha.")
+        with closing(self.connect()) as conn, conn:
+            conn.execute("UPDATE threads SET status = ?, updated_at = ? WHERE id = ?",
+                         ("paused" if paused else "active", common.now_iso(), thread_id))
+            self.log(conn, "pausa", "Secuencia pausada." if paused else "Secuencia reanudada.", thread["lead_id"], thread_id)
+
+    # --- lo que llega por IMAP -------------------------------------------------------
+
+    def our_message_ids(self) -> dict[str, int]:
+        with closing(self.connect()) as conn:
+            rows = conn.execute("SELECT message_id, thread_id FROM messages WHERE direction = 'out' AND message_id IS NOT NULL").fetchall()
+        return {r["message_id"]: r["thread_id"] for r in rows}
+
+    def match_thread(self, parsed: dict, ours: dict[str, int]) -> int | None:
+        for mid in [parsed.get("in_reply_to"), parsed.get("bounce_message_id"), *parsed.get("references", [])]:
+            if mid and mid in ours:
+                return ours[mid]
+        addresses = [parsed.get("bounce_recipient"), parsed.get("from_email")]
+        with closing(self.connect()) as conn:
+            for address in filter(None, addresses):
+                row = conn.execute("""SELECT id FROM threads WHERE to_addr = ? AND status != 'draft'
+                                      ORDER BY id DESC LIMIT 1""", (address,)).fetchone()
+                if row:
+                    return row["id"]
+        return None
+
+    def record_inbound(self, parsed: dict, kind: str, ours: dict[str, int] | None = None) -> int | None:
+        """Guarda un mensaje recibido si pertenece a una conversación con un prospecto."""
+        ours = ours if ours is not None else self.our_message_ids()
+        thread_id = self.match_thread(parsed, ours)
+        if thread_id is None:
+            return None
+        thread = self.thread(thread_id)
+        mid = parsed.get("message_id") or f"<sin-id-{parsed.get('date')}-{parsed.get('from_email')}>"
+        cfg = self.cfg.get("replies") or {}
+        with closing(self.connect()) as conn, conn:
+            if conn.execute("SELECT 1 FROM messages WHERE message_id = ?", (mid,)).fetchone():
+                return None
+            conn.execute("""INSERT INTO messages(thread_id, direction, kind, status, subject, body, from_addr, to_addr,
+                            message_id, in_reply_to, refs, received_at, classification, created_at)
+                            VALUES (?, 'in', ?, 'received', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                         (thread_id, kind, parsed.get("subject"), parsed.get("body"), parsed.get("from_email"),
+                          ",".join(parsed.get("to") or []), mid, parsed.get("in_reply_to"),
+                          " ".join(parsed.get("references") or []), parsed.get("date"), kind, common.now_iso()))
+            lead = thread["lead_id"]
+            if kind == "rebote":
+                target = parsed.get("bounce_recipient") or thread["to_addr"]
+                self.suppress(conn, target, "rebote")
+                conn.execute("UPDATE contacts SET status = 'rebotado' WHERE email = ?", (target,))
+                conn.execute("UPDATE messages SET status = 'skipped' WHERE thread_id = ? AND status = 'draft'", (thread_id,))
+                conn.execute("UPDATE threads SET status = 'closed', outcome = 'rebote', updated_at = ? WHERE id = ?",
+                             (common.now_iso(), thread_id))
+                self.log(conn, "rebote", f"Rebotó el envío a {target}. Dirección bloqueada.", lead, thread_id)
+            elif kind == "ausencia":
+                days = int(cfg.get("out_of_office_days") or 7)
+                for row in conn.execute("SELECT id, due_at FROM messages WHERE thread_id = ? AND status = 'draft' AND due_at IS NOT NULL",
+                                        (thread_id,)).fetchall():
+                    due = date.fromisoformat(row["due_at"]) + timedelta(days=days)
+                    conn.execute("UPDATE messages SET due_at = ? WHERE id = ?", (due.isoformat(), row["id"]))
+                self.log(conn, "ausencia", f"Respuesta automática de ausencia: seguimientos aplazados {days} días.", lead, thread_id)
+            elif kind == "baja":
+                self.suppress(conn, parsed.get("from_email") or thread["to_addr"], "baja")
+                if thread["to_addr"]:
+                    self.suppress(conn, thread["to_addr"], "baja")
+                conn.execute("UPDATE messages SET status = 'skipped' WHERE thread_id = ? AND status = 'draft'", (thread_id,))
+                conn.execute("UPDATE threads SET status = 'closed', outcome = 'baja', updated_at = ? WHERE id = ?",
+                             (common.now_iso(), thread_id))
+                self.log(conn, "baja", "Ha pedido la baja. No se le vuelve a escribir.", lead, thread_id)
+            else:
+                conn.execute("UPDATE messages SET status = 'skipped' WHERE thread_id = ? AND status = 'draft' AND step > 1", (thread_id,))
+                conn.execute("UPDATE threads SET status = 'replied', updated_at = ? WHERE id = ?", (common.now_iso(), thread_id))
+                self.log(conn, "respuesta", f"Ha respondido {parsed.get('from_email')}: secuencia parada.", lead, thread_id)
+        return thread_id
+
+    def sync_state(self, key: str, value: str | None = None) -> str:
+        with closing(self.connect()) as conn, conn:
+            if value is not None:
+                conn.execute("INSERT OR REPLACE INTO sync_state VALUES (?, ?)", (key, value))
+                return value
+            row = conn.execute("SELECT value FROM sync_state WHERE key = ?", (key,)).fetchone()
+            return row["value"] if row else ""
+
+    def first_sent_at(self) -> datetime | None:
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT MIN(sent_at) FROM messages WHERE direction = 'out' AND status = 'sent'").fetchone()
+        return datetime.strptime(row[0], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) if row and row[0] else None
+
+    # --- hojas de la bandeja ---------------------------------------------------------
+
+    def lead_rows(self) -> list[dict]:
+        with closing(self.connect()) as conn:
+            suppressed = {r["email"] for r in conn.execute("SELECT email FROM suppressions")}
+            rows = conn.execute("""
+                SELECT l.id, l.priority, l.decision, l.assessed_at, l.assessment IS NOT NULL AS assessed,
+                       json_extract(l.business, '$.name') AS name, json_extract(l.business, '$.town') AS town,
+                       json_extract(l.business, '$.category') AS category, json_extract(l.business, '$.phone') AS phone,
+                       json_extract(l.business, '$.reviews') AS reviews, json_extract(l.business, '$.rating') AS rating,
+                       json_extract(l.assessment, '$.status') AS web_status, json_extract(l.assessment, '$.website') AS website,
+                       json_extract(l.assessment, '$.lead.band') AS band, json_extract(l.assessment, '$.lead.sector_label') AS sector,
+                       json_extract(l.assessment, '$.lead.competitor') AS competitor,
+                       a.status AS a_status, a.slug AS slug, json_extract(a.result, '$.potential') AS potential,
+                       r.decision AS ai, json_extract(r.result, '$.summary') AS ai_summary,
+                       json_extract(r.result, '$.hook') AS ai_hook, json_extract(r.result, '$.hook_strength') AS ai_hook_strength,
+                       t.id AS t_id, t.status AS t_status, t.outcome AS t_outcome, t.to_addr AS t_to, t.updated_at AS t_updated,
+                       (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id AND m.direction = 'out' AND m.status = 'sent') AS t_sent,
+                       (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id AND m.direction = 'out' AND m.step IS NOT NULL
+                            AND m.status != 'skipped') AS t_steps,
+                       c.email AS email, c.kind AS email_kind,
+                       (SELECT status FROM jobs j WHERE j.lead_id = l.id AND j.status IN ('queued', 'running') ORDER BY id DESC LIMIT 1) AS job
+                FROM leads l
+                LEFT JOIN analyses a ON a.lead_id = l.id
+                LEFT JOIN ai_reviews r ON r.lead_id = l.id
+                LEFT JOIN threads t ON t.id = (SELECT MAX(id) FROM threads WHERE lead_id = l.id)
+                LEFT JOIN contacts c ON c.lead_id = l.id AND c.position = (
+                    SELECT MIN(position) FROM contacts c2 WHERE c2.lead_id = l.id AND c2.status = 'ok')
+            """).fetchall()
+        min_score = int((self.settings.get("reviewer") or {}).get("min_score") or 85)
+        out = []
+        for row in rows:
+            item = dict(row)
+            item["email"] = item["t_to"] or item["email"] or ""
+            item["stage"] = self.stage(item, suppressed, min_score)
+            item["stage_label"] = STAGES[item["stage"]]
+            out.append(item)
+        return out
+
+    @staticmethod
+    def stage(row: dict, suppressed: set[str], min_score: int) -> str:
+        outcome, status = row.get("t_outcome") or "", row.get("t_status") or ""
+        if outcome == "baja" or (row.get("email") and row["email"] in suppressed and outcome != "rebote"):
+            return "baja"
+        if outcome == "ganado":
+            return "ganado"
+        if outcome in ("perdido", "no_interesa"):
+            return "perdido"
+        if status == "replied" or outcome in ("interesado", "no_ahora"):
+            return "respondio"
+        if status in ("active", "paused"):
+            return "secuencia"
+        if status == "closed":
+            return "cerrado"
+        if status == "draft":
+            return "listo" if row.get("email") else "sin_email"
+        if row.get("job") == "running" or row.get("a_status") == "running":
+            return "analizando"
+        if row.get("job") == "queued":
+            return "en_cola"
+        if row.get("a_status") == "failed":
+            return "analisis_fallido"
+        if row.get("a_status") == "done":
+            return "analizado"
+        if row.get("decision") == "discarded":
+            return "descartado"
+        if row.get("ai") == "descartar":
+            return "descartado_ia"
+        if row.get("ai") == "dudoso":
+            return "dudoso"
+        if row.get("ai") == "analizar":
+            return "aprobado"
+        if not row.get("assessed"):
+            return "descubierto"
+        if row.get("web_status") == "skipped":
+            return "fuera"
+        if (row.get("priority") or 0) >= min_score:
+            return "pendiente_ia"
+        return "puntuado"
+
+    def outbox(self) -> list[dict]:
+        """Primeros emails listos para revisar y enviar."""
+        with closing(self.connect()) as conn:
+            rows = conn.execute("""
+                SELECT m.id, m.subject, m.to_addr, m.status, m.error, t.id AS thread_id, t.lead_id, t.angle, t.reader,
+                       json_extract(l.business, '$.name') AS name, json_extract(l.business, '$.phone') AS phone,
+                       l.priority, r.decision AS ai
+                FROM messages m JOIN threads t ON t.id = m.thread_id JOIN leads l ON l.id = t.lead_id
+                LEFT JOIN ai_reviews r ON r.lead_id = l.id
+                WHERE m.step = 1 AND m.status IN ('draft', 'failed') AND t.status = 'draft'
+                ORDER BY (m.to_addr IS NULL OR m.to_addr = ''), l.priority DESC
+            """).fetchall()
+            suppressed = {r["email"] for r in conn.execute("SELECT email FROM suppressions")}
+        return [{**dict(r), "suppressed": (r["to_addr"] or "") in suppressed} for r in rows]
+
+    def followups(self, horizon_days: int = 7) -> dict[str, list[dict]]:
+        today = self.today()
+        with closing(self.connect()) as conn:
+            rows = conn.execute("""
+                SELECT m.id, m.step, m.kind, m.due_at, m.body, t.id AS thread_id, t.lead_id, t.subject, t.to_addr,
+                       json_extract(l.business, '$.name') AS name,
+                       (SELECT MAX(sent_at) FROM messages s WHERE s.thread_id = t.id AND s.status = 'sent') AS last_sent
+                FROM messages m JOIN threads t ON t.id = m.thread_id JOIN leads l ON l.id = t.lead_id
+                WHERE m.status IN ('draft', 'failed') AND m.step > 1 AND t.status = 'active' AND m.due_at IS NOT NULL
+                  AND m.step = (SELECT MIN(step) FROM messages x WHERE x.thread_id = t.id AND x.status IN ('draft', 'failed') AND x.step > 1)
+                ORDER BY m.due_at, l.priority DESC
+            """).fetchall()
+            reminders = conn.execute("""
+                SELECT t.id AS thread_id, t.lead_id, t.remind_at, t.to_addr, json_extract(l.business, '$.name') AS name
+                FROM threads t JOIN leads l ON l.id = t.lead_id
+                WHERE t.outcome = 'no_ahora' AND t.remind_at IS NOT NULL AND t.remind_at <= ?
+                ORDER BY t.remind_at
+            """, ((today + timedelta(days=horizon_days)).isoformat(),)).fetchall()
+        buckets = {"vencidos": [], "hoy": [], "proximos": [], "recordatorios": [dict(r) for r in reminders]}
+        for row in rows:
+            item = dict(row)
+            due = date.fromisoformat(item["due_at"])
+            item["days"] = (due - today).days
+            if due < today:
+                buckets["vencidos"].append(item)
+            elif due == today:
+                buckets["hoy"].append(item)
+            elif due <= today + timedelta(days=horizon_days):
+                buckets["proximos"].append(item)
+        return buckets
+
+    def threads(self, status: str = "") -> list[dict]:
+        where = "WHERE t.status != 'draft'" + (" AND t.status = :status" if status else "")
+        with closing(self.connect()) as conn:
+            rows = conn.execute(f"""
+                SELECT t.*, json_extract(l.business, '$.name') AS name,
+                       (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id AND m.status IN ('sent', 'received')) AS count,
+                       (SELECT MAX(COALESCE(m.sent_at, m.received_at)) FROM messages m WHERE m.thread_id = t.id) AS last_at,
+                       (SELECT m.direction FROM messages m WHERE m.thread_id = t.id AND m.status IN ('sent', 'received')
+                        ORDER BY COALESCE(m.sent_at, m.received_at) DESC, m.id DESC LIMIT 1) AS last_direction,
+                       (SELECT m.body FROM messages m WHERE m.thread_id = t.id AND m.status IN ('sent', 'received')
+                        ORDER BY COALESCE(m.sent_at, m.received_at) DESC, m.id DESC LIMIT 1) AS last_body
+                FROM threads t JOIN leads l ON l.id = t.lead_id {where}
+                ORDER BY last_at DESC
+            """, {"status": status}).fetchall()
+        return [dict(r) for r in rows]
+
+    def sent(self, limit: int = 300) -> list[dict]:
+        with closing(self.connect()) as conn:
+            rows = conn.execute("""
+                SELECT m.*, t.lead_id, json_extract(l.business, '$.name') AS name, t.outcome
+                FROM messages m JOIN threads t ON t.id = m.thread_id JOIN leads l ON l.id = t.lead_id
+                WHERE m.direction = 'out' AND m.status = 'sent' ORDER BY m.sent_at DESC, m.id DESC LIMIT ?
+            """, (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def kpis(self, days: int = 30) -> dict:
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with closing(self.connect()) as conn:
+            started = conn.execute("""SELECT COUNT(DISTINCT thread_id) FROM messages WHERE direction = 'out'
+                                      AND status = 'sent' AND step = 1 AND sent_at >= ?""", (since,)).fetchone()[0]
+            sent = conn.execute("SELECT COUNT(*) FROM messages WHERE direction = 'out' AND status = 'sent' AND sent_at >= ?",
+                                (since,)).fetchone()[0]
+            replied = conn.execute("""SELECT COUNT(DISTINCT m.thread_id) FROM messages m WHERE m.direction = 'in'
+                                      AND m.classification = 'respuesta' AND m.received_at >= ?""", (since,)).fetchone()[0]
+            bounces = conn.execute("""SELECT COUNT(*) FROM messages WHERE direction = 'in' AND classification = 'rebote'
+                                      AND received_at >= ?""", (since,)).fetchone()[0]
+            optouts = conn.execute("SELECT COUNT(*) FROM suppressions WHERE reason = 'baja' AND created_at >= ?", (since,)).fetchone()[0]
+            interested = conn.execute("SELECT COUNT(*) FROM threads WHERE outcome IN ('interesado', 'ganado') AND updated_at >= ?",
+                                      (since,)).fetchone()[0]
+        first, total = self.sent_today()
+        return {"days": days, "started": started, "sent": sent, "replied": replied, "bounces": bounces,
+                "optouts": optouts, "interested": interested,
+                "reply_rate": round(100 * replied / started) if started else None,
+                "bounce_rate": round(100 * bounces / started, 1) if started else None,
+                "sent_today": total, "first_today": first, "limits": self.limits()}
+
+    def suggestions(self) -> list[dict]:
+        """Lista de tareas de hoy, de más a menos urgente."""
+        out: list[dict] = []
+        now = datetime.now(timezone.utc)
+        sla = int((self.cfg.get("replies") or {}).get("answer_within_hours") or 4)
+        for thread in self.threads("replied"):
+            if thread["last_direction"] != "in":
+                continue
+            received = datetime.strptime(thread["last_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            hours = int((now - received).total_seconds() // 3600)
+            out.append({"level": "urgente" if hours >= sla else "alta", "kind": "responder",
+                        "text": f"{thread['name']} respondió hace {hours} h" if hours else f"{thread['name']} acaba de responder",
+                        "detail": (thread["last_body"] or "")[:160], "thread_id": thread["id"], "lead_id": thread["lead_id"]})
+        due = self.followups(0)
+        for item in due["vencidos"] + due["hoy"]:
+            late = "vencido" if item["days"] < 0 else "toca hoy"
+            out.append({"level": "alta", "kind": "seguimiento",
+                        "text": f"Email {item['step']} a {item['name']} ({late})",
+                        "detail": (item["body"] or "")[:160], "message_id": item["id"], "thread_id": item["thread_id"],
+                        "lead_id": item["lead_id"]})
+        for item in due["recordatorios"]:
+            if item["remind_at"] <= self.today().isoformat():
+                out.append({"level": "media", "kind": "recordatorio",
+                            "text": f"{item['name']} dijo «ahora no»: toca volver a escribir",
+                            "detail": f"Recordatorio del {item['remind_at']}.", "thread_id": item["thread_id"],
+                            "lead_id": item["lead_id"]})
+        ready = [d for d in self.outbox() if d["to_addr"] and not d["suppressed"]]
+        if ready:
+            weekdays = (self.cfg.get("sequence") or {}).get("send_weekdays") or [1, 2, 3]
+            good = self.today().weekday() in weekdays
+            next_day = sequence.next_send_day(self.today(), weekdays)
+            when = "hoy es buen día para enviarlos" if good else f"mejor enviarlos el {next_day.strftime('%d/%m')}"
+            out.append({"level": "media", "kind": "enviar",
+                        "text": _n(len(ready), "primer email listo", "primeros emails listos") + " para revisar y enviar",
+                        "detail": f"{', '.join(d['name'] for d in ready[:4])}{'…' if len(ready) > 4 else ''}. {when.capitalize()}."})
+        rows = self.lead_rows()
+        doubtful = [r for r in rows if r["stage"] == "dudoso"]
+        if doubtful:
+            out.append({"level": "media", "kind": "dudosos",
+                        "text": _n(len(doubtful), "negocio que el revisor IA no tiene claro", "negocios que el revisor IA no tiene claros"),
+                        "detail": "Decide tú: «Analizar a fondo» o «Descartar».", "stage": "dudoso"})
+        no_email = [r for r in rows if r["stage"] == "sin_email"]
+        if no_email:
+            out.append({"level": "baja", "kind": "sin_email",
+                        "text": _n(len(no_email), "borrador sin email de contacto", "borradores sin email de contacto"),
+                        "detail": "Búscalo a mano o llama: " + ", ".join(
+                            f"{r['name']}{' (' + r['phone'] + ')' if r['phone'] else ''}" for r in no_email[:3]), "stage": "sin_email"})
+        failed = [r for r in rows if r["stage"] == "analisis_fallido"]
+        if failed:
+            out.append({"level": "baja", "kind": "fallidos", "text": _n(len(failed), "análisis completo falló", "análisis completos fallaron"),
+                        "detail": "Ábrelos para ver el motivo y reintentar.", "stage": "analisis_fallido"})
+        pending = [r for r in rows if r["stage"] == "pendiente_ia"]
+        if pending:
+            out.append({"level": "baja", "kind": "revisor", "text": _n(len(pending), "negocio espera al revisor IA", "negocios esperan al revisor IA"),
+                        "detail": "Se revisan en el próximo lote o con «prospecting_bot.py review».", "stage": "pendiente_ia"})
+        last = self.last_run("lote")
+        if not last or (now - datetime.strptime(last["finished_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).days >= 7:
+            out.append({"level": "baja", "kind": "lote", "text": "Hace más de una semana que no se buscan negocios nuevos",
+                        "detail": "Lanza un lote desde «Lotes» o deja el cron semanal."})
+        kpis = self.kpis()
+        if kpis["bounce_rate"] and kpis["bounce_rate"] > 2:
+            out.insert(0, {"level": "urgente", "kind": "rebotes",
+                           "text": f"Rebotes al {kpis['bounce_rate']} % en 30 días",
+                           "detail": "Por encima del 2 % el dominio pierde reputación. Revisa los emails antes de enviar más."})
+        order = {"urgente": 0, "alta": 1, "media": 2, "baja": 3}
+        return sorted(out, key=lambda s: order[s["level"]])
+
+
+def sync_mail(crm: CRM, cfg) -> dict:
+    """Lee el buzón (IMAP) y guarda solo lo que pertenece a conversaciones con prospectos."""
+    import mailer
+
+    since = crm.first_sent_at()
+    if since is None:
+        return {"read": 0, "stored": 0, "note": "Aún no se ha enviado nada: no hay respuestas que buscar."}
+    key = f"imap:{cfg.imap_user}:{cfg.imap_folder}"
+    state = _json(crm.sync_state(key))
+    raw, validity = mailer.fetch_since(cfg, int(state.get("uid") or 0), state.get("validity", ""),
+                                       since - timedelta(days=1))
+    ours = crm.our_message_ids()
+    stored = {"respuesta": 0, "baja": 0, "rebote": 0, "ausencia": 0}
+    last_uid = int(state.get("uid") or 0) if validity == state.get("validity") else 0
+    for uid, data in raw:
+        last_uid = max(last_uid, uid)
+        try:
+            parsed = mailer.parse(data)
+        except Exception:  # un mensaje mal formado no para la sincronización
+            continue
+        if parsed["from_email"] == getattr(cfg, "from_email", ""):
+            continue
+        kind = mailer.classify(parsed)
+        if crm.record_inbound(parsed, kind, ours):
+            stored[kind] += 1
+    crm.sync_state(key, json.dumps({"uid": last_uid, "validity": validity,
+                                    "at": common.now_iso()}))
+    return {"read": len(raw), "stored": sum(stored.values()), **stored}

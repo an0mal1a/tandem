@@ -1,0 +1,23 @@
+{% extends "crm/_base.html" %}
+{% import "crm/_ui.html" as ui with context %}
+{% block crumbs %}<span>Bandeja</span>{{ ui.icon('chevron', 'crumb-sep') }}<span class="crumb-now" aria-current="page">Conversaciones</span>{% endblock %}
+{% block main %}
+<div class="inbox">
+  {% set current = none %}
+  {% include "crm/_threads.html" %}
+  <section class="inbox-pane is-empty" aria-label="Conversación">
+    {% set waiting = threads|selectattr('last_direction', 'equalto', 'in')|list %}
+    {% if not threads %}
+    {% call ui.empty('Todavía no hay conversaciones' if not status else 'Nada con este filtro', 'Una conversación empieza al enviar el primer email de una secuencia. Las respuestas llegan al leer el buzón (Lotes, o el cron con «sync»).', 'chat') %}
+      <a class="btn primary" href="{{ url_for('enviar') }}">{{ ui.icon('send') }}Para enviar{% if tabs.enviar %} <span class="btn-n num">{{ tabs.enviar }}</span>{% endif %}</a>
+    {% endcall %}
+    {% elif waiting %}
+    {% call ui.empty(waiting|length ~ (' conversación espera respuesta tuya' if waiting|length == 1 else ' conversaciones esperan respuesta tuya'), 'Empieza por la más antigua; las demás siguen en la lista.', 'chat') %}
+      <a class="btn primary" href="{{ url_for('hilo', thread_id=waiting[-1].id) }}#responder">{{ ui.icon('chat') }}Responder a {{ waiting[-1].name }}</a>
+    {% endcall %}
+    {% else %}
+    {% call ui.empty('Elige una conversación', 'Nadie espera respuesta tuya ahora mismo.', 'chat') %}{% endcall %}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

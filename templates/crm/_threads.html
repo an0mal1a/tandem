@@ -1,0 +1,45 @@
+{# Lista de conversaciones (columna izquierda). Variables: threads, status, current (id o none) y,
+   en un hilo, thread: si el abierto no está en la lista (un borrador, otro filtro), va fijado arriba. #}
+{% import "crm/_ui.html" as ui with context %}
+<div class="inbox-list">
+  <header class="inbox-head">
+    <h1>Conversaciones <span class="h-count num">{{ threads|length }}</span></h1>
+    <nav class="tabs" aria-label="Filtrar conversaciones">
+      {% for key, label in thread_filters.items() %}
+      {% set target = url_for('hilo', thread_id=current, estado=key) if (current and key) else (url_for('hilo', thread_id=current) if current else (url_for('conversaciones', estado=key) if key else url_for('conversaciones'))) %}
+      <a href="{{ target }}"{% if key == status %} aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+  </header>
+  <ul class="threads">
+    {% if current and not in_list(threads, current) %}
+    <li>
+      <a class="thread-item is-current" href="{{ url_for('hilo', thread_id=thread.id) }}" aria-current="true">
+        <span class="thread-top">
+          <span class="thread-name">{{ thread.name }}</span>
+          <span class="thread-time">abierta</span>
+        </span>
+        <span class="thread-snippet">{{ 'Todavía sin enviar: la secuencia está en borrador.' if thread.status == 'draft' else 'No entra en este filtro.' }}</span>
+        <span class="thread-meta">{{ ui.chip(thread_labels.get(thread.status, thread.status), thread_tones.get(thread.status, 'slate')) }}</span>
+      </a>
+    </li>
+    {% endif %}
+    {% for t in threads %}
+    {% set theirs = t.last_direction == 'in' %}
+    <li>
+      <a class="thread-item{% if t.id == current %} is-current{% endif %}{% if theirs %} is-theirs{% endif %}" href="{{ url_for('hilo', thread_id=t.id, estado=status) if status else url_for('hilo', thread_id=t.id) }}"{% if t.id == current %} aria-current="true"{% endif %}>
+        <span class="thread-top">
+          <span class="thread-name">{% if theirs %}<span class="dot t-emerald" aria-hidden="true"></span><span class="visually-hidden">Respuesta suya: </span>{% endif %}{{ t.name }}</span>
+          <time class="thread-time num" title="{{ fmt(t.last_at) }}">{{ ago(t.last_at) }}</time>
+        </span>
+        <span class="thread-snippet">{{ (t.last_body or '')[:110] }}</span>
+        <span class="thread-meta">
+          {% if t.outcome %}{{ ui.chip(outcomes[t.outcome], outcome_tones.get(t.outcome, 'slate')) }}{% else %}{{ ui.chip(thread_labels.get(t.status, t.status), thread_tones.get(t.status, 'slate')) }}{% endif %}
+          <span class="muted num">{{ t.count }} {{ 'mensaje' if t.count == 1 else 'mensajes' }}</span>
+        </span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if not threads and status %}<p class="list-empty">Ninguna conversación con este filtro.</p>{% endif %}
+</div>

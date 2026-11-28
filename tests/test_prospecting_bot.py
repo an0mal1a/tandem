@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 import site_review
+from llm import LLM
 from discovery import Business, DataForSEO, csv_businesses, load_settings
 from review_queue import ReviewQueue
 from review_web import create_app
@@ -118,7 +119,7 @@ def test_reads_a_homepage_through_the_existing_analyzers(monkeypatch, tmp_path, 
 
 def test_visual_issue_is_eligible_even_when_stack_is_current(tmp_path):
     class Vision:
-        def assess(self, folder):
+        def assess(self, folder, note=""):
             return {"usable": True, "visual_design": {"score": 2, "evidence": "Contraste bajo en móvil."},
                     "clarity": {"score": 0, "evidence": "Servicios visibles."},
                     "conversion": {"score": 0, "evidence": "Botón de cita visible."}}
@@ -128,8 +129,8 @@ def test_visual_issue_is_eligible_even_when_stack_is_current(tmp_path):
     first = {"generic_h1": False, "ctas": ["Pide cita"], "contact_in_header": True}
     with httpx.Client() as client:
         reviewer = SiteReviewer(client, tmp_path, vision=Vision())
-        result = reviewer.score(initial, 25, old, first, {"ok": True}, "a")
-    assert result.status == "improve" and result.priority > 0
+        result = reviewer.score(initial, old, first, {"ok": True}, "a")
+    assert result.status == "improve"
     assert "Contraste bajo en móvil." in result.evidence
 
 
@@ -137,14 +138,14 @@ def test_csv_then_provider_update_keeps_the_manual_decision(tmp_path, settings):
     queue = ReviewQueue(tmp_path)
     manual = Business("Consulta Ázul", "Eivissa", "salud")
     queue.add([manual])
-    queue.assess(manual.key, asdict(Review("no_website", "media", "Pedir cita.", ["30 reseñas."], 55)))
-    app = create_app(queue, settings)
+    queue.assess(manual.key, asdict(Review("no_website", "media", "Pedir cita.", ["30 reseñas."], 65)))
+    app = create_app(queue, settings, transport=lambda *a: ("<id@x>", "hola@impablo.dev"), outreach={})
     client = app.test_client()
-    assert "Consulta Ázul".encode() in client.get("/").data
+    assert "Consulta Ázul".encode() in client.get("/prospectos?todo=1").data
     with client.session_transaction() as session:
         token = session["token"]
-    assert client.post(f"/decision/{manual.key}", data={"decision": "interested"}).status_code == 403
-    response = client.post(f"/decision/{manual.key}", data={"decision": "interested", "token": token})
+    assert client.post(f"/lead/{manual.key}/decision", data={"decision": "interested"}).status_code == 403
+    response = client.post(f"/lead/{manual.key}/decision", data={"decision": "interested", "token": token})
     assert response.status_code == 303
 
     discovered = Business("Consulta Azul", "Eivissa", "salud", source="dataforseo", source_id="place")
@@ -154,4 +155,61 @@ def test_csv_then_provider_update_keeps_the_manual_decision(tmp_path, settings):
     assert queue.summary()["discovered"] == 1
     assert queue.summary()["pending"] == 0
     assert queue.summary()["interested"] == 1
-    assert b"Sant Antoni" in client.get("/?tab=interested").data
+    assert b"Sant Antoni" in client.get(f"/lead/{manual.key}").data
+
+
+def test_vision_from_env_picks_the_provider_with_a_key(monkeypatch):
+    from site_review import Vision
+    for name in ("PROSPECTING_VISION_MODEL", "PROSPECTING_VISION_PROVIDER", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    assert Vision.from_env() is None
+    monkeypatch.setenv("PROSPECTING_VISION_MODEL", "modelo-con-vision")
+    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+        Vision.from_env()
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-prueba")
+    vision = Vision.from_env()
+    assert (vision.provider, vision.key, vision.model) == ("openai", "sk-prueba", "modelo-con-vision")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant")
+    assert Vision.from_env().provider == "anthropic"
+    monkeypatch.setenv("PROSPECTING_VISION_PROVIDER", "OpenAI")
+    assert Vision.from_env().provider == "openai"
+    monkeypatch.setenv("PROSPECTING_VISION_PROVIDER", "gemini")
+    with pytest.raises(ValueError):
+        Vision.from_env()
+
+
+def test_openai_vision_sends_both_captures_and_reads_the_json(tmp_path, monkeypatch):
+    import json as jsonlib
+    import site_review
+    for tag in ("mobile", "desktop"):
+        (tmp_path / f"{tag}-fold.png").write_bytes(b"\x89PNG" + tag.encode())
+    answer = {"usable": True, "visual_design": {"score": 2, "evidence": "Texto diminuto en la captura móvil."},
+              "clarity": {"score": 0, "evidence": "Se ve que es una gestoría."},
+              "conversion": {"score": 1, "evidence": "El teléfono solo aparece abajo."}}
+    seen = {}
+
+    def post(url, **kwargs):
+        seen.update(url=url, **kwargs)
+        return httpx.Response(200, request=httpx.Request("POST", url), json={
+            "choices": [{"message": {"role": "assistant", "content": jsonlib.dumps(answer), "refusal": None}}]})
+
+    monkeypatch.setattr(site_review.httpx, "post", post)
+    result = site_review.Vision(LLM("openai", "modelo-con-vision", "sk-prueba")).assess(tmp_path)
+    assert result == answer
+    assert seen["url"] == "https://api.openai.com/v1/chat/completions"
+    assert seen["headers"]["Authorization"] == "Bearer sk-prueba"
+    body = seen["json"]
+    assert body["response_format"]["json_schema"]["strict"] is True
+    images = [part for part in body["messages"][0]["content"] if part["type"] == "image_url"]
+    assert len(images) == 2 and all(part["image_url"]["url"].startswith("data:image/png;base64,") for part in images)
+
+
+def test_openai_refusal_counts_as_unavailable(tmp_path, monkeypatch):
+    import site_review
+    for tag in ("mobile", "desktop"):
+        (tmp_path / f"{tag}-fold.png").write_bytes(b"\x89PNG")
+    monkeypatch.setattr(site_review.httpx, "post", lambda url, **kwargs: httpx.Response(
+        200, request=httpx.Request("POST", url),
+        json={"choices": [{"message": {"content": None, "refusal": "No puedo ayudar con eso."}}]}))
+    with pytest.raises(ValueError):
+        site_review.Vision(LLM("openai", "modelo", "sk-prueba")).assess(tmp_path)

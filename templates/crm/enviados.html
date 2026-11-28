@@ -1,0 +1,32 @@
+{% extends "crm/_base.html" %}
+{% import "crm/_ui.html" as ui with context %}
+{% block crumbs %}<span>Prospección</span>{{ ui.icon('chevron', 'crumb-sep') }}<span class="crumb-now" aria-current="page">Enviados</span>{% endblock %}
+{% block main %}
+<header class="page-head">
+  <div>
+    <h1>Enviados <span class="h-count num">{{ messages|length }}</span></h1>
+    <p class="sub">Todo lo que ha salido por SMTP desde esta bandeja, del más reciente al más antiguo.</p>
+  </div>
+</header>
+{% if not messages %}
+{% call ui.empty('Nada enviado todavía', 'Lo que envíes desde Para enviar o desde una conversación queda registrado aquí.', 'mail') %}{% endcall %}
+{% else %}
+<div class="table-wrap">
+  <table class="table">
+    <thead><tr><th scope="col">Fecha</th><th scope="col" class="col-name">Negocio</th><th scope="col">Para</th><th scope="col">Paso</th><th scope="col">Asunto</th><th scope="col">Estado del hilo</th></tr></thead>
+    <tbody>
+      {% for m in messages %}
+      <tr>
+        <td class="nowrap num muted">{{ fmt(m.sent_at) }}</td>
+        <td class="col-name"><a class="row-link" href="{{ url_for('hilo', thread_id=m.thread_id) }}">{{ m.name }}</a></td>
+        <td><span class="addr">{{ m.to_addr }}</span></td>
+        <td class="nowrap">{% if m.step %}Email {{ m.step }}{% else %}Respuesta{% endif %}</td>
+        <td><span class="cell-text">{{ m.subject }}</span></td>
+        <td>{% if m.outcome %}{{ ui.chip(outcomes[m.outcome], outcome_tones.get(m.outcome, 'slate')) }}{% else %}<span class="faint">—</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

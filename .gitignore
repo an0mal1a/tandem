@@ -18,3 +18,10 @@ __pycache__/
 *.pyc
 .pytest_cache/
 /.claude-flow
+
+# Capturas de revisión de diseño (muestran datos de prospectos)
+.impeccable/review/
+
+# Estado local de herramientas
+.swarm/
+.codex/

@@ -1,0 +1,113 @@
+{# Panel lateral de Prospectos. Variables: selected (de lead_context), here (URL de vuelta).
+   Orden: quién es, qué hacer y tu decisión, por qué (revisor y puntos), contacto, capturas. #}
+{% import "crm/_ui.html" as ui with context %}
+{% set card = selected.card %}{% set business = selected.business %}{% set review = selected.review %}
+{% set lead = selected.lead %}{% set ai = selected.ai %}{% set row = selected.row %}{% set thread = selected.thread %}
+<div class="panel-inner">
+  <header class="panel-head">
+    <h2 class="panel-title">{{ business.name }}</h2>
+    <p class="sub">{{ business.category or '—' }} · {{ business.address or business.town or 'sin dirección' }}</p>
+    <p class="panel-chips">
+      {{ ui.chip(row.stage_label, stage_tones.get(row.stage, 'slate')) }}
+      {% if lead.band and lead.band != 'skip' %}{{ ui.chip(band_labels.get(lead.band, '') ~ ' · ' ~ lead.score, ui.band_tone(lead.band)) }}{% endif %}
+      {% if row.competitor %}{{ ui.chip('Competencia', 'rose') }}{% endif %}
+    </p>
+    <div class="panel-actions">
+      <a class="btn" href="{{ url_for('lead', lead_id=card.id) }}">{{ ui.icon('file') }}Abrir ficha</a>
+      {% if review.website %}<a class="btn" href="{{ review.website }}" target="_blank" rel="noopener noreferrer">{{ ui.icon('globe') }}Su web<span class="visually-hidden"> (se abre en otra pestaña)</span></a>{% endif %}
+      {% if business.listing_url %}<a class="btn" href="{{ business.listing_url }}" target="_blank" rel="noopener noreferrer">{{ ui.icon('pin') }}Google<span class="visually-hidden"> (se abre en otra pestaña)</span></a>{% endif %}
+    </div>
+  </header>
+
+  <section class="panel-sec next-sec" aria-labelledby="p-paso">
+    <h3 id="p-paso">Siguiente paso</h3>
+    {% if thread and thread.status == 'draft' %}
+    <p>{{ 'Secuencia lista para revisar' if row.email else 'Secuencia lista; falta un email de contacto' }}.</p>
+    <a class="btn primary" href="{{ url_for('lead', lead_id=card.id) }}#secuencia">{{ ui.icon('send') }}Revisar y enviar</a>
+    {% elif thread %}
+    <p>{{ thread_labels.get(thread.status, thread.status) }}{% if thread.outcome %} · {{ outcomes[thread.outcome] }}{% endif %}.</p>
+    <a class="btn" href="{{ url_for('hilo', thread_id=thread.id) }}">{{ ui.icon('chat') }}Ver conversación</a>
+    {% elif row.stage in ['en_cola', 'analizando'] %}
+    <p>{{ stages[row.stage] }}. Al terminar aparecerá la secuencia en la ficha.</p>
+    {% elif card.analysis and card.analysis.status == 'failed' %}
+    <p class="bad-text">El análisis completo falló: {{ card.analysis.error or 'sin detalle' }}</p>
+    {% elif card.analysis and card.analysis.status == 'done' %}
+    <p>Analizado sin secuencia{% if card.analysis.potential %} (potencial {{ card.analysis.potential }}){% endif %}. El motivo está en la ficha.</p>
+    {% elif review.status == 'no_website' %}
+    <p>No tiene web propia que analizar a fondo. Decide con lo que hay.</p>
+    {% else %}
+    <form method="post" action="{{ url_for('analyze', lead_id=card.id) }}">
+      <input type="hidden" name="token" value="{{ token }}">
+      <button class="btn primary">{{ ui.icon('play') }}Analizar a fondo</button>
+    </form>
+    {% endif %}
+    <form method="post" action="{{ url_for('decision', lead_id=card.id) }}" class="decision">
+      <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="next" value="{{ here }}">
+      <span class="decision-label">Tu decisión</span>
+      <span class="segmented">
+        <button name="decision" value="interested" aria-pressed="{{ 'true' if card.decision == 'interested' else 'false' }}">Me interesa</button>
+        <button name="decision" value="later" aria-pressed="{{ 'true' if card.decision == 'later' else 'false' }}">Después</button>
+        <button name="decision" value="discarded" aria-pressed="{{ 'true' if card.decision == 'discarded' else 'false' }}">Descartar</button>
+      </span>
+      {% if card.decision != 'pending' %}<button class="btn ghost sm" name="decision" value="pending">Quitar</button>{% endif %}
+    </form>
+  </section>
+
+  <section class="panel-sec" aria-labelledby="p-ia">
+    <h3 id="p-ia">{{ ui.icon('sparkles') }}Revisor IA</h3>
+    {% if ai %}
+    <p class="verdict">{{ ui.chip(ai_labels.get(ai.decision, ai.decision), ai_tones.get(ai.decision, 'slate')) }}<span class="muted">confianza {{ ai.confidence }}</span></p>
+    <p class="prose-sm">{{ ai.summary }}</p>
+    <dl class="facts">
+      <div><dt>Gancho</dt><dd>{% if ai.hook_strength is defined %}<b class="num">{{ ai.hook_strength }}/3</b> · {% endif %}{{ ai.hook or ai.angle or '—' }}</dd></div>
+      <div><dt>Le vendería</dt><dd>{{ ai.offer or '—' }}</dd></div>
+      <div><dt>Qué es</dt><dd>{{ ai.business_type or '—' }}{% if ai.chain %} · cadena{% endif %}</dd></div>
+    </dl>
+    {% else %}
+    <p class="muted">Sin revisar. Se revisa en el lote si llega a {{ thresholds.review }} puntos, o desde la ficha.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel-sec score-sec" aria-labelledby="p-puntos">
+    <h3 id="p-puntos">Puntuación por reglas</h3>
+    <div class="score-line">
+      <p class="score-big num">{% if lead.band == 'skip' %}—{% else %}{{ lead.score }}<span>/100</span>{% endif %}</p>
+      <p class="score-band">{{ band_labels.get(lead.band, '') }}</p>
+    </div>
+    {% if lead.band != 'skip' and lead.score is not none %}{{ ui.meter(lead.score or 0, 100, ui.band_tone(lead.band), 'Puntuación ' ~ lead.score ~ ' de 100') }}{% endif %}
+    {% if lead.parts %}
+    <details class="disclosure flat">
+      <summary>{{ ui.icon('chevron', 'disclosure-icon') }}De dónde salen los puntos</summary>
+      <ul class="parts">
+        {% for part in lead.parts %}
+        <li><span class="part-label">{{ part.label }}</span><span class="part-n num">{{ part.points }}/{{ part.max }}</span>{% if part.max > 0 %}{{ ui.meter([part.points, 0]|max, part.max, 'ink') }}{% endif %}<span class="part-detail">{{ part.detail }}</span></li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% elif lead.skip_reason %}<p class="note">{{ lead.skip_reason }}</p>{% endif %}
+  </section>
+
+  <section class="panel-sec" aria-labelledby="p-contacto">
+    <h3 id="p-contacto">{{ ui.icon('at') }}Contacto</h3>
+    <ul class="contacts">
+      {% for c in selected.contacts %}
+      <li{% if c.status != 'ok' %} class="is-void"{% endif %}><span class="addr">{{ c.email }}</span>{{ ui.chip(c.kind, 'slate', False) }}{% if c.status != 'ok' %}{{ ui.chip(c.status, 'rose') }}{% endif %}</li>
+      {% else %}
+      <li class="muted">Ningún email publicado.</li>
+      {% endfor %}
+      {% if business.phone %}<li><span class="addr">{{ business.phone }}</span>{{ ui.chip('teléfono', 'slate', False) }}</li>{% endif %}
+    </ul>
+    <p class="fine">{{ business.reviews or 0 }} reseñas en Google{% if business.rating %} · {{ '%.1f'|format(business.rating) }} de 5{% endif %} · {{ 'ficha verificada' if business.claimed else 'ficha sin verificar' }}</p>
+  </section>
+
+  {% if selected.captures %}
+  <section class="panel-sec" aria-labelledby="p-capturas">
+    <h3 id="p-capturas">{{ ui.icon('image') }}Primera pantalla de su web</h3>
+    <div class="shots">
+      {% if selected.captures.mobile %}<a class="shot shot-mobile" href="{{ selected.captures.mobile }}" target="_blank" rel="noopener"><img src="{{ selected.captures.mobile }}" alt="Su web en el móvil" width="117" height="253" loading="lazy"></a>{% endif %}
+      {% if selected.captures.desktop %}<a class="shot shot-desktop" href="{{ selected.captures.desktop }}" target="_blank" rel="noopener"><img src="{{ selected.captures.desktop }}" alt="Su web en escritorio" width="240" height="150" loading="lazy"></a>{% endif %}
+    </div>
+  </section>
+  {% endif %}
+</div>

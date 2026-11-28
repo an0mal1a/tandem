@@ -1,43 +1,44 @@
 ---
 name: outreach
-description: Fase 3: decide si procede contactar a un prospecto y cómo (email, WhatsApp o aviso de seguridad). Úsala antes de redactar cualquier mensaje de contacto.
+description: Fase 3: decide si procede contactar a un prospecto y cómo (secuencia de email, WhatsApp o aviso de seguridad). Úsala antes de redactar cualquier mensaje de contacto.
 ---
 
 # Outreach (fase 3)
+
+La secuencia la redacta `outreach-writer` y la envía Pablo desde la bandeja
+(`prospecting_bot.py serve`), con un botón. Ningún agente envía ni programa nada.
 
 ## ¿Procede escribir?
 
 | Situación | Qué hacer |
 |-----------|-----------|
-| Potencial `bajo` o veredicto de web `mantener` | No escribir. Explicar por qué. |
-| Potencial `medio`/`alto`, sin hallazgos de seguridad | Email comercial (`outreach-writer`). |
-| Hay hallazgo de seguridad alto/medio | Aviso aparte con `/disclose`. El email comercial, si procede, espera a que lo resuelvan y no lo menciona. |
-| Ya contactado hace menos de 7 días | No insistir. |
-| Ya contactado hace 7 días o más, sin respuesta | Un único seguimiento (`max_followups` en `scoring.yaml`). |
-| Pidieron la baja | No volver a escribir. Anotarlo en `notes.md`. |
+| Potencial `bajo` | No escribir. Explicar por qué. |
+| Agencia de diseño web, desarrollo o marketing digital | Competencia: no escribir. |
+| Web `mantener` | No vender web. Solo si hay un proceso de software probado (ángulos S de `playbooks/sales-angles.md`). Si no, no escribir. |
+| Potencial `medio`/`alto` con un hecho probado que su cliente nota | Secuencia (`outreach-writer`). |
+| Hay hallazgo de seguridad alto/medio | Aviso aparte con `/disclose`. La venta, si procede, espera y nunca lo menciona. |
+| Ya hay una conversación en la bandeja | No escribir otra secuencia: se sigue en la conversación. |
+| Pidió la baja o rebotó | Nunca más. La bandeja bloquea la dirección. |
 
-## Qué debe tener el mensaje
+## Qué debe tener
 
-Es una venta, no un informe (`playbooks/email-style.md`, `playbooks/sales-angles.md`):
+Ver `playbooks/email-style.md` (estructura y tono), `playbooks/sales-angles.md` (de hecho
+probado a frase) y `playbooks/reader-profiles.md` (quién lo lee):
 
-- Qué ve su cliente en la web, con el nombre de la empresa (un ángulo, máximo dos
-  observaciones visibles).
-- Qué les cuesta, en una frase y sin cifras.
-- Qué hace Pablo, como resultado (web que se entiende en cinco segundos, carta a la vista,
-  reservar en un toque, diseño actual).
-- Una sola pregunta: la oferta de entrada de `config/profile.md` (boceto gratis de la página de
-  inicio).
-- Firma y línea de baja. Nada de jerga, seguridad, cifras ni enlaces en el cuerpo.
-- Pasa `uv run python tools/lint_email.py <slug>` antes de darlo por bueno.
+- Hechos probados (`[V: ...]` en las notas), contados como circunstancia, nunca como culpa.
+- Algo bueno y verdadero si lo hay. Ningún juicio sobre la web ni sobre quien la hizo.
+- Una sola pregunta de sí o no: notas, boceto o vídeo.
+- 3 emails como máximo (email 1, uno con valor nuevo, cierre). Sin firma ni baja en el
+  cuerpo: las pone la bandeja.
+- `uv run python tools/lint_email.py <slug>` en OK antes de darlo por bueno.
 
 ## Canal
 
-- Email corporativo si existe (el de la web o la ficha de Google). Para pymes de la zona,
-  WhatsApp también funciona; versión de 40-60 palabras.
-- No uses emails personales ni datos que no sean de la empresa.
+- Email publicado por el negocio en su web o su ficha (lo guarda el piloto con la fuente).
+  Nunca direcciones adivinadas ni personales que no publique el negocio.
+- WhatsApp solo si el negocio publica un número de empresa con WhatsApp.
 
 ## Después
 
-- Cuando el usuario confirme el envío:
-  `uv run python tools/pipeline.py set <slug> status=contacted last_contact=<AAAA-MM-DD>`
-- Anota respuestas, bajas y llamadas en `prospects/<slug>/notes.md`.
+Todo queda registrado en la bandeja: envíos, respuestas (leídas por IMAP), bajas, rebotes,
+seguimientos y estado de cada conversación. Cómo contestar: `playbooks/reply-handling.md`.

@@ -1,0 +1,53 @@
+{# Piezas comunes de la bandeja. Se importan con {% import "crm/_ui.html" as ui %}. #}
+
+{% macro icon(name, cls="") -%}
+<svg class="icon{% if cls %} {{ cls }}{% endif %}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>
+{%- endmacro %}
+
+{% macro chip(label, tone="slate", dot=True) -%}
+{% if label %}<span class="chip t-{{ tone }}">{% if dot %}<span class="dot" aria-hidden="true"></span>{% endif %}{{ label }}</span>{% endif %}
+{%- endmacro %}
+
+{# Barra de proporción sin estilos en línea (la CSP no los deja): el tramo lleno y el vacío
+   reparten el ancho con las clases w-0 a w-100. #}
+{% macro meter(value, whole, tone="accent", label="") -%}
+{%- set p = ((100 * value / whole)|round|int) if whole else 0 -%}
+{%- set p = [[p, 0]|max, 100]|min -%}
+<span class="meter t-{{ tone }}" role="img" aria-label="{{ label or (value ~ ' de ' ~ whole) }}"><span class="meter-fill w-{{ p }}"></span><span class="w-{{ 100 - p }}"></span></span>
+{%- endmacro %}
+
+{% macro band_tone(band) -%}
+{{ {'hot': 'emerald', 'warm': 'amber'}.get(band, 'slate') }}
+{%- endmacro %}
+
+{# El embudo: barra proporcional por fases cuyos tramos y leyenda filtran Prospectos. #}
+{% macro pipeline(pipe, active="", compact=False) %}
+<div class="pipe{% if active %} has-active{% endif %}{% if compact %} is-compact{% endif %}">
+  <div class="pipe-bar">
+    {% for p in pipe.phases if p.count %}
+    <a class="pipe-seg t-{{ p.tone }} w-{{ p.weight }}{% if p.key == active %} is-active{% endif %}" href="{{ url_for('prospectos', fase=p.key) }}" title="{{ p.label }}: {{ p.count }}" tabindex="-1" aria-hidden="true"></a>
+    {% else %}
+    <span class="pipe-empty w-100"></span>
+    {% endfor %}
+  </div>
+  <ul class="pipe-legend" aria-label="Fases del embudo">
+    {% for p in pipe.phases %}
+    <li><a href="{{ url_for('prospectos', fase=p.key) }}"{% if p.key == active %} aria-current="true" class="is-active"{% endif %}><span class="dot t-{{ p.tone }}" aria-hidden="true"></span><span class="pipe-label">{{ p.label }}</span><span class="pipe-n num">{{ p.count }}</span></a></li>
+    {% endfor %}
+  </ul>
+  {% if pipe.closed and not compact %}
+  <p class="pipe-closed">Fuera del embudo:
+    {% for c in pipe.closed %}<a href="{{ url_for('prospectos', etapa=c.key) }}">{{ c.label }} <span class="num">{{ c.count }}</span></a>{% if not loop.last %}<span aria-hidden="true"> · </span>{% endif %}{% endfor %}
+  </p>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro empty(title, text="", icon_name="inbox") %}
+<div class="empty">
+  <span class="empty-icon">{{ icon(icon_name) }}</span>
+  <p class="empty-title">{{ title }}</p>
+  {% if text %}<p class="empty-text">{{ text }}</p>{% endif %}
+  {% if caller %}<div class="empty-actions">{{ caller() }}</div>{% endif %}
+</div>
+{% endmacro %}

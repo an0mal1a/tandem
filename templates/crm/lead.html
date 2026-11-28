@@ -1,0 +1,176 @@
+{% extends "crm/_base.html" %}
+{% import "crm/_ui.html" as ui with context %}
+{% block title %}{{ business.name }}{% endblock %}
+{% block crumbs %}<a href="{{ url_for('prospectos') }}">Prospectos</a>{% if stage %}{{ ui.icon('chevron', 'crumb-sep') }}<a href="{{ url_for('prospectos', etapa=stage) }}">{{ stages.get(stage, '') }}</a>{% endif %}{{ ui.icon('chevron', 'crumb-sep') }}<span class="crumb-now" aria-current="page">{{ business.name }}</span>{% endblock %}
+{% block main %}
+<header class="page-head lead-head">
+  <div class="lead-id">
+    <h1>{{ business.name }}</h1>
+    <p class="sub">{{ business.category or '—' }} · {{ business.address or business.town or 'sin dirección' }}</p>
+    <p class="panel-chips">
+      {{ ui.chip(stages.get(stage, ''), stage_tones.get(stage, 'slate')) }}
+      {% if lead.band and lead.band != 'skip' %}{{ ui.chip(band_labels.get(lead.band, '') ~ ' · ' ~ lead.score ~ '/100', ui.band_tone(lead.band)) }}{% endif %}
+      {% if ai %}{{ ui.chip('IA: ' ~ ai_labels.get(ai.decision, ai.decision), ai_tones.get(ai.decision, 'slate')) }}{% endif %}
+      {% if row.competitor %}{{ ui.chip('Competencia', 'rose') }}{% endif %}
+    </p>
+  </div>
+  <div class="actions">
+    {% if review.website %}<a class="btn" href="{{ review.website }}" target="_blank" rel="noopener noreferrer">{{ ui.icon('globe') }}Su web<span class="visually-hidden"> (se abre en otra pestaña)</span></a>{% endif %}
+    {% if business.listing_url %}<a class="btn" href="{{ business.listing_url }}" target="_blank" rel="noopener noreferrer">{{ ui.icon('pin') }}Ficha de Google<span class="visually-hidden"> (se abre en otra pestaña)</span></a>{% endif %}
+    <form method="post" action="{{ url_for('ai_review', lead_id=card.id) }}"><input type="hidden" name="token" value="{{ token }}"><button class="btn">{{ ui.icon('sparkles') }}{{ 'Volver a pasar' if ai else 'Pasar' }} el revisor IA</button></form>
+    <form method="post" action="{{ url_for('analyze', lead_id=card.id) }}"><input type="hidden" name="token" value="{{ token }}"><button class="btn primary" {% if review.status == 'no_website' %}disabled title="No tiene web propia que analizar"{% endif %}>{{ ui.icon('play') }}Analizar a fondo</button></form>
+  </div>
+</header>
+
+<form method="post" action="{{ url_for('decision', lead_id=card.id) }}" class="decision bar pad">
+  <input type="hidden" name="token" value="{{ token }}">
+  <input type="hidden" name="next" value="{{ here }}">
+  <span class="decision-label">Tu decisión</span>
+  <span class="segmented">
+    <button name="decision" value="interested" aria-pressed="{{ 'true' if card.decision == 'interested' else 'false' }}">{{ ui.icon('bookmark') }}Me interesa</button>
+    <button name="decision" value="later" aria-pressed="{{ 'true' if card.decision == 'later' else 'false' }}">{{ ui.icon('clock') }}Después</button>
+    <button name="decision" value="discarded" aria-pressed="{{ 'true' if card.decision == 'discarded' else 'false' }}">{{ ui.icon('ban') }}Descartar</button>
+  </span>
+  {% if card.decision != 'pending' %}<button class="btn ghost sm" name="decision" value="pending">{{ ui.icon('undo') }}Quitar decisión</button>{% endif %}
+</form>
+
+<div class="detail">
+  <div class="detail-main">
+    <section class="card" aria-labelledby="ia">
+      <header class="card-head"><h2 id="ia">{{ ui.icon('sparkles') }}Revisor IA</h2>{% if ai %}<span class="card-meta">{{ ai.model }}{% if ai.cost %} · USD {{ '%.4f'|format(ai.cost) }}{% endif %} · {{ fmt(ai.reviewed_at) }}</span>{% endif %}</header>
+      <div class="card-body">
+        {% if ai %}
+        <p class="verdict">{{ ui.chip(ai_labels.get(ai.decision, ai.decision), ai_tones.get(ai.decision, 'slate')) }}<span class="muted">confianza {{ ai.confidence }}{% if ai.rule %} · {{ ai.rule }}{% endif %}</span></p>
+        <p class="lede">{{ ai.summary }}</p>
+        <dl class="facts cols-2">
+          <div><dt>Qué es</dt><dd>{{ ai.business_type or '—' }}{% if ai.competitor %} · <span class="bad-text">competencia</span>{% endif %}{% if ai.chain %} · <span class="bad-text">cadena</span>{% endif %}</dd></div>
+          <div><dt>Encaje</dt><dd class="num">{{ ai.fit if ai.fit is defined else '—' }}/3</dd></div>
+          <div><dt>Su web</dt><dd>{{ (ai.website or '—')|replace('_', ' ') }}</dd></div>
+          <div><dt>Le vendería</dt><dd>{{ ai.offer or '—' }}</dd></div>
+          <div class="span-2"><dt>Gancho</dt><dd>{% if ai.hook_strength is defined %}<b class="num">{{ ai.hook_strength }}/3</b> · {% endif %}{{ ai.hook or ai.angle or '—' }}{% if ai.hook_evidence %}<span class="dd-sub">Prueba ({{ (ai.hook_source or '')|replace('_', ' ') }}): {{ ai.hook_evidence }}</span>{% endif %}</dd></div>
+        </dl>
+        <div class="procon">
+          <div><h3 class="t-pro">A favor</h3><ul>{% for r in ai.reasons_for %}<li>{{ r }}</li>{% else %}<li class="muted">—</li>{% endfor %}</ul></div>
+          <div><h3 class="t-con">En contra</h3><ul>{% for r in ai.reasons_against %}<li>{{ r }}</li>{% else %}<li class="muted">—</li>{% endfor %}</ul></div>
+        </div>
+        {% if ai.screens_seen %}<div class="screens-seen"><h3>Lo que vio en las capturas</h3><p>{{ ai.screens_seen }}{% if ai.screens_seen[-1:] not in ['.', ')', '»'] %}…{% endif %}</p></div>{% endif %}
+        {% else %}
+        <p class="muted">Sin revisar. Se revisa en el lote si la puntuación llega a {{ thresholds.review }}, o con «Pasar el revisor IA».</p>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="secuencia" id="secuencia">
+      <header class="card-head">
+        <h2 id="secuencia">{{ ui.icon('mail') }}Secuencia de emails</h2>
+        {% if thread and thread.status != 'draft' %}<a class="card-link" href="{{ url_for('hilo', thread_id=thread.id) }}">Ver conversación{{ ui.icon('chevron') }}</a>{% endif %}
+      </header>
+      <div class="card-body">
+        {% if thread %}
+        <dl class="facts inline">
+          <div><dt>Ángulo</dt><dd>{{ angle_text(thread.angle) or '—' }}</dd></div>
+          <div><dt>Lector</dt><dd>{{ thread.reader or '—' }}</dd></div>
+          <div><dt>Archivo</dt><dd class="mono">{{ thread.draft_file or '—' }}</dd></div>
+          {% if thread.outcome %}<div><dt>Estado</dt><dd>{{ outcomes[thread.outcome] }}</dd></div>{% endif %}
+        </dl>
+        <div class="mails">{% for msg in messages %}{% include "crm/_message.html" %}{% endfor %}</div>
+        {% if thread.whatsapp %}<details class="disclosure"><summary>{{ ui.icon('chevron', 'disclosure-icon') }}Versión WhatsApp</summary><pre class="mail-body">{{ thread.whatsapp }}</pre></details>{% endif %}
+        {% elif card.analysis and card.analysis.status == 'done' %}
+        <p>El análisis terminó sin secuencia de emails{% if card.analysis.potential %} (potencial {{ card.analysis.potential }}){% endif %}. Motivo, según el análisis:</p>
+        <pre class="mail-body">{{ (card.analysis.summary or '')[:1500] }}</pre>
+        {% elif card.analysis and card.analysis.status == 'failed' %}
+        <p class="bad-text">El análisis completo falló: {{ card.analysis.error or card.analysis.summary or 'sin detalle' }}</p>
+        {% elif stage in ['en_cola', 'analizando'] %}
+        <p>{{ stages[stage] }}… Al terminar aparecerá aquí la secuencia lista para revisar.</p>
+        {% else %}
+        <p class="muted">Todavía no hay borrador. Sale del análisis completo («Analizar a fondo»).</p>
+        {% endif %}
+      </div>
+    </section>
+
+    {% if analysis_html %}
+    <details class="card disclosure-card" id="analisis">
+      <summary class="card-head"><h2>{{ ui.icon('file') }}Análisis completo</h2><span class="card-meta disclosure-meta">{{ ui.icon('chevron', 'disclosure-icon') }}Ver</span></summary>
+      <div class="card-body prose">{{ analysis_html }}</div>
+    </details>
+    {% endif %}
+
+    {% if events %}
+    <section class="card" aria-labelledby="historial">
+      <header class="card-head"><h2 id="historial">{{ ui.icon('history') }}Historial</h2></header>
+      <ol class="log">
+        {% for e in events %}<li><time class="num">{{ fmt(e.at) }}</time><span class="log-kind">{{ e.kind }}</span><span class="log-detail">{{ e.detail }}</span></li>{% endfor %}
+      </ol>
+    </section>
+    {% endif %}
+  </div>
+
+  <aside class="detail-side">
+    <section class="card" aria-labelledby="datos">
+      <header class="card-head"><h2 id="datos">Datos</h2></header>
+      <dl class="facts card-body">
+        <div><dt>Categoría</dt><dd>{{ business.category or '—' }}{% if business.category_ids|length > 1 %}<span class="dd-sub">{{ business.category_ids[1:]|join(', ') }}</span>{% endif %}</dd></div>
+        <div><dt>Sector del perfil</dt><dd>{{ lead.sector_label or '—' }}{% if lead.tier %} · nivel {{ lead.tier }}{% endif %}</dd></div>
+        <div><dt>Google</dt><dd><span class="num">{{ business.reviews or 0 }}</span> reseñas{% if business.rating %} · <span class="num">{{ '%.1f'|format(business.rating) }}</span> de 5{% endif %}<span class="dd-sub">{{ 'Ficha verificada' if business.claimed else 'Ficha sin verificar' }}{% if business.photos %} · {{ business.photos }} fotos{% endif %}</span></dd></div>
+        <div><dt>Teléfono</dt><dd class="addr">{{ business.phone or '—' }}</dd></div>
+        <div><dt>Web</dt><dd>{{ verdicts.get(review.status, '—') }}{% if review.website %}<span class="dd-sub mono">{{ review.website }}</span>{% endif %}</dd></div>
+      </dl>
+    </section>
+
+    <section class="card" aria-labelledby="emails">
+      <header class="card-head"><h2 id="emails">Emails</h2></header>
+      <div class="card-body">
+        <ul class="contacts">
+          {% for c in contacts %}
+          <li{% if c.status != 'ok' %} class="is-void"{% endif %}><span class="addr">{{ c.email }}</span>{{ ui.chip(c.kind, 'slate', False) }}{% if c.status != 'ok' %}{{ ui.chip(c.status, 'rose') }}{% endif %}<span class="dd-sub">Fuente: {{ c.source_url }}</span></li>
+          {% else %}
+          <li class="muted">No se encontró ninguno publicado.</li>
+          {% endfor %}
+        </ul>
+        <form method="post" action="{{ url_for('set_email', lead_id=card.id) }}" class="stack-form">
+          <input type="hidden" name="token" value="{{ token }}">
+          <label class="field"><span>Otro email</span><input type="email" name="email" placeholder="hola@negocio.es" required></label>
+          <label class="field"><span>Dónde lo viste</span><input type="text" name="source" placeholder="Página de contacto, Instagram…"></label>
+          <button class="btn sm">Usar este</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="puntos">
+      <header class="card-head"><h2 id="puntos">Puntuación por reglas</h2></header>
+      <div class="card-body">
+        <div class="score-line">
+          <p class="score-big num">{% if lead.band == 'skip' %}—{% else %}{{ lead.score }}<span>/100</span>{% endif %}</p>
+          <p class="score-band">{{ band_labels.get(lead.band, '') }}</p>
+        </div>
+        {% if lead.parts %}
+        <ul class="parts">
+          {% for part in lead.parts %}
+          <li><span class="part-label">{{ part.label }}</span><span class="part-n num">{{ part.points }}/{{ part.max }}</span>{% if part.max > 0 %}{{ ui.meter([part.points, 0]|max, part.max, 'ink') }}{% endif %}<span class="part-detail">{{ part.detail }}</span></li>
+          {% endfor %}
+        </ul>
+        {% elif lead.skip_reason %}<p class="note">{{ lead.skip_reason }}</p>{% endif %}
+        {% for note in lead.notes or [] %}<p class="note">{{ note }}</p>{% endfor %}
+      </div>
+    </section>
+
+    {% set findings = review.evidence | reject('equalto', '') | list %}
+    {% if findings %}
+    <section class="card" aria-labelledby="escaneo">
+      <header class="card-head"><h2 id="escaneo">Lo que vio el escaneo</h2></header>
+      <ul class="findings card-body">{% for line in findings %}<li>{{ line }}</li>{% endfor %}</ul>
+    </section>
+    {% endif %}
+
+    {% if captures %}
+    <section class="card" aria-labelledby="capturas">
+      <header class="card-head"><h2 id="capturas">Primera pantalla</h2></header>
+      <div class="shots card-body">
+        {% if captures.mobile %}<a class="shot shot-mobile" href="{{ captures.mobile }}" target="_blank" rel="noopener"><img src="{{ captures.mobile }}" alt="Su web en el móvil (primera pantalla)" width="117" height="253" loading="lazy"></a>{% endif %}
+        {% if captures.desktop %}<a class="shot shot-desktop" href="{{ captures.desktop }}" target="_blank" rel="noopener"><img src="{{ captures.desktop }}" alt="Su web en escritorio (primera pantalla)" width="240" height="150" loading="lazy"></a>{% endif %}
+      </div>
+    </section>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}
