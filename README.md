@@ -9,7 +9,7 @@ Se apoya en [claude-seo](https://github.com/AgriciDaniel/claude-seo) (que ya ges
 DataForSEO) y añade lo que ese proyecto no hace: embudo por potencial, evidencias, pipeline,
 flujo de seguridad y emails.
 
-## Puesta en marcha
+## Puesta en marcha 
 
 ```bash
 # 1. Dependencias (uv)
