@@ -23,7 +23,10 @@ Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/
    Deja `analysis.md` y la secuencia de emails como borrador.
 6. **Bandeja** (`prospecting_bot.py serve`, navegación lateral y lista con panel): Pablo revisa y pulsa
    «Enviar» (SMTP). Envíos, respuestas (IMAP, `sync`), seguimientos, bajas y rebotes quedan
-   registrados en `pipeline/review/queue.sqlite3` (`tools/crm.py`).
+   registrados en `pipeline/review/queue.sqlite3` (`tools/crm.py`). Desde la ficha se puede
+   preparar el email 1 sin análisis (`tools/first_email.py`) y escribir mensajes libres en
+   cualquier conversación (tope de 3 emails al año sin respuesta, LSSI). **Ajustes** edita
+   `config/ibiza.yaml` y `config/outreach.yaml` conservando comentarios (`tools/settings_store.py`).
 
 Lo que vendo no es solo web: también software a medida (ángulos S en `playbooks/sales-angles.md`).
 

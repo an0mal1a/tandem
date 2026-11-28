@@ -10,7 +10,7 @@
     analyze     encola y analiza una ficha (--lead ID) o simula el modo antiguo (--dry-run)
     sync        lee las respuestas del buzón (IMAP) y para las secuencias que corresponda
     categories  comprueba gratis que las categorías de config/ibiza.yaml existen
-    serve       abre la bandeja en http://127.0.0.1:8765
+    serve       abre la bandeja en http://127.0.0.1:8765 (Ajustes edita config/ibiza.yaml y outreach.yaml)
 
 Nada de esto envía emails: solo se envían desde la bandeja, con el botón «Enviar».
 """
@@ -167,6 +167,9 @@ def evaluate(queue: ReviewQueue, reviewer: SiteReviewer, provider: DataForSEO | 
 def run_lot(args, queue: ReviewQueue, settings: dict) -> int:
     zones = args.zone or list(settings["zones"])
     sectors = args.sector or list(settings["sectors"])
+    lot = settings.get("lot") or {}  # Ajustes › Lotes; los argumentos mandan sobre esto
+    args.limit = args.limit or int(lot.get("limit") or 45)
+    args.max_api_calls = args.max_api_calls or int(lot.get("max_api_calls") or 45)
     if set(zones) - settings["zones"].keys() or set(sectors) - settings["sectors"].keys():
         raise ValueError("Zona o sector desconocido. Consulta config/ibiza.yaml.")
     vision = Vision.from_env(str((settings.get("vision") or {}).get("model") or "")) if not args.no_browser else None
@@ -435,8 +438,10 @@ def main(argv: list[str] | None = None) -> int:
     run = actions.add_parser("run", help="Descubre, revisa y guarda un lote")
     run.add_argument("--csv", type=Path, help="Usa un CSV como fuente en lugar de descubrir fichas por API")
     run.add_argument("--search-missing", action="store_true", help="Con CSV, consulta DataForSEO para localizar webs")
-    run.add_argument("--limit", type=positive_int, default=45, help="Máximo de webs a revisar por lote (las fichas fuera de perfil no cuentan)")
-    run.add_argument("--max-api-calls", type=positive_int, default=45, help="Máximo de peticiones a DataForSEO por lote")
+    run.add_argument("--limit", type=positive_int,
+                     help="Máximo de webs a revisar por lote (las fichas fuera de perfil no cuentan). Por defecto, lot.limit")
+    run.add_argument("--max-api-calls", type=positive_int,
+                     help="Máximo de peticiones a DataForSEO por lote. Por defecto, lot.max_api_calls")
     run.add_argument("--zone", action="append", help="Limita el descubrimiento a una zona. Se puede repetir")
     run.add_argument("--sector", action="append", help="Limita el descubrimiento a un sector. Se puede repetir")
     run.add_argument("--refresh", action="store_true", help="Incluye fichas evaluadas que sigan pendientes")
@@ -496,7 +501,7 @@ def main(argv: list[str] | None = None) -> int:
             return reset_command(args, queue, settings)
         from review_web import create_app
 
-        create_app(queue, settings).run(host="127.0.0.1", port=args.port, debug=False, use_reloader=False)
+        create_app(queue, settings, config_path=args.config).run(host="127.0.0.1", port=args.port, debug=False, use_reloader=False)
         return 0
     except (OSError, ValueError, RuntimeError, sqlite3.Error, MailError, LLMError) as exc:
         LOG.error("%s", exc)

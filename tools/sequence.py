@@ -33,13 +33,15 @@ El redactor (agente outreach-writer) deja prospects/<slug>/outreach/secuencia-AA
     ## Notas internas (no se envían)
 
 El cuerpo NO lleva firma ni línea de baja: las añade la herramienta al enviar
-(config/outreach.yaml). También se leen los borradores antiguos (email-*.md, un solo email).
+(config/outreach.yaml; si la firma tiene versión HTML, el email sale en texto + HTML). También
+se leen los borradores antiguos (email-*.md, un solo email).
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from html import escape
 from pathlib import Path
 
 import yaml
@@ -191,15 +193,108 @@ def latest_draft(slug: str) -> Path | None:
     return emails[-1] if emails else None
 
 
-def compose(body: str, step: int, cfg: dict, source: str = "vuestra web") -> str:
-    """Cuerpo + despedida + firma + pie legal (procedencia y baja)."""
+SIGNATURES = {"completa": ("signature", "signature_html"), "corta": ("short_signature", "short_signature_html")}
+SIGNATURE_LABELS = {"": "Sin firma", "corta": "Firma corta", "completa": "Firma completa"}
+UNSAFE_TAGS = ("script", "iframe", "object", "embed", "form", "input", "button", "textarea", "select", "link", "meta",
+               "base", "frame", "frameset", "applet", "noscript")
+
+
+def signature(cfg: dict, kind: str) -> tuple[str, str]:
+    """(texto, html) de la firma «completa» o «corta» de config/outreach.yaml. Sin texto, se saca del HTML."""
+    if kind not in SIGNATURES:
+        return "", ""
     sender = cfg.get("sender") or {}
-    signature = (sender.get("signature") if step == 1 else sender.get("short_signature")) or sender.get("name", "")
-    footer = (sender.get("footer") or "").format(source=source or "vuestra web")
-    parts = [body.strip(), "Un saludo,\n" + signature.strip()]
+    text_key, html_key = SIGNATURES[kind]
+    html = str(sender.get(html_key) or "").strip()
+    text = str(sender.get(text_key) or "").strip() or (html_to_text(html) if html else "")
+    return text or str(sender.get("name") or "").strip(), html
+
+
+def render(body: str, kind: str, cfg: dict, source: str | None = "vuestra web", signoff: bool = True) -> tuple[str, str]:
+    """Texto y HTML de lo que se envía: cuerpo, despedida, firma y pie legal.
+
+    `kind` es la firma (completa, corta o vacío). Sin `source` no lleva pie. Solo hay HTML si la
+    firma elegida tiene versión HTML: entonces el email sale en texto + HTML con el mismo cuerpo."""
+    sig_text, sig_html = signature(cfg, kind)
+    sender = cfg.get("sender") or {}
+    footer = (str(sender.get("footer") or "").format(source=source or "vuestra web").strip()
+              if source is not None else "")
+    closing = "Un saludo," if signoff and sig_text else ""
+    parts = [body.strip()]
+    if sig_text:
+        parts.append(f"{closing}\n{sig_text}" if closing else sig_text)
     if footer:
-        parts.append(footer.strip())
-    return "\n\n".join(parts) + "\n"
+        parts.append(footer)
+    text = "\n\n".join(p for p in parts if p) + "\n"
+    if not sig_html:
+        return text, ""
+    blocks = [text_to_html(body)]
+    if closing:
+        blocks.append(f"<p>{escape(closing)}</p>")
+    blocks.append(f"<div>{sig_html}</div>")
+    if footer:
+        blocks.append(f'<p style="margin-top:18px;color:#6b7280;font-size:12px">{escape(footer)}</p>')
+    html = ('<!doctype html><html><head><meta charset="utf-8"></head><body>\n'
+            + "\n".join(blocks) + "\n</body></html>\n")
+    return text, html
+
+
+def compose(body: str, step: int, cfg: dict, source: str = "vuestra web") -> str:
+    """Cuerpo + despedida + firma + pie legal (procedencia y baja), en texto."""
+    return render(body, "completa" if step == 1 else "corta", cfg, source)[0]
+
+
+def text_to_html(text: str) -> str:
+    paragraphs = [p.strip("\n") for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
+    return "\n".join(f"<p>{escape(p).replace(chr(10), '<br>')}</p>" for p in paragraphs)
+
+
+def html_to_text(html: str) -> str:
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    for br in soup.find_all("br"):
+        br.replace_with("\n")
+    for block in soup.find_all(["p", "div", "tr", "li", "table"]):
+        block.insert_after("\n")
+    lines = [" ".join(line.split()) for line in soup.get_text().split("\n")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def clean_html(html: str) -> tuple[str, list[str]]:
+    """Firma HTML sin scripts, formularios ni eventos. Devuelve (html, avisos)."""
+    from bs4 import BeautifulSoup
+
+    if not html.strip():
+        return "", []
+    soup = BeautifulSoup(html, "html.parser")
+    notes: list[str] = []
+    removed = sorted({tag.name for tag in soup.find_all(UNSAFE_TAGS)})
+    for tag in soup.find_all(UNSAFE_TAGS):
+        tag.decompose()
+    if removed:
+        notes.append(f"se han quitado etiquetas que no van en un email: {', '.join(removed)}.")
+    for tag in soup.find_all(True):
+        for attr in list(tag.attrs):
+            value = str(tag.attrs[attr]).strip().lower()
+            if attr.lower().startswith("on") or (attr.lower() in ("href", "src", "action", "background")
+                                                 and value.startswith(("javascript:", "vbscript:"))) or (
+                    attr.lower() in ("href", "action") and value.startswith("data:")):
+                del tag.attrs[attr]
+    for img in soup.find_all("img"):
+        src = str(img.get("src") or "")
+        size = [str(img.get(a) or "") for a in ("width", "height")]
+        if any(s.strip().rstrip("px") in ("0", "1", "2") for s in size if s):
+            notes.append("hay una imagen de 1 píxel: suele ser un píxel de seguimiento. Quítala.")
+        if src.startswith("data:"):
+            notes.append("hay imágenes incrustadas (data:): Gmail no las muestra. Súbelas a tu web y enlázalas.")
+        elif src.startswith("http://"):
+            notes.append("hay imágenes por http: muchos clientes las bloquean. Usa https.")
+        elif src and not src.startswith("https://"):
+            notes.append(f"la imagen «{src[:60]}» no es una URL pública (https://...): no se verá.")
+        if not img.get("alt"):
+            notes.append("hay imágenes sin texto alternativo (alt): se ven vacías cuando el cliente las bloquea.")
+    return str(soup).strip(), list(dict.fromkeys(notes))
 
 
 def next_send_day(start: date, weekdays: list[int] | None) -> date:

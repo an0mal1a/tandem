@@ -19,7 +19,6 @@ import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import common
@@ -65,6 +64,12 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT);
 """
+# Columnas añadidas después: se crean en las bases de datos que ya existían.
+#   messages.html       versión HTML enviada (solo si la firma tiene HTML)
+#   messages.signature  firma de un mensaje libre: '' (sin firma), corta o completa
+COLUMNS = {"messages": {"html": "TEXT", "signature": "TEXT"}}
+# threads.draft_file de los primeros emails escritos en la bandeja (a mano o con «Redactar con IA»).
+MANUAL = "bandeja"
 
 STAGES = {
     "baja": "Baja",
@@ -104,6 +109,16 @@ def _n(count: int, one: str, many: str) -> str:
     return f"{count} {one if count == 1 else many}"
 
 
+def source_label(contact: dict | None) -> str:
+    """Dónde se encontró la dirección, para el pie legal («Os escribo... porque aparece en {source}»)."""
+    where = ((contact or {}).get("source_url") or "").lower()
+    for needle, label in (("google", "vuestra ficha de Google"), ("instagram", "vuestro Instagram"),
+                          ("facebook", "vuestra página de Facebook"), ("linkedin", "vuestro LinkedIn")):
+        if needle in where:
+            return label
+    return "vuestra web"
+
+
 def _json(raw: str | None, default=None):
     if not raw:
         return {} if default is None else default
@@ -128,6 +143,12 @@ class CRM:
         self.tz = ZoneInfo(tz)
         with closing(self.connect()) as conn:
             conn.executescript(SCHEMA)
+            for table, columns in COLUMNS.items():
+                have = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+                for column, kind in columns.items():
+                    if column not in have:
+                        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            conn.commit()
 
     def connect(self) -> sqlite3.Connection:
         return self.queue.connect()
@@ -318,9 +339,10 @@ class CRM:
             return None
         return {**dict(row), "subjects": _json(row["subjects"], [])}
 
-    def sync_draft(self, lead_id: str, slug: str) -> bool:
+    def sync_draft(self, lead_id: str, slug: str, force: bool = False) -> bool:
         """Importa (o actualiza) la secuencia que dejó el análisis si es más nueva que la guardada y
-        aún no se ha enviado nada. Devuelve True si hay cambios."""
+        aún no se ha enviado nada. Un borrador escrito en la bandeja solo se sustituye con `force`.
+        Devuelve True si hay cambios."""
         if not slug:
             return False
         path = sequence.latest_draft(slug)
@@ -328,6 +350,8 @@ class CRM:
             return False
         mtime = path.stat().st_mtime
         thread = self.current_thread(lead_id)
+        if thread and thread["status"] == "draft" and thread["draft_file"] == MANUAL and not force:
+            return False
         if thread and (thread["status"] != "draft" or (thread["draft_file"] == path.name and (thread["draft_mtime"] or 0) >= mtime)):
             return False
         seq = sequence.parse(path.read_text(encoding="utf-8"))
@@ -335,9 +359,7 @@ class CRM:
             return False
         contact = self.best_contact(lead_id)
         to = seq.to or (contact["email"] if contact else "")
-        source = "vuestra web"
-        if contact and to == contact["email"] and "google" in (contact.get("source_url") or ""):
-            source = "vuestra ficha de Google"
+        source = source_label(contact) if contact and to == contact["email"] else "vuestra web"
         max_steps = int((self.cfg.get("sequence") or {}).get("max_steps") or 3)
         now = common.now_iso()
         with closing(self.connect()) as conn, conn:
@@ -362,6 +384,42 @@ class CRM:
             self.log(conn, "borrador", f"Secuencia importada de {path.name} ({_n(min(len(seq.steps), max_steps), 'email', 'emails')}).",
                      lead_id, thread_id)
         return True
+
+    def start_draft(self, lead_id: str, slug: str = "", subjects: list[str] | None = None, body: str = "",
+                    note: str = "", angle: str = "") -> int:
+        """Primer email preparado en la bandeja, sin pasar por el análisis completo (a mano o con
+        «Redactar con IA»). Sigue el camino de siempre: «Para enviar», lint, firma, pie y topes.
+        Si ya hay uno preparado así, lo sustituye. Devuelve el id del mensaje."""
+        thread = self.current_thread(lead_id)
+        if thread and thread["status"] != "draft":
+            raise CRMError("Ya hay una conversación con este negocio: escríbele desde ella.")
+        if thread and thread["draft_file"] != MANUAL:
+            raise CRMError("Ya tiene la secuencia que dejó el análisis: revísala en la ficha.")
+        contact = self.best_contact(lead_id)
+        to = (thread["to_addr"] if thread else "") or (contact["email"] if contact else "")
+        source = source_label(contact) if contact and to == contact["email"] else "vuestra web"
+        subjects = [" ".join(s.split()) for s in subjects or [] if s and s.strip()][:3]
+        body = body.replace("\r\n", "\n").strip()
+        now = common.now_iso()
+        with closing(self.connect()) as conn, conn:
+            if thread:
+                thread_id = thread["id"]
+                conn.execute("DELETE FROM messages WHERE thread_id = ? AND status IN ('draft', 'failed')", (thread_id,))
+                conn.execute("UPDATE threads SET angle = ?, source_label = ?, updated_at = ? WHERE id = ?",
+                             (angle, source, now, thread_id))
+            else:
+                thread_id = conn.execute("""INSERT INTO threads(lead_id, slug, to_addr, status, angle, reader, source_label,
+                                            draft_file, draft_mtime, created_at, updated_at)
+                                            VALUES (?, ?, ?, 'draft', ?, '', ?, ?, 0, ?, ?)""",
+                                         (lead_id, slug, to, angle, source, MANUAL, now, now)).lastrowid
+            message_id = conn.execute("""INSERT INTO messages(thread_id, direction, step, kind, status, subject, subjects, body,
+                                         to_addr, day_offset, note, created_at)
+                                         VALUES (?, 'out', 1, 'secuencia', 'draft', ?, ?, ?, ?, 0, ?, ?)""",
+                                      (thread_id, subjects[0] if subjects else "", json.dumps(subjects, ensure_ascii=False),
+                                       body, to, note or None, now)).lastrowid
+            self.log(conn, "borrador", "Primer email preparado en la bandeja" + (f" ({note[:120]})" if note else "") + ".",
+                     lead_id, thread_id)
+        return message_id
 
     def save_draft(self, message_id: int, to: str, subject: str, body: str) -> None:
         msg = self.message(message_id)
@@ -423,8 +481,32 @@ class CRM:
         if (self.cfg.get("limits") or {}).get("block_free_email_domains") and to:
             import contacts
             if to.partition("@")[2] in contacts.FREE_DOMAINS:
-                problems.append("Los emails gratuitos (Gmail, Hotmail...) están bloqueados en config/outreach.yaml.")
+                problems.append("Los emails gratuitos (Gmail, Hotmail...) están bloqueados en Ajustes › Envío.")
+        cap = self.cold_cap()
+        if to and "@" in to and not self.has_replied(thread, to):
+            count = self.sent_to(to)
+            if count >= cap:
+                problems.append(f"Ya le has escrito {_n(count, 'vez', 'veces')} en el último año y no ha respondido. "
+                                f"El tope sin su consentimiento es {cap} (LSSI); se cambia en Ajustes › Envío.")
         return problems
+
+    def cold_cap(self) -> int:
+        return int((self.cfg.get("limits") or {}).get("cold_max_per_year") or 3)
+
+    def has_replied(self, thread: dict, to: str = "") -> bool:
+        """Si ese negocio ya ha contestado (por email o marcado a mano): entonces ya no es un envío en frío."""
+        if (thread.get("outcome") or "") in ("interesado", "no_ahora", "ganado") or thread.get("status") == "replied":
+            return True
+        with closing(self.connect()) as conn:
+            return conn.execute("""SELECT 1 FROM messages WHERE direction = 'in' AND kind = 'respuesta'
+                                   AND (thread_id = ? OR lower(from_addr) = ?) LIMIT 1""",
+                                (thread["id"], (to or "").lower())).fetchone() is not None
+
+    def sent_to(self, to: str, days: int = 365) -> int:
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with closing(self.connect()) as conn:
+            return conn.execute("""SELECT COUNT(*) FROM messages WHERE direction = 'out' AND status = 'sent'
+                                   AND lower(to_addr) = ? AND sent_at >= ?""", ((to or "").lower(), since)).fetchone()[0]
 
     def preview(self, message_id: int) -> dict:
         """Lo que se enviaría exactamente: asunto, cuerpo con firma y pie, cabeceras de hilo."""
@@ -433,23 +515,41 @@ class CRM:
             raise CRMError("No existe ese mensaje.")
         thread = self.thread(msg["thread_id"])
         sent = [m for m in self.messages(thread["id"]) if m["status"] in ("sent", "received") and m["message_id"]]
-        subject = msg["subject"]
-        if msg["step"] and msg["step"] > 1 or not subject:
-            base = thread["subject"] or next((m["subject"] for m in sent if m["direction"] == "out"), "") or subject
-            subject = base if base.lower().startswith("re:") else f"Re: {base}"
-        body = msg["body"]
-        if msg["kind"] in ("secuencia", "cierre"):
-            body = sequence.compose(msg["body"], msg["step"] or 1, self.cfg, thread["source_label"] or "vuestra web")
-        elif msg["kind"] == "respuesta_manual":
-            body = msg["body"].rstrip() + "\n"
-        last = sent[-1] if sent else None
-        refs = [m["message_id"] for m in sent]
-        return {"subject": subject, "body": body, "to": msg["to_addr"] or thread["to_addr"],
+        base = thread["subject"] or next((m["subject"] for m in sent if m["direction"] == "out"), "") or msg["subject"] or ""
+        reply_subject = base if base.lower().startswith("re:") else f"Re: {base}"
+        to = msg["to_addr"] or thread["to_addr"]
+        source = thread["source_label"] or "vuestra web"
+        subject, html, threaded, cold = msg["subject"], "", True, False
+        if msg["kind"] == "respuesta_manual":
+            # Mensaje libre: con el asunto del hilo va como respuesta; con otro asunto, como email nuevo.
+            # Lleva el pie legal mientras el negocio no haya contestado nunca.
+            subject = " ".join((msg["subject"] or "").split()) or reply_subject
+            threaded = subject.lower() == reply_subject.lower()
+            cold = not self.has_replied(thread, to)
+            body, html = sequence.render(msg["body"] or "", msg.get("signature") or "", self.cfg,
+                                         source if cold else None, signoff=False)
+        elif msg["kind"] in ("secuencia", "cierre"):
+            if msg["step"] and msg["step"] > 1:
+                subject = reply_subject
+            subject = subject or ""  # el email 1 nunca lleva un «Re:» inventado: sin asunto no se envía
+            cold = True
+            body, html = sequence.render(msg["body"] or "", "completa" if (msg["step"] or 1) == 1 else "corta",
+                                         self.cfg, source)
+        else:
+            body = msg["body"]
+        last = sent[-1] if sent and threaded else None
+        refs = [m["message_id"] for m in sent] if threaded else []
+        return {"subject": subject, "body": body, "html": html, "to": to, "cold": cold, "threaded": threaded,
                 "in_reply_to": last["message_id"] if last else "", "references": refs}
 
     def lint_problems(self, msg: dict) -> tuple[list[str], list[str]]:
         """(errores que bloquean el envío, avisos) del cuerpo según tools/lint_email.py."""
         import lint_email
+        if msg["kind"] == "respuesta_manual":
+            thread = self.thread(msg["thread_id"])
+            cold = not self.has_replied(thread, msg["to_addr"] or thread["to_addr"])
+            result = lint_email.lint_free(msg["body"] or "", msg["subject"] or "", cold)
+            return result["hard"], result["warnings"]
         if msg["kind"] not in ("secuencia", "cierre"):
             hard = [] if not lint_email.PLACEHOLDER.search(msg["body"] or "") else ["Quedan marcadores sin rellenar."]
             return hard, []
@@ -473,7 +573,8 @@ class CRM:
         if problems:
             raise CRMError(" ".join(problems))
         try:
-            mid, sender = transport(out["to"], out["subject"], out["body"], out["in_reply_to"], out["references"])
+            mid, sender = transport(out["to"], out["subject"], out["body"], out["in_reply_to"], out["references"],
+                                    out["html"])
         except Exception as exc:
             with closing(self.connect()) as conn, conn:
                 conn.execute("UPDATE messages SET status = 'failed', error = ? WHERE id = ?", (str(exc)[:500], message_id))
@@ -483,9 +584,14 @@ class CRM:
         weekdays = (self.cfg.get("sequence") or {}).get("send_weekdays")
         with closing(self.connect()) as conn, conn:
             conn.execute("""UPDATE messages SET status = 'sent', sent_at = ?, message_id = ?, from_addr = ?, to_addr = ?,
-                            subject = ?, body = ?, error = NULL WHERE id = ?""",
-                         (now, mid, sender, out["to"], out["subject"], out["body"], message_id))
+                            subject = ?, body = ?, html = ?, error = NULL WHERE id = ?""",
+                         (now, mid, sender, out["to"], out["subject"], out["body"], out["html"] or None, message_id))
             status, outcome = thread["status"], thread["outcome"]
+            if msg["kind"] == "respuesta_manual":
+                if status == "closed" and outcome in ("", "sin_respuesta"):
+                    status, outcome = "active", ""  # un mensaje nuevo reabre la conversación
+                if outcome == "no_ahora":  # el recordatorio de «ahora no» ya está atendido
+                    conn.execute("UPDATE threads SET remind_at = NULL WHERE id = ?", (thread["id"],))
             if msg["step"] == 1:
                 status = "active"
                 conn.execute("UPDATE threads SET subject = ? WHERE id = ?", (out["subject"], thread["id"]))
@@ -497,7 +603,7 @@ class CRM:
                 status, outcome = "closed", "sin_respuesta"
             conn.execute("UPDATE threads SET status = ?, outcome = ?, to_addr = ?, updated_at = ? WHERE id = ?",
                          (status, outcome, out["to"], now, thread["id"]))
-            label = f"Email {msg['step']}" if msg["step"] else "Respuesta"
+            label = f"Email {msg['step']}" if msg["step"] else "Mensaje"
             self.log(conn, "enviado", f"{label} enviado a {out['to']}: «{out['subject']}».", thread["lead_id"], thread["id"])
         return out
 
@@ -531,30 +637,50 @@ class CRM:
                                   AND status IN ('draft', 'failed') ORDER BY id DESC LIMIT 1""", (thread_id,)).fetchone()
         return dict(row) if row else None
 
-    def save_reply_draft(self, thread_id: int, body: str, note: str = "") -> int:
-        """Guarda (o sustituye) el borrador de respuesta de una conversación."""
+    def reply_defaults(self, thread: dict) -> dict:
+        """Para, asunto y firma por defecto de un mensaje libre en esa conversación."""
+        last_in = next((m for m in reversed(self.messages(thread["id"])) if m["direction"] == "in" and m["from_addr"]
+                        and m["kind"] not in ("rebote", "ausencia")), None)
+        to = last_in["from_addr"] if last_in else (thread["to_addr"] or "")
+        base = thread["subject"] or ""
+        cold = not self.has_replied(thread, to)
+        return {"to": to, "subject": (base if base.lower().startswith("re:") else f"Re: {base}") if base else "",
+                "signature": "completa" if cold else "", "cold": cold}
+
+    def save_reply_draft(self, thread_id: int, body: str, note: str = "", subject: str | None = None,
+                         to: str | None = None, signature: str | None = None) -> int:
+        """Guarda (o sustituye) el mensaje libre en borrador de una conversación. Lo que no se pase
+        (asunto, destinatario, firma) se conserva del borrador o toma el valor por defecto."""
         thread = self.thread(thread_id)
         if not thread:
             raise CRMError("No existe esa conversación.")
+        if signature is not None and signature not in sequence.SIGNATURE_LABELS:
+            raise CRMError("Firma desconocida.")
         body = body.replace("\r\n", "\n").strip()
-        last_in = next((m for m in reversed(self.messages(thread_id)) if m["direction"] == "in" and m["from_addr"]
-                        and m["kind"] not in ("rebote", "ausencia")), None)
-        to = last_in["from_addr"] if last_in else thread["to_addr"]
         draft = self.reply_draft(thread_id)
+        defaults = self.reply_defaults(thread)
+        to = (to if to is not None else (draft or {}).get("to_addr") or defaults["to"]).strip().lower()
+        if to and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}", to):
+            raise CRMError("Esa dirección no parece válida.")
+        subject = " ".join((subject if subject is not None else (draft or {}).get("subject") or defaults["subject"]).split())
+        if signature is None:
+            signature = (draft or {}).get("signature")
+            signature = defaults["signature"] if signature is None else signature
         with closing(self.connect()) as conn, conn:
             if draft:
-                conn.execute("UPDATE messages SET body = ?, to_addr = ?, note = ? WHERE id = ?",
-                             (body, to, note or None, draft["id"]))
+                conn.execute("UPDATE messages SET body = ?, to_addr = ?, subject = ?, signature = ?, note = ?, status = 'draft' "
+                             "WHERE id = ?", (body, to, subject, signature, note or None, draft["id"]))
                 return draft["id"]
-            return conn.execute("""INSERT INTO messages(thread_id, direction, kind, status, body, to_addr, note, created_at)
-                                   VALUES (?, 'out', 'respuesta_manual', 'draft', ?, ?, ?, ?)""",
-                                (thread_id, body, to, note or None, common.now_iso())).lastrowid
+            return conn.execute("""INSERT INTO messages(thread_id, direction, kind, status, subject, body, to_addr, signature,
+                                   note, created_at) VALUES (?, 'out', 'respuesta_manual', 'draft', ?, ?, ?, ?, ?, ?)""",
+                                (thread_id, subject, body, to, signature, note or None, common.now_iso())).lastrowid
 
-    def reply(self, thread_id: int, body: str, transport) -> dict:
+    def reply(self, thread_id: int, body: str, transport, subject: str | None = None, to: str | None = None,
+              signature: str | None = None) -> dict:
         """Envía el mensaje escrito a mano dentro de una conversación."""
         if len(body.strip()) < 2:
             raise CRMError("El mensaje está vacío.")
-        message_id = self.save_reply_draft(thread_id, body)
+        message_id = self.save_reply_draft(thread_id, body, subject=subject, to=to, signature=signature)
         return self.send(message_id, transport)
 
     def set_outcome(self, thread_id: int, outcome: str, remind_at: str = "") -> None:

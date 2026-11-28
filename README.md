@@ -92,6 +92,18 @@ El bot hace la parte que da pereza y te deja solo lo que necesita tu criterio. C
    emails como borrador. Nunca envía nada.
 7. **Bandeja**: tú lo lees, lo retocas si quieres y pulsas **Enviar**. Los seguimientos se
    programan solos (martes a jueves) y se paran en cuanto responden.
+   - Desde la ficha puedes **preparar el primer email** aunque no haya análisis completo o el
+     revisor IA lo haya descartado: «Redactar con IA» (usa `writer.model` de
+     `config/outreach.yaml` con lo que hay en la ficha) o «Escribirlo yo». Pasa por el mismo
+     lint, firma, pie y topes.
+   - En cualquier conversación (ficha o hilo) puedes **escribir un mensaje libre**: eliges Para,
+     asunto y firma. Con el asunto del hilo va como respuesta; con otro, como email nuevo. Mientras
+     el negocio no haya contestado lleva el pie legal y cuenta para el tope anual
+     (`limits.cold_max_per_year`, 3 por defecto por la LSSI).
+   - **Ajustes** edita `config/ibiza.yaml` y `config/outreach.yaml` sin perder sus comentarios:
+     lote por defecto (`lot.limit`, `lot.max_api_calls`), zonas, revisor, modelos, sectores,
+     topes, calendario y firma (texto y, si quieres, HTML). En **Lotes** también puedes lanzar un
+     lote o un revisor a medida sin tocar la configuración.
 
 ### Primer lote
 

@@ -15,7 +15,7 @@
   <form method="post" action="{{ url_for('lanzar') }}" class="launcher">
     <input type="hidden" name="token" value="{{ token }}">
     <p class="launcher-title">{{ ui.icon('search') }}Buscar negocios nuevos</p>
-    <p class="launcher-text">Descubre fichas en Ibiza, escanea sus webs y puntúa. Usa DataForSEO con los topes de config/ibiza.yaml.</p>
+    <p class="launcher-text">Descubre fichas, escanea sus webs y puntúa: hasta <span class="num">{{ lot.limit or 45 }}</span> webs y <span class="num">{{ lot.max_api_calls or 45 }}</span> peticiones a DataForSEO. <a href="{{ url_for('ajustes_seccion', section='lotes') }}">Cambiar</a></p>
     <button class="btn primary sm" name="tipo" value="lote">Lanzar lote</button>
   </form>
   <form method="post" action="{{ url_for('lanzar') }}" class="launcher">
@@ -38,8 +38,55 @@
   </form>
 </section>
 
+<details class="card disclosure-card" id="a-medida">
+  <summary class="card-head"><h2>{{ ui.icon('sliders') }}Lanzar a medida</h2><span class="card-meta disclosure-meta">{{ ui.icon('chevron', 'disclosure-icon') }}Solo para esta vez; lo de siempre está en Ajustes</span></summary>
+  <div class="card-body custom-runs">
+    <form method="post" action="{{ url_for('lanzar') }}" class="custom-run">
+      <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="tipo" value="lote_medida">
+      <h3>Lote de búsqueda</h3>
+      <div class="field-row">
+        <label class="field"><span>Webs a revisar</span><input type="number" name="limite" min="1" max="500" value="{{ lot.limit or 45 }}" required></label>
+        <label class="field"><span>Peticiones a DataForSEO</span><input type="number" name="api" min="1" max="500" value="{{ lot.max_api_calls or 45 }}" required></label>
+      </div>
+      <fieldset class="choice-set">
+        <legend>Zonas</legend>
+        {% for zone in zones %}<label class="choice"><input type="checkbox" name="zona" value="{{ zone }}" checked>{{ zone }}</label>{% endfor %}
+      </fieldset>
+      <fieldset class="choice-set">
+        <legend>Sectores <span class="fine">(todos marcados = todos)</span></legend>
+        {% for key, sector in sector_list %}<label class="choice"><input type="checkbox" name="sector" value="{{ key }}" checked><span class="choice-tier">{{ sector.tier }}</span>{{ sector.label or key }}</label>{% endfor %}
+      </fieldset>
+      <fieldset class="choice-set">
+        <legend>Pasos</legend>
+        <label class="choice"><input type="checkbox" name="capturas" value="1" checked>Capturas y valoración visual</label>
+        <label class="choice"><input type="checkbox" name="revisor" value="1" checked>Revisor IA</label>
+        <label class="choice"><input type="checkbox" name="analisis" value="1" checked>Análisis completo de lo aprobado</label>
+        <label class="choice"><input type="checkbox" name="refrescar" value="1">Volver a evaluar fichas pendientes</label>
+      </fieldset>
+      <button class="btn primary sm">{{ ui.icon('search') }}Lanzar este lote</button>
+    </form>
+    <form method="post" action="{{ url_for('lanzar') }}" class="custom-run">
+      <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="tipo" value="revisor">
+      <input type="hidden" name="medida" value="1">
+      <h3>Revisor IA</h3>
+      <div class="field-row">
+        <label class="field"><span>Puntuación mínima</span><input type="number" name="min_score" min="0" max="100" value="{{ reviewer.min_score if reviewer.min_score is not none else 85 }}"></label>
+        <label class="field"><span>Máximo de fichas</span><input type="number" name="max" min="1" max="500" value="{{ reviewer.max_per_lot or 40 }}"></label>
+      </div>
+      <fieldset class="choice-set">
+        <legend>Opciones</legend>
+        <label class="choice"><input type="checkbox" name="encolar" value="1" checked>Encolar el análisis de lo que apruebe</label>
+        <label class="choice"><input type="checkbox" name="rehacer" value="1">Volver a revisar lo ya revisado</label>
+      </fieldset>
+      <button class="btn sm">{{ ui.icon('sparkles') }}Pasar el revisor</button>
+    </form>
+  </div>
+</details>
+
 <section class="card" aria-labelledby="modelos">
-  <header class="card-head"><h2 id="modelos">{{ ui.icon('cpu') }}Modelos</h2><span class="card-meta">«proveedor/modelo» en la configuración; las variables PROSPECTING_&lt;PAPEL&gt;_* mandan sobre ella</span></header>
+  <header class="card-head"><h2 id="modelos">{{ ui.icon('cpu') }}Modelos</h2><span class="card-meta">Se cambian en <a href="{{ url_for('ajustes_seccion', section='lotes') }}">Ajustes</a>; las variables de entorno PROSPECTING_&lt;PAPEL&gt;_* mandan sobre ellos</span></header>
   <table class="table flush">
     <thead><tr><th scope="col" class="col-name">Papel</th><th scope="col">Proveedor y modelo</th><th scope="col">Razonamiento</th><th scope="col">Se configura en</th></tr></thead>
     <tbody>

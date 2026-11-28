@@ -79,7 +79,10 @@ Que nombre algo suyo, no lo que vendes.
   turista que no habla español».
 - Una idea por frase. Sin guiones largos (—), sin «no es X, es Y», sin preguntas que te
   contestas tú, sin «en la era digital», «presencia online», «llevar al siguiente nivel».
-- Sin enlaces en el primer email. Sin adjuntos. Texto plano.
+- Sin enlaces en el primer email. Sin adjuntos. Texto plano: el cuerpo es siempre texto. Si
+  Pablo pone una firma HTML en Ajustes › Firma, el email sale también en HTML (mismo cuerpo,
+  esa firma y el pie), pero el texto que escribes no cambia: ni negritas, ni enlaces, ni
+  formato.
 
 ## Formato del archivo (lo lee la bandeja)
 

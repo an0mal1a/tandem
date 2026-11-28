@@ -26,18 +26,18 @@ sectors:
   agencias:
     label: Agencias de marketing y comunicación
     tier: A
-    categories: [marketing_agency, advertising_agency, public_relations_firm, internet_marketing_service,
-                 marketing_consultant, video_production_service, photography_studio, graphic_designer,
-                 market_researcher]
+    categories: [marketing_agency, advertising_agency, public_relations_firm,
+                 internet_marketing_service, marketing_consultant, video_production_service,
+                 photography_studio, graphic_designer, market_researcher]
     offer: [software, web]
     reviews_full: 15
     pitch: Socio técnico en marca blanca para sus clientes y herramientas internas a medida (informes, paneles, automatizaciones).
   consultoras:
     label: Consultoras y servicios a empresas
     tier: A
-    categories: [consultant, business_management_consultant, human_ressource_consulting, financial_consultant,
-                 employment_agency, training_center,
-                 coworking_space, business_center]
+    categories: [consultant, business_management_consultant, human_ressource_consulting,
+                 financial_consultant, employment_agency, training_center, coworking_space,
+                 business_center]
     offer: [software, web]
     reviews_full: 15
     pitch: Portal de clientes, automatización de procesos repetitivos y una web que explique qué hacen y para quién.
@@ -45,8 +45,7 @@ sectors:
     label: Inmobiliarias y promotoras
     tier: A
     categories: [real_estate_agency, real_estate_agents, real_estate_consultant, real_estate_developer,
-                 real_estate_rental_agency, real_estate_appraiser,
-                 apartment_rental_agency]
+                 real_estate_rental_agency, real_estate_appraiser, apartment_rental_agency]
     offer: [web, software]
     reviews_full: 40
     pitch: Web con fichas de inmuebles que convierten, captación de propietarios y avisos automáticos de cada contacto.
@@ -54,8 +53,7 @@ sectors:
     label: Gestión y alquiler de villas
     tier: A
     categories: [property_management_company, vacation_home_rental_agency, holiday_apartment_rental,
-                 apartment_rental_agency, cottage_rental, lodging,
-                 short_term_apartment_rental_agency]
+                 apartment_rental_agency, cottage_rental, lodging, short_term_apartment_rental_agency]
     offer: [web, software]
     reviews_full: 40
     pitch: Reservas directas sin comisiones de portales y un panel para propietarios.
@@ -70,55 +68,58 @@ sectors:
   eventos:
     label: Eventos y bodas
     tier: A
-    categories: [event_planner, wedding_planner, event_management_company, wedding_venue, wedding_photographer, event_venue,
-                 banquet_hall, catering_service, party_planner, wedding_service]
+    categories: [event_planner, wedding_planner, event_management_company, wedding_venue,
+                 wedding_photographer, event_venue, banquet_hall, catering_service, party_planner,
+                 wedding_service]
     offer: [web, software]
     reviews_full: 30
     pitch: Portfolio que vende el nivel y un gestor de presupuestos, proveedores y clientes.
   arquitectura:
     label: Arquitectura, interiorismo y paisajismo
     tier: A
-    categories: [architect, interior_designer, landscape_designer, landscape_architect, architecture_firm, home_staging_service,
-                 furniture_store, kitchen_remodeler]
+    categories: [architect, interior_designer, landscape_designer, landscape_architect,
+                 architecture_firm, home_staging_service, furniture_store, kitchen_remodeler]
     offer: [web, software]
     reviews_full: 15
     pitch: Portfolio de proyectos que transmite el nivel y capta al cliente de fuera.
   construccion:
     label: Construcción, reformas y piscinas
     tier: A
-    categories: [construction_company, general_contractor, home_builder, swimming_pool_contractor, renovation_contractor, roofing_contractor,
-                 electrician, plumber, air_conditioning_contractor, solar_energy_company]
+    categories: [construction_company, general_contractor, home_builder, swimming_pool_contractor,
+                 renovation_contractor, roofing_contractor, electrician, plumber,
+                 air_conditioning_contractor, solar_energy_company]
     offer: [web, software]
     reviews_full: 25
     pitch: Web de proyectos que genera confianza y un área de cliente con presupuestos y avance de obra.
   salud:
     label: Clínicas privadas
     tier: A
-    categories: [dental_clinic, dentist, physiotherapist, medical_clinic,
-                 cosmetic_surgeon, plastic_surgeon, medical_spa, dermatologist, private_hospital,
-                 psychologist]
+    categories: [dental_clinic, dentist, physiotherapist, medical_clinic, cosmetic_surgeon,
+                 plastic_surgeon, medical_spa, dermatologist, private_hospital, psychologist]
     offer: [web, software]
     reviews_full: 80
     pitch: Cita online y tratamientos explicados para pacientes locales y extranjeros.
   legal_fiscal:
     label: Abogados, asesorías y seguros
     tier: B
-    categories: [lawyer, law_firm, accounting_firm, accountant, tax_consultant, insurance_agency, insurance_broker, notary_public, accounting_firm, bookkeeping_service]
+    categories: [lawyer, law_firm, accounting_firm, accountant, tax_consultant, insurance_agency,
+                 insurance_broker, notary_public, bookkeeping_service]
     offer: [software, web]
     reviews_full: 20
     pitch: Portal de clientes para documentos y trámites y una web que explique cada servicio.
   escuelas:
     label: Escuelas y academias
     tier: B
-    categories: [language_school, driving_school, sailing_school, music_school, dance_school, scuba_instructor, surf_school, yoga_studio, fitness_center, personal_trainer]
+    categories: [language_school, driving_school, sailing_school, music_school, dance_school,
+                 scuba_instructor, surf_school, yoga_studio, fitness_center, personal_trainer]
     offer: [web, software]
     reviews_full: 40
     pitch: Matrícula y pago online, calendario de clases y avisos automáticos a alumnos.
   transporte:
     label: Alquiler de coches y chófer
     tier: B
-    categories: [car_rental_agency, car_service, limousine_service, airport_shuttle_service, taxi_service,
-                 motorcycle_rental_agency, bicycle_rental_service, scooter_rental_service,
+    categories: [car_rental_agency, car_service, limousine_service, airport_shuttle_service,
+                 taxi_service, motorcycle_rental_agency, bicycle_rental_service, scooter_rental_service,
                  car_dealer]
     offer: [web, software]
     reviews_full: 60
@@ -126,8 +127,9 @@ sectors:
   servicios_villas:
     label: Mantenimiento, limpieza y seguridad de villas
     tier: B
-    categories: [house_cleaning_service, commercial_cleaning_service, pool_cleaning_service, security_service,
-                 landscaper, personal_concierge_service, moving_company, gardener, pest_control_service]
+    categories: [house_cleaning_service, commercial_cleaning_service, pool_cleaning_service,
+                 security_service, landscaper, personal_concierge_service, moving_company, gardener,
+                 pest_control_service]
     offer: [software, web]
     reviews_full: 20
     pitch: Gestor de servicios recurrentes con partes de trabajo y avisos al propietario.
@@ -135,8 +137,7 @@ sectors:
     # Google no tiene categoría de hotel boutique: las cadenas pierden los puntos de independencia.
     label: Hoteles pequeños y agroturismos
     tier: B
-    categories: [hotel, farmstay, bed_and_breakfast, guest_house, resort_hotel, hostel,
-                 inn]
+    categories: [hotel, farmstay, bed_and_breakfast, guest_house, resort_hotel, hostel, inn]
     offer: [web, software]
     reviews_full: 80
     pitch: Reservas directas que compitan con los portales y una web a la altura de la experiencia.
@@ -152,15 +153,17 @@ sectors:
   turismo_activo:
     label: Turismo activo, agencias de viaje y experiencias
     tier: B
-    categories: [travel_agency, tour_operator, sightseeing_tour_agency, water_sports_equipment_rental_service, diving_center, adventure_sports_center, tourist_attraction]
+    categories: [travel_agency, tour_operator, sightseeing_tour_agency,
+                 water_sports_equipment_rental_service, diving_center, adventure_sports_center,
+                 tourist_attraction]
     offer: [web, software]
     reviews_full: 100
     pitch: Reserva y pago online de cada actividad con disponibilidad real y avisos al cliente.
   comercio_lujo:
     label: Comercio de ticket alto
     tier: C
-    categories: [jewelry_store, art_gallery, furniture_store, antique_store,
-                 boutique, motorcycle_dealer, car_dealer, lighting_store]
+    categories: [jewelry_store, art_gallery, furniture_store, antique_store, boutique,
+                 motorcycle_dealer, car_dealer, lighting_store]
     offer: [web]
     reviews_full: 60
     pitch: Tienda online o catálogo que venda a quien no puede pasar por el local.
@@ -236,7 +239,7 @@ reviewer:
   # 15/17 con ganchos concretos; openai/gpt-4o-mini 13/17 y con ganchos genéricos.
   # claude-cli usa tu sesión de Claude Code (sin clave de API). Compara con:
   #   prospecting_bot.py review --calibrar --modelo openai/gpt-4o-mini
-  model: claude-cli/haiku
+  model: codex-cli/gpt-6-luna
   min_score: 85            # puntuación por reglas desde la que se revisa (0 = todo lo que encaja)
   max_per_lot: 40          # revisiones por lote
   workers: 3               # revisiones en paralelo
@@ -265,6 +268,12 @@ autopilot:
   # Herramientas extra que el análisis puede usar sin preguntar (por ejemplo, los scripts de
   # claude-seo). Lo que no esté permitido se deniega y el análisis lo anota como limitación.
   extra_allowed_tools: []
+
+# Lote por defecto: lo que usan «Lanzar lote» en la bandeja y el cron. --limit y
+# --max-api-calls en la línea de comandos mandan sobre esto.
+lot:
+  limit: 45                # webs a revisar por lote (las fichas fuera de perfil no cuentan)
+  max_api_calls: 45        # peticiones a DataForSEO por lote
 
 search:
   listings_per_query: 100

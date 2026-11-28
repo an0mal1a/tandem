@@ -8,23 +8,30 @@ Secciones (barra lateral):
     Seguimientos    emails 2 y 3 que vencen, y recordatorios de «ahora no»
     Conversaciones  hilos con respuesta o en marcha
     Enviados        registro de todo lo enviado
-    Lotes           cola de análisis, lotes del bot y sincronización del correo
+    Lotes           cola de análisis, lotes del bot (también a medida) y sincronización del correo
+    Ajustes         lotes, zonas, sectores, envío y firma (escribe en config/*.yaml)
+
+En la ficha se puede preparar el primer email sin análisis completo (a mano o con IA) y, si ya
+hay conversación, escribir un mensaje libre con su asunto y su firma.
 
 Solo escucha en 127.0.0.1. Sin JavaScript y con CSP estricta. Los emails se envían únicamente
 al pulsar «Enviar» en un borrador o en una conversación.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
 import secrets
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
+from html import escape
 from pathlib import Path
 
-from flask import Flask, abort, flash, redirect, render_template, request, send_from_directory, session, url_for
+from flask import (Flask, abort, flash, make_response, redirect, render_template, request, send_from_directory,
+                   session, url_for)
 from markdown_it import MarkdownIt
 from markupsafe import Markup
 
@@ -32,8 +39,9 @@ import common
 import lead_score
 import mailer
 import sequence
-from crm import CRM, CRMError, OUTCOMES, STAGES, sync_mail
-from discovery import website_url
+import settings_store
+from crm import CRM, CRMError, MANUAL, OUTCOMES, STAGES, sync_mail
+from discovery import CategoryCache, load_settings, website_url
 from review_queue import DECISIONS, ReviewQueue
 
 PAGE_SIZE = 100
@@ -45,13 +53,22 @@ SHEETS = {
     "conversaciones": "Conversaciones",
     "enviados": "Enviados",
     "lotes": "Lotes",
+    "ajustes": "Ajustes",
 }
 NAV = (
     ("Bandeja", ("hoy", "enviar", "seguimientos", "conversaciones")),
     ("Prospección", ("prospectos", "enviados", "lotes")),
+    ("Configuración", ("ajustes",)),
 )
 ICONS = {"hoy": "sun", "prospectos": "users", "enviar": "send", "seguimientos": "clock",
-         "conversaciones": "chat", "enviados": "mail", "lotes": "layers"}
+         "conversaciones": "chat", "enviados": "mail", "lotes": "layers", "ajustes": "sliders"}
+CSP = ("default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; frame-src 'self'; base-uri 'none'; "
+       "form-action 'self'; frame-ancestors 'none'")
+# Vista previa del HTML de un email (en un iframe con sandbox): sus imágenes y estilos en línea, sin scripts.
+PREVIEW_CSP = ("default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; font-src https: data:; "
+               "base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+PREVIEW_SAMPLE = ("Hola, equipo de Can Xumeu:\n\nAsí se verá la firma debajo de un email. El cuerpo va siempre en "
+                  "texto normal; lo de abajo sale de Ajustes › Firma.\n\n¿Os parece bien?")
 # Fases del embudo (la barra de Hoy y Prospectos). Cada una agrupa etapas de crm.STAGES.
 PHASES = (
     ("revisar", "Por revisar", ("puntuado", "pendiente_ia", "dudoso"), "slate"),
@@ -173,29 +190,50 @@ def smtp_transport():
     if cfg is None:
         return None, None
 
-    def transport(to, subject, body, in_reply_to, references):
-        message = mailer.build(cfg, to, subject, body, in_reply_to, references)
+    def transport(to, subject, body, in_reply_to, references, html=""):
+        message = mailer.build(cfg, to, subject, body, in_reply_to, references, html)
         return mailer.send(cfg, message), cfg.from_email
 
     return transport, cfg
 
 
 def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None, outreach: dict | None = None,
-               suggester=None, spawner=None) -> Flask:
+               suggester=None, spawner=None, drafter=None, store: settings_store.Store | None = None,
+               config_path: Path | None = None) -> Flask:
+    """`store` son los archivos que edita Ajustes (por defecto config/ibiza.yaml, o `config_path` si la
+    bandeja se lanzó con --config, y config/outreach.yaml). `drafter(card, ai)` sustituye a la IA en
+    «Redactar con IA» y `suggester` a la de «Sugerir respuesta» (pruebas)."""
     templates = Path(__file__).resolve().parent.parent / "templates"
     app = Flask(__name__, template_folder=str(templates), static_folder=str(templates / "review-static"))
     app.config.update(
         SECRET_KEY=secrets.token_bytes(32),
         SESSION_COOKIE_SAMESITE="Strict",
         TRUSTED_HOSTS=["127.0.0.1", "localhost"],
-        MAX_CONTENT_LENGTH=200_000,
+        MAX_CONTENT_LENGTH=400_000,
     )
-    crm = CRM(queue, outreach, settings)
+    # Copias propias: «Ajustes» las recarga en su sitio tras guardar, sin tocar las del llamador.
+    settings = copy.deepcopy(settings)
+    crm = CRM(queue, copy.deepcopy(outreach) if outreach is not None else None, settings)
+    store = store or settings_store.Store(ibiza=config_path)
     if transport is None and mail_cfg is None:
         transport, mail_cfg = smtp_transport()
-    rules = settings.get("scoring", {})
-    thresholds = {"warm": int(rules.get("warm", 60)), "hot": int(rules.get("hot", 80)),
-                  "review": int((settings.get("reviewer") or {}).get("min_score") or 85)}
+    thresholds: dict = {}
+
+    def refresh_thresholds() -> None:
+        rules = settings.get("scoring", {})
+        thresholds.update(warm=int(rules.get("warm", 60)), hot=int(rules.get("hot", 80)),
+                          review=int((settings.get("reviewer") or {}).get("min_score") or 85))
+
+    def reload_config() -> None:
+        """Tras guardar en Ajustes: la bandeja usa lo nuevo sin reiniciar (los procesos lanzados leen los archivos)."""
+        fresh = load_settings(store.paths["ibiza"])
+        settings.clear()
+        settings.update(fresh)
+        crm.cfg.clear()
+        crm.cfg.update(store.plain("outreach"))
+        refresh_thresholds()
+
+    refresh_thresholds()
     log_path = queue.root / "bandeja-procesos.log"
 
     def spawn(*args: str) -> None:
@@ -209,10 +247,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
 
     @app.after_request
     def headers(response):
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; "
-            "form-action 'self'; frame-ancestors 'none'"
-        )
+        response.headers.setdefault("Content-Security-Policy", CSP)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         if response.mimetype == "text/html":
@@ -246,6 +281,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 "thread_labels": THREAD_LABELS, "thread_tones": THREAD_TONES, "outcome_tones": OUTCOME_TONES, "outcomes": OUTCOMES, "verdicts": VERDICTS,
                 "ai_labels": AI_LABELS, "band_labels": BAND_LABELS, "thresholds": thresholds, "mail_ready": transport is not None,
                 "test_mode": bool(mail_cfg and mail_cfg.test_to), "mail_from": mail_cfg.from_email if mail_cfg else "",
+                "signature_labels": sequence.SIGNATURE_LABELS, "manual_draft": MANUAL,
                 "fmt": fmt_time, "ago": ago, "angle_text": angle_text, "pct": lambda part, whole: max(0, min(100, round(100 * part / whole))) if whole else 0}
 
     def next_url(default: str) -> str:
@@ -393,8 +429,11 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             ("Valoración visual", "mira las capturas durante el escaneo", "vision.model (config/ibiza.yaml)",
              role_model("VISION", str((settings.get("vision") or {}).get("model") or ""))),
         ]
+        sectors = sorted((settings.get("sectors") or {}).items(), key=lambda item: (item[1].get("tier", "C"), item[0]))
         return page("crm/lotes.html", "lotes", jobs=crm.jobs(), runs=crm.runs(), events=crm.events(limit=40),
-                    sync=synced_at, can_sync=bool(mail_cfg and mail_cfg.can_receive), models=models)
+                    sync=synced_at, can_sync=bool(mail_cfg and mail_cfg.can_receive), models=models,
+                    lot=settings.get("lot") or {}, zones=list(settings.get("zones") or {}), sector_list=sectors,
+                    reviewer=settings.get("reviewer") or {})
 
     # --- ficha -------------------------------------------------------------------
 
@@ -415,14 +454,76 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 msg["hard"], msg["soft"] = crm.lint_problems(msg)
                 msg["preview"] = crm.preview(msg["id"])
         analysis_html = None
+        analysis_draft = None
         if card["analysis"]:
             path = analysis_file(card["analysis"]["slug"])
             if path:
                 analysis_html = render_markdown(path.read_text(encoding="utf-8"))
+            if thread and thread["status"] == "draft" and thread["draft_file"] == MANUAL and card["analysis"].get("slug"):
+                found = sequence.latest_draft(card["analysis"]["slug"])
+                analysis_draft = found.name if found else None
         row = next((r for r in crm.lead_rows() if r["id"] == lead_id), {})
         return page("crm/lead.html", "prospectos", **context, messages=messages, analysis_html=analysis_html,
-                    events=crm.events(lead_id), stage=row.get("stage", ""), row=row,
-                    here=request.full_path.rstrip("?"))
+                    events=crm.events(lead_id), stage=row.get("stage", ""), row=row, analysis_draft=analysis_draft,
+                    here=request.full_path.rstrip("?"), **composer(thread))
+
+    def composer(thread: dict | None) -> dict:
+        """Lo que necesita el cuadro «Escribir» de una conversación (ficha e hilo)."""
+        if not thread or thread["status"] == "draft":
+            return {"draft": None, "reply": None}
+        draft = crm.reply_draft(thread["id"])
+        reply = crm.reply_defaults(thread)
+        if draft:
+            draft["hard"], draft["soft"] = crm.lint_problems(draft)
+            draft["preview"] = crm.preview(draft["id"])
+            reply.update(to=draft["to_addr"] or reply["to"], subject=draft["subject"] or reply["subject"],
+                         signature=reply["signature"] if draft.get("signature") is None else draft["signature"])
+        return {"draft": draft, "reply": reply}
+
+    @app.post("/lead/<lead_id>/preparar")
+    def prepare(lead_id: str):
+        """Primer email sin análisis completo: en blanco («Escribirlo yo») o redactado con IA."""
+        check_token()
+        if not LEAD_PATTERN.fullmatch(lead_id):
+            abort(404)
+        card = queue.card(lead_id) or abort(404)
+        mode = request.form.get("modo")
+        if mode not in ("manual", "ia"):
+            abort(400)
+        ai = crm.review(lead_id)
+        slug = (card.get("analysis") or {}).get("slug") or ""
+        angle = (ai or {}).get("hook") or ""
+        try:
+            if mode == "manual":
+                crm.start_draft(lead_id, slug, angle=angle, note="Escrito a mano en la bandeja.")
+                flash("Email 1 en blanco listo: escribe el asunto y el cuerpo. La firma y el pie se añaden al enviar.")
+            else:
+                if drafter:
+                    result = drafter(card, ai)
+                else:
+                    import first_email
+                    writer = crm.cfg.get("writer") or {}
+                    result = first_email.draft(card, ai, crm.cfg, default=str(writer.get("model") or ""),
+                                               cli_model=str(writer.get("cli_model") or "sonnet"))
+                crm.start_draft(lead_id, slug, result["subjects"], result["body"], result.get("note", ""), angle)
+                flash("Borrador redactado con IA. Revísalo entero antes de enviar: el lint marca lo que no puede salir.")
+        except CRMError as exc:
+            flash(str(exc))
+        except Exception as exc:  # el modelo puede fallar: la ficha sigue disponible
+            flash(f"No se pudo redactar con IA: {exc}"[:300])
+        return redirect(url_for("lead", lead_id=lead_id) + "#secuencia", code=303)
+
+    @app.post("/lead/<lead_id>/importar")
+    def import_sequence(lead_id: str):
+        """Sustituye el email preparado en la bandeja por la secuencia que dejó el análisis."""
+        check_token()
+        card = queue.card(lead_id) or abort(404)
+        slug = (card.get("analysis") or {}).get("slug") or ""
+        if slug and crm.sync_draft(lead_id, slug, force=True):
+            flash("Secuencia del análisis cargada en lugar de tu borrador.")
+        else:
+            flash("No hay una secuencia del análisis que cargar.")
+        return redirect(url_for("lead", lead_id=lead_id) + "#secuencia", code=303)
 
     @app.post("/lead/<lead_id>/decision")
     def decision(lead_id: str):
@@ -535,8 +636,11 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         if status not in THREAD_FILTERS:
             abort(404)
         messages = crm.messages(thread_id)
-        draft = crm.reply_draft(thread_id)
-        return page("crm/hilo.html", "conversaciones", thread=thread, messages=messages, draft=draft,
+        for msg in messages:
+            if msg["direction"] == "out" and msg["status"] in ("draft", "failed") and msg["step"]:
+                msg["hard"], msg["soft"] = crm.lint_problems(msg)
+                msg["preview"] = crm.preview(msg["id"])
+        return page("crm/hilo.html", "conversaciones", thread=thread, messages=messages, **composer(thread),
                     pending=[m for m in messages if m["direction"] == "out" and m["status"] == "draft" and m["step"]],
                     can_suggest=True, threads=crm.threads(status), status=status)
 
@@ -546,22 +650,45 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
 
     @app.post("/hilo/<int:thread_id>/responder")
     def responder(thread_id: int):
+        """Mensaje libre en una conversación: Para, asunto, firma y cuerpo los decides tú."""
         check_token()
-        crm.thread(thread_id) or abort(404)
+        thread = crm.thread(thread_id) or abort(404)
         body = request.form.get("body", "")
-        if request.form.get("accion") == "guardar":
-            crm.save_reply_draft(thread_id, body)
-            flash("Respuesta guardada como borrador.")
-        elif transport is None:
-            crm.save_reply_draft(thread_id, body)
-            flash("Guardada. Para enviar, configura el correo en .env y reinicia la bandeja.")
-        else:
-            try:
-                out = crm.reply(thread_id, body, transport)
-                flash(f"Enviado a {out['to']}.")
-            except CRMError as exc:
-                flash(f"No se ha enviado: {exc}")
-        return redirect(url_for("hilo", thread_id=thread_id), code=303)
+        fields = {"subject": request.form.get("subject"), "to": request.form.get("to"),
+                  "signature": request.form.get("signature")}
+        fields = {k: v for k, v in fields.items() if v is not None}
+        back = url_for("hilo", thread_id=thread_id) + "#responder"
+        if request.form.get("next") == "lead":
+            back = url_for("lead", lead_id=thread["lead_id"]) + "#escribir"
+        try:
+            if request.form.get("accion") == "guardar":
+                crm.save_reply_draft(thread_id, body, **fields)
+                flash("Mensaje guardado como borrador.")
+            elif transport is None:
+                crm.save_reply_draft(thread_id, body, **fields)
+                flash("Guardado. Para enviar, configura el correo en .env y reinicia la bandeja.")
+            else:
+                out = crm.reply(thread_id, body, transport, **fields)
+                flash(f"Enviado a {out['to']}" + (" (modo prueba: ha ido a tu dirección de prueba)." if mail_cfg and mail_cfg.test_to else "."))
+                back = back.rsplit("#", 1)[0]
+        except CRMError as exc:
+            flash(f"No se ha enviado: {exc}")
+        return redirect(back, code=303)
+
+    @app.get("/mensaje/<int:message_id>/vista")
+    def message_html(message_id: int):
+        """Versión HTML de un email (la que llevan las firmas HTML), para el iframe de la vista previa."""
+        msg = crm.message(message_id) or abort(404)
+        html = msg.get("html") if msg["status"] == "sent" else crm.preview(message_id)["html"]
+        if not html:
+            abort(404)
+        return preview_response(html)
+
+    def preview_response(html: str):
+        response = make_response(html)
+        response.mimetype = "text/html"
+        response.headers["Content-Security-Policy"] = PREVIEW_CSP
+        return response
 
     @app.post("/hilo/<int:thread_id>/sugerir")
     def sugerir(thread_id: int):
@@ -620,22 +747,132 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 flash(str(exc))
         return redirect(next_url(url_for("lotes")), code=303)
 
+    def custom_lot(form) -> list[str]:
+        """Argumentos de `prospecting_bot.py run` para un lote a medida. Lanza CRMError si algo no vale."""
+        args = ["run"]
+        for name, flag, hi in (("limite", "--limit", 500), ("api", "--max-api-calls", 500)):
+            raw = form.get(name, "").strip()
+            if not raw.isdigit() or not 1 <= int(raw) <= hi:
+                raise CRMError(f"{'Webs a revisar' if name == 'limite' else 'Peticiones a DataForSEO'}: entre 1 y {hi}.")
+            args += [flag, raw]
+        for name, flag, known in (("zona", "--zone", settings.get("zones") or {}),
+                                  ("sector", "--sector", settings.get("sectors") or {})):
+            chosen = [v for v in form.getlist(name) if v in known]
+            if not chosen:
+                raise CRMError(f"Elige al menos {'una zona' if name == 'zona' else 'un sector'}.")
+            if len(chosen) < len(known):
+                for value in chosen:
+                    args += [flag, value]
+        for name, flag in (("capturas", "--no-browser"), ("revisor", "--no-review"), ("analisis", "--no-analyze")):
+            if not form.get(name):
+                args.append(flag)
+        if form.get("refrescar"):
+            args.append("--refresh")
+        return args
+
     @app.post("/lotes/lanzar")
     def lanzar():
         check_token()
         kind = request.form.get("tipo")
-        if kind == "lote":
-            spawn("run")
-            flash("Lote de descubrimiento lanzado (usa DataForSEO con los topes de config/ibiza.yaml).")
-        elif kind == "revisor":
-            spawn("review")
-            flash("Revisor IA lanzado sobre lo pendiente.")
-        elif kind == "cola":
-            spawn("worker")
-            flash("Procesando la cola de análisis.")
-        else:
-            abort(400)
+        try:
+            if kind == "lote":
+                spawn("run")
+                lot = settings.get("lot") or {}
+                flash(f"Lote lanzado: hasta {lot.get('limit', 45)} webs y {lot.get('max_api_calls', 45)} peticiones a "
+                      "DataForSEO (se cambian en Ajustes › Lotes).")
+            elif kind == "lote_medida":
+                args = custom_lot(request.form)
+                spawn(*args)
+                flash("Lote a medida lanzado: " + " ".join(args[1:]))
+            elif kind == "revisor":
+                args = ["review"]
+                if request.form.get("medida"):
+                    for name, flag, lo, hi in (("min_score", "--min-score", 0, 100), ("max", "--limit", 1, 500)):
+                        raw = request.form.get(name, "").strip()
+                        if raw:
+                            if not raw.isdigit() or not lo <= int(raw) <= hi:
+                                raise CRMError(f"{'Puntuación mínima' if name == 'min_score' else 'Máximo'}: entre {lo} y {hi}.")
+                            args += [flag, raw]
+                    if request.form.get("rehacer"):
+                        args.append("--rehacer")
+                    if not request.form.get("encolar"):
+                        args.append("--no-enqueue")
+                spawn(*args)
+                flash("Revisor IA lanzado" + (f": {' '.join(args[1:])}." if len(args) > 1 else " sobre lo pendiente."))
+            elif kind == "cola":
+                spawn("worker")
+                flash("Procesando la cola de análisis.")
+            else:
+                abort(400)
+        except CRMError as exc:
+            flash(f"No se ha lanzado: {exc}")
         return redirect(url_for("lotes"), code=303)
+
+    # --- ajustes ----------------------------------------------------------------------
+
+    @app.get("/favicon.ico")
+    def favicon():
+        return redirect(url_for("static", filename="favicon.png"), code=301)
+
+    @app.get("/ajustes")
+    def ajustes():
+        return redirect(url_for("ajustes_seccion", section="lotes"))
+
+    def settings_page(section: str, values: dict | None = None, errors: dict | None = None, form=None, status: int = 200):
+        context = {"section": section, "sections": settings_store.SECTIONS, "groups": settings_store.GROUPS[section]
+                   if section in settings_store.GROUPS else [], "values": values or {}, "errors": errors or {},
+                   "files": {name: store.shown(name) for name in store.paths}, "weekdays": settings_store.WEEKDAYS,
+                   "offers": settings_store.OFFERS, "tiers": settings_store.TIERS, "form": form}
+        if section == "lotes":
+            context["zones"] = store.zones()
+        if section == "sectores":
+            context["sec"] = store.sectors()
+        return page("crm/ajustes.html", "ajustes", **context), status
+
+    @app.get("/ajustes/<section>")
+    def ajustes_seccion(section: str):
+        if section not in settings_store.SECTIONS:
+            abort(404)
+        return settings_page(section, store.values(section))
+
+    @app.post("/ajustes/<section>")
+    def ajustes_guardar(section: str):
+        check_token()
+        if section not in settings_store.SECTIONS:
+            abort(404)
+        try:
+            changed, errors, warnings = store.apply(section, request.form)
+        except (OSError, settings_store.SettingsError) as exc:
+            changed, errors, warnings = [], {"_": str(exc)}, []
+        if errors:
+            submitted = {f.name: (request.form.getlist(f.name) if f.kind == "weekdays" else
+                                  [request.form.get(f"{f.name}-start", ""), request.form.get(f"{f.name}-end", "")]
+                                  if f.kind == "window" else (f.name in request.form) if f.kind == "bool"
+                                  else request.form.get(f.name, "")) for f in settings_store.fields(section)}
+            flash("No se ha guardado nada: revisa los campos marcados.")
+            return settings_page(section, submitted, errors, request.form, 400)
+        reload_config()
+        if section == "sectores":
+            known = CategoryCache(queue.root / "categories.json").load(None)
+            from discovery import unknown_categories
+            for key, bad in unknown_categories(settings, known).items():
+                warnings.append(f"DataForSEO no reconoce en «{key}»: {', '.join(bad)}. Compruébalo con "
+                                "«prospecting_bot.py categories --search ...».")
+        for note in warnings:
+            flash(note)
+        flash(("Guardado: " + ", ".join(changed) + ".") if changed else "Sin cambios.")
+        return redirect(url_for("ajustes_seccion", section=section), code=303)
+
+    @app.get("/ajustes/firma/vista")
+    def signature_preview():
+        kind = request.args.get("cual", "completa")
+        if kind not in sequence.SIGNATURES:
+            abort(404)
+        text, html = sequence.render(PREVIEW_SAMPLE, kind, crm.cfg, "vuestra web")
+        if not html:
+            html = ('<!doctype html><html><head><meta charset="utf-8"></head><body><pre style="white-space:pre-wrap;'
+                    'font:14px/1.6 system-ui,sans-serif;margin:0">' + escape(text) + "</pre></body></html>")
+        return preview_response(html)
 
     @app.get("/captures/<path:path>")
     def capture(path: str):

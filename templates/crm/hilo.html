@@ -52,28 +52,8 @@
       {% endfor %}
     </div>
 
-    <section class="composer" id="responder" aria-labelledby="resp">
-      <header class="composer-head">
-        <h3 id="resp">{{ ui.icon('pencil') }}Escribir</h3>
-        <form method="post" action="{{ url_for('sugerir', thread_id=thread.id) }}" class="inline">
-          <input type="hidden" name="token" value="{{ token }}">
-          <button class="chip-btn">{{ ui.icon('sparkles') }}Sugerir respuesta con IA</button>
-        </form>
-      </header>
-      {% if draft and draft.note %}<p class="note">{{ ui.icon('sparkles') }}Sugerencia: {{ draft.note }}</p>{% endif %}
-      <form method="post" action="{{ url_for('responder', thread_id=thread.id) }}" class="mail-form">
-        <input type="hidden" name="token" value="{{ token }}">
-        <p class="mail-field is-static"><span>Para</span><span class="addr">{{ (draft.to_addr if draft else '') or thread.to_addr }}</span></p>
-        <p class="mail-field is-static"><span>Asunto</span>Re: {{ thread.subject or '' }}</p>
-        <textarea name="body" rows="9" aria-label="Mensaje">{{ draft.body if draft else '' }}</textarea>
-        <footer class="mail-actions">
-          <button class="btn" name="accion" value="guardar">Guardar borrador</button>
-          <span class="spacer"></span>
-          <span class="fine">Se envía tal cual, sin firma añadida. La sugerencia nunca se envía sola.</span>
-          <button class="btn primary" name="accion" value="enviar" {% if not mail_ready %}disabled{% endif %}>{{ ui.icon('send') }}Enviar</button>
-        </footer>
-      </form>
-    </section>
+    {% set from_lead = False %}
+    {% include "crm/_composer.html" %}
   </section>
 </div>
 {% endblock %}

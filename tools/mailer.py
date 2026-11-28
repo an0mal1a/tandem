@@ -1,8 +1,9 @@
 """Envío por SMTP y lectura de respuestas por IMAP.
 
 Solo envía cuando lo pide una persona desde la bandeja (botón «Enviar»): ni el bot ni los
-agentes llaman a `send`. Correo en texto plano, sin píxeles ni enlaces de seguimiento, con
-cabecera List-Unsubscribe (mailto) para darse de baja.
+agentes llaman a `send`. Correo en texto plano (más una alternativa HTML con el mismo texto si
+la firma elegida tiene versión HTML), sin píxeles ni enlaces de seguimiento, con cabecera
+List-Unsubscribe (mailto) para darse de baja.
 
 Variables de entorno (.env):
     PROSPECTING_SMTP_HOST, PROSPECTING_SMTP_PORT (465), PROSPECTING_SMTP_SECURITY (ssl|starttls)
@@ -87,11 +88,16 @@ class MailConfig:
 
 
 def build(cfg: MailConfig, to: str, subject: str, body: str, in_reply_to: str = "",
-          references: list[str] | None = None) -> EmailMessage:
+          references: list[str] | None = None, html: str = "") -> EmailMessage:
+    """Texto plano y, si hay `html` (firma HTML), una alternativa HTML con el mismo contenido."""
     msg = EmailMessage(policy=email.policy.SMTP)
     real_to = to
     if cfg.test_to:
-        body = f"[MODO PRUEBA: este mensaje iba para {to}]\n\n{body}"
+        note = f"[MODO PRUEBA: este mensaje iba para {to}]"
+        body = f"{note}\n\n{body}"
+        if html:
+            html = re.sub(r"(<body[^>]*>)", lambda m: f"{m.group(1)}<p><b>{note}</b></p>", html, count=1) \
+                if "<body" in html else f"<p><b>{note}</b></p>{html}"
         real_to = cfg.test_to
     msg["From"] = cfg.from_header
     msg["To"] = real_to
@@ -105,6 +111,8 @@ def build(cfg: MailConfig, to: str, subject: str, body: str, in_reply_to: str = 
     msg["List-Unsubscribe"] = f"<mailto:{cfg.from_email}?subject=baja>"
     msg["X-Auto-Response-Suppress"] = "OOF, AutoReply"
     msg.set_content(body, subtype="plain", charset="utf-8", cte="quoted-printable")
+    if html:
+        msg.add_alternative(html, subtype="html", charset="utf-8", cte="quoted-printable")
     return msg
 
 

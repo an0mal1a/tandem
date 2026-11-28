@@ -1,0 +1,50 @@
+{# Mensaje libre en una conversación (hilo y ficha). Variables: thread, draft (borrador o None),
+   reply (para, asunto y firma por defecto; cold = aún no ha contestado), from_lead (vuelve a la ficha). #}
+{% import "crm/_ui.html" as ui with context %}
+<section class="composer" id="{{ 'escribir' if from_lead else 'responder' }}" aria-labelledby="resp-{{ thread.id }}">
+  <header class="composer-head">
+    <h3 id="resp-{{ thread.id }}">{{ ui.icon('pencil') }}Escribir un mensaje</h3>
+    {% if not from_lead %}
+    <form method="post" action="{{ url_for('sugerir', thread_id=thread.id) }}" class="inline">
+      <input type="hidden" name="token" value="{{ token }}">
+      <button class="chip-btn">{{ ui.icon('sparkles') }}Sugerir respuesta con IA</button>
+    </form>
+    {% endif %}
+  </header>
+  {% if draft and draft.note %}<p class="note">{{ ui.icon('sparkles') }}Sugerencia: {{ draft.note }}</p>{% endif %}
+  {% if draft and draft.status == 'failed' %}<p class="note bad-text">{{ ui.icon('alert') }}No salió: {{ draft.error or 'error del servidor de correo' }}. Sigue aquí para reintentarlo.</p>{% endif %}
+  <form method="post" action="{{ url_for('responder', thread_id=thread.id) }}" class="mail-form">
+    <input type="hidden" name="token" value="{{ token }}">
+    {% if from_lead %}<input type="hidden" name="next" value="lead">{% endif %}
+    <div class="mail-fields">
+      <label class="mail-field"><span>Para</span><input type="email" name="to" value="{{ reply.to }}" required></label>
+      <label class="mail-field"><span>Asunto</span><input type="text" name="subject" value="{{ reply.subject }}" maxlength="200" placeholder="Re: …"></label>
+      <label class="mail-field"><span>Firma</span>
+        <select name="signature">
+          {% for key, label in signature_labels.items() %}<option value="{{ key }}"{% if key == reply.signature %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    <textarea name="body" rows="9" aria-label="Mensaje">{{ draft.body if draft else '' }}</textarea>
+    {% if draft and (draft.hard or draft.soft) %}
+    <ul class="lint" aria-label="Avisos del lint">
+      {% for e in draft.hard %}<li class="is-hard">{{ ui.icon('alert') }}<span>{{ e }}</span></li>{% endfor %}
+      {% for e in draft.soft %}<li class="is-soft">{{ ui.icon('info') }}<span>{{ e }}</span></li>{% endfor %}
+    </ul>
+    {% endif %}
+    {% if draft and draft.preview %}
+    <details class="disclosure">
+      <summary>{{ ui.icon('chevron', 'disclosure-icon') }}Ver exactamente lo que se envía{% if draft.preview.html %} (texto y HTML){% endif %}</summary>
+      <p class="mail-meta fine">Asunto: <b>{{ draft.preview.subject }}</b> · {{ 'en el mismo hilo' if draft.preview.threaded else 'email nuevo, fuera del hilo' }}</p>
+      <pre class="mail-body">{{ draft.preview.body }}</pre>
+      {% if draft.preview.html %}<iframe class="mail-html" src="{{ url_for('message_html', message_id=draft.id) }}" sandbox title="Versión HTML del mensaje" loading="lazy"></iframe>{% endif %}
+    </details>
+    {% endif %}
+    <footer class="mail-actions">
+      <button class="btn" name="accion" value="guardar">Guardar borrador</button>
+      <span class="spacer"></span>
+      <span class="fine">{% if reply.cold %}Aún no ha contestado: lleva el pie legal y cuenta para el tope anual.{% else %}Ya ha contestado: sale sin pie legal.{% endif %} Con otro asunto sale como email nuevo.</span>
+      <button class="btn primary" name="accion" value="enviar" {% if not mail_ready %}disabled{% endif %}>{{ ui.icon('send') }}Enviar</button>
+    </footer>
+  </form>
+</section>

@@ -1,0 +1,758 @@
+"""Ajustes que se cambian desde la bandeja (Ajustes): lotes, zonas, sectores, envío y firma.
+
+Escribe directamente en config/ibiza.yaml y config/outreach.yaml, así que el bot, el cron y la
+bandeja leen siempre lo mismo. Usa ruamel.yaml en modo ida y vuelta para conservar los
+comentarios, solo toca las claves que cambian y valida el archivo antes de sustituirlo. Las
+listas largas en una línea (las categorías) se vuelven a partir como estaban.
+"""
+from __future__ import annotations
+
+import copy
+import io
+import os
+import re
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.scalarstring import (DoubleQuotedScalarString, LiteralScalarString, ScalarString,
+                                      SingleQuotedScalarString)
+
+import common
+import sequence
+from llm import CLI_PROVIDERS, EFFORTS, PROVIDERS
+
+WIDTH = 104
+WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+OFFERS = {"web,software": "Web, y software si encaja", "software,web": "Software, y web si encaja",
+          "web": "Solo web", "software": "Solo software"}
+TIERS = ("A", "B", "C")
+CATEGORY = re.compile(r"[a-z0-9_]{2,60}\Z")
+CATEGORY_PATTERN = re.compile(r"[a-z0-9_*]{2,60}\Z")
+SECTOR_KEY = re.compile(r"[a-z][a-z0-9_]{1,39}\Z")
+ZONE_NAME = re.compile(r"[\wÁÉÍÓÚÜÑáéíóúüñ .'-]{2,40}\Z")
+COORDS = re.compile(r"(-?\d{1,2}(?:\.\d+)?),\s*(-?\d{1,3}(?:\.\d+)?),\s*(\d{1,3}(?:\.\d+)?)\Z")
+MODEL_NAME = re.compile(r"[\w.:\-]*\Z")
+TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d\Z")
+
+
+class SettingsError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Field:
+    name: str                     # nombre en el formulario
+    file: str                     # ibiza | outreach
+    path: tuple[str, ...]         # dónde vive en el YAML
+    label: str
+    kind: str = "int"             # int float bool text textarea html footer model choice days weekdays window
+    help: str = ""
+    lo: float | None = None
+    hi: float | None = None
+    choices: tuple = ()
+    providers: tuple = PROVIDERS  # para kind=model
+    empty: bool = False           # admite vacío
+    default: object = None
+    unit: str = ""
+
+
+def _f(*args, **kwargs) -> Field:
+    return Field(*args, **kwargs)
+
+
+EFFORT_CHOICES = (("", "El de Codex"),) + tuple((e, e) for e in EFFORTS)
+
+SECTIONS = {
+    "lotes": ("Lotes y revisor", "Lo que usan «Lanzar lote», el cron, el revisor IA y la cola de análisis."),
+    "sectores": ("Sectores", "A quién se busca y cuánto encaja cada sector. Se aplica desde el próximo lote."),
+    "envio": ("Envío", "Topes diarios y legales, calendario de la secuencia y avisos de respuesta."),
+    "firma": ("Firma", "Lo que la bandeja añade debajo de cada email al enviarlo."),
+}
+
+GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
+    "lotes": [
+        ("Lote por defecto", "Los usan «Lanzar lote» y el cron. En «Lotes» puedes lanzar uno a medida sin cambiarlos.", [
+            _f("lot_limit", "ibiza", ("lot", "limit"), "Webs a revisar por lote", lo=1, hi=500, default=45,
+               help="Las fichas que no encajan con los sectores se descartan sin descargar nada y no cuentan."),
+            _f("lot_api", "ibiza", ("lot", "max_api_calls"), "Peticiones a DataForSEO por lote", lo=1, hi=500, default=45,
+               help="Tope de gasto. Cada búsqueda de un sector en una zona es una petición."),
+            _f("listings", "ibiza", ("search", "listings_per_query"), "Fichas por búsqueda", lo=10, hi=1000, default=100,
+               help="Cuántas fichas pide cada petición. Más fichas, mismo número de peticiones."),
+        ]),
+        ("Revisor IA", "Decide qué merece el análisis completo. Criterios en playbooks/reviewer.md.", [
+            _f("rev_model", "ibiza", ("reviewer", "model"), "Modelo", "model", empty=True,
+               help="«proveedor/modelo»: claude-cli/haiku, codex-cli/gpt-6-luna, anthropic/... u openai/.... "
+                    "PROSPECTING_REVIEWER_* en .env manda sobre esto."),
+            _f("rev_min", "ibiza", ("reviewer", "min_score"), "Puntuación mínima para revisar", lo=0, hi=100, default=85,
+               help="0 = todo lo que encaja con algún sector.", unit="/100"),
+            _f("rev_max", "ibiza", ("reviewer", "max_per_lot"), "Revisiones por lote", lo=1, hi=500, default=40),
+            _f("rev_workers", "ibiza", ("reviewer", "workers"), "Revisiones en paralelo", lo=1, hi=10, default=3),
+            _f("rev_auto", "ibiza", ("reviewer", "auto_analyze"), "Encolar el análisis completo de lo que aprueba", "bool",
+               default=True),
+            _f("rev_daily", "ibiza", ("reviewer", "max_auto_analyses_per_day"), "Análisis automáticos al día", lo=0, hi=50,
+               default=4, help="Los que pides tú con «Analizar a fondo» no cuentan."),
+        ]),
+        ("Análisis completo", "/analyze en modo no interactivo. Nunca envía nada: deja la secuencia como borrador.", [
+            _f("an_model", "ibiza", ("autopilot", "model"), "Modelo", "model", empty=True, providers=CLI_PROVIDERS,
+               help="claude-cli/opus, codex-cli/gpt-6.2-sol... Vacío: el modelo por defecto de tu Claude Code. "
+                    "Con Codex no hay fase 2 (DataForSEO)."),
+            _f("an_effort", "ibiza", ("autopilot", "effort"), "Razonamiento (solo Codex)", "choice", choices=EFFORT_CHOICES,
+               default="medium"),
+            _f("an_lot", "ibiza", ("autopilot", "max_analyses_per_lot"), "Análisis por lote", lo=0, hi=50, default=3),
+            _f("an_timeout", "ibiza", ("autopilot", "timeout_minutes"), "Tiempo máximo por análisis", lo=5, hi=240,
+               default=30, unit="min"),
+            _f("an_budget", "ibiza", ("autopilot", "max_budget_usd"), "Tope por análisis", "float", lo=0, hi=100, default=0,
+               unit="USD", help="Déjalo en 0 con una suscripción de Claude: el coste que calcula es teórico."),
+        ]),
+        ("Puntuación", "Tramos de la puntuación por reglas (0-100).", [
+            _f("hot", "ibiza", ("scoring", "hot"), "Caliente desde", lo=1, hi=100, default=80, unit="/100"),
+            _f("warm", "ibiza", ("scoring", "warm"), "Templado desde", lo=1, hi=100, default=60, unit="/100"),
+            _f("chain", "ibiza", ("scoring", "chain_min_listings"), "Fichas con el mismo nombre para ser cadena",
+               lo=2, hi=50, default=3),
+        ]),
+        ("Otros modelos", "", [
+            _f("vision", "ibiza", ("vision", "model"), "Valoración visual de las capturas", "model", empty=True,
+               help="Vacío = sin valoración visual durante el escaneo."),
+            _f("writer", "outreach", ("writer", "model"), "Redactar y sugerir respuestas", "model", empty=True,
+               help="Lo usan «Redactar con IA» en la ficha y «Sugerir respuesta» en las conversaciones."),
+        ]),
+    ],
+    "envio": [
+        ("Topes", "Protegen el dominio y el volumen legal. La bandeja no deja pasar de aquí.", [
+            _f("first", "outreach", ("limits", "daily_first_touch"), "Primeros emails al día", lo=0, hi=200, default=15),
+            _f("total", "outreach", ("limits", "daily_total"), "Envíos al día en total", lo=0, hi=500, default=30),
+            _f("cold", "outreach", ("limits", "cold_max_per_year"), "Emails al año a quien no ha respondido", lo=1, hi=12,
+               default=3, help="Secuencia y mensajes libres juntos, por dirección. La LSSI pide consentimiento para "
+                               "el email comercial: más de 3 al mismo destinatario sin él pasa a infracción grave. "
+                               "Súbelo solo si asumes ese riesgo."),
+            _f("free", "outreach", ("limits", "block_free_email_domains"), "No enviar a Gmail, Hotmail y similares",
+               "bool", default=False, help="Desmarcado, solo se avisan como «gratuito»."),
+        ]),
+        ("Secuencia", "Cuándo tocan los seguimientos. Las fechas se calculan al enviar el email 1.", [
+            _f("days", "outreach", ("sequence", "days"), "Días desde el email 1", "days", default=[0, 4, 11],
+               help="Uno por email, empezando por 0. Ejemplo: 0, 4, 11."),
+            _f("weekdays", "outreach", ("sequence", "send_weekdays"), "Días buenos para enviar", "weekdays",
+               default=[1, 2, 3], help="Un seguimiento que cae otro día pasa al siguiente día bueno."),
+            _f("window", "outreach", ("sequence", "send_window"), "Franja de envío", "window", default=["09:00", "13:00"],
+               help="Hora de Ibiza. Fuera de ella la bandeja avisa, no bloquea."),
+        ]),
+        ("Respuestas", "", [
+            _f("sla", "outreach", ("replies", "answer_within_hours"), "Avisar si una respuesta lleva sin contestar",
+               lo=1, hi=168, default=4, unit="h"),
+            _f("not_now", "outreach", ("replies", "not_now_days"), "«Ahora no» sin fecha: recordar a los", lo=1, hi=730,
+               default=90, unit="días"),
+            _f("ooo", "outreach", ("replies", "out_of_office_days"), "Respuesta de ausencia: aplazar seguimientos",
+               lo=1, hi=60, default=7, unit="días"),
+        ]),
+    ],
+    "firma": [
+        ("Firma completa", "Va en el email 1 y, si la eliges, en los mensajes libres.", [
+            _f("sig", "outreach", ("sender", "signature"), "Texto", "textarea", empty=True,
+               help="La ven quienes no muestran HTML. Vacío con HTML: se saca del HTML."),
+            _f("sig_html", "outreach", ("sender", "signature_html"), "HTML (opcional)", "html", empty=True,
+               help="Pega el HTML de tu firma. Se quitan scripts, formularios y eventos. Las imágenes tienen que estar "
+                    "en una URL pública (https); Gmail y Outlook pueden ocultarlas hasta que el destinatario las "
+                    "permita. Vacío = el email sale solo en texto plano, que es lo que mejor entrega en frío."),
+        ]),
+        ("Firma corta", "Va en los seguimientos (emails 2 y 3, mismo hilo).", [
+            _f("short", "outreach", ("sender", "short_signature"), "Texto", "textarea", empty=True),
+            _f("short_html", "outreach", ("sender", "short_signature_html"), "HTML (opcional)", "html", empty=True),
+        ]),
+        ("Pie legal", "Va en todo email comercial: quién escribe, de dónde sale la dirección y cómo darse de baja "
+                      "(LSSI art. 20-21 y RGPD art. 14).", [
+            _f("name", "outreach", ("sender", "name"), "Tu nombre", "text",
+               help="Se usa como firma si las dos de arriba están vacías."),
+            _f("footer", "outreach", ("sender", "footer"), "Pie", "footer",
+               help="{source} se cambia por «vuestra web», «vuestra ficha de Google»... según dónde salió el email."),
+        ]),
+    ],
+}
+
+
+def fields(section: str) -> list[Field]:
+    return [f for _, _, group in GROUPS.get(section, []) for f in group]
+
+
+# --- lectura y escritura conservando comentarios -----------------------------------------
+
+def _rt() -> YAML:
+    y = YAML()
+    y.preserve_quotes = True
+    y.width = 4096
+    y.indent(mapping=2, sequence=4, offset=2)
+    return y
+
+
+def get(data, path: tuple, default=None):
+    node = data
+    for key in path:
+        if not isinstance(node, dict) or key not in node:
+            return default
+        node = node[key]
+    return node
+
+
+def _plain(value):
+    """Valor de ruamel como tipos de Python, para comparar."""
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    if isinstance(value, ScalarString):
+        return str(value)
+    return value
+
+
+def _is_flow(node) -> bool:
+    try:
+        return bool(node.fa.flow_style())
+    except AttributeError:
+        return False
+
+
+def _tail_slot(node):
+    """(contenedor, clave, posición) donde ruamel guarda los comentarios que siguen al último elemento."""
+    while True:
+        if isinstance(node, CommentedMap) and len(node):
+            key, pos = list(node)[-1], 2
+        elif isinstance(node, CommentedSeq) and len(node):
+            key, pos = len(node) - 1, 0
+        else:
+            return None
+        child = node[key]
+        slot = node.ca.items.get(key)
+        empty = slot is None or len(slot) <= pos or slot[pos] is None
+        if empty and isinstance(child, (CommentedMap, CommentedSeq)) and len(child) and not _is_flow(child):
+            node = child
+            continue
+        return node, key, pos
+
+
+def _detach_tail(node):
+    """Quita y devuelve el bloque de comentarios que va detrás del último elemento (no el de fin de línea)."""
+    found = _tail_slot(node)
+    if not found:
+        return None
+    parent, key, pos = found
+    slot = parent.ca.items.get(key)
+    token = slot[pos] if slot and len(slot) > pos else None
+    if token is None:
+        return None
+    value = token.value
+    if value.startswith("\n"):
+        slot[pos] = None
+        return token
+    eol, _, rest = value.partition("\n")
+    if not rest.strip():
+        return None
+    tail = copy.copy(token)
+    tail.value = "\n" + rest
+    token.value = eol + "\n"
+    return tail
+
+
+def _attach_tail(node, token) -> None:
+    if token is None:
+        return
+    found = _tail_slot(node)
+    if not found:
+        return
+    parent, key, pos = found
+    slot = parent.ca.items.setdefault(key, [None, None, None, None])
+    while len(slot) <= pos:
+        slot.append(None)
+    if slot[pos] is None:
+        slot[pos] = token
+    else:
+        slot[pos].value = slot[pos].value.rstrip("\n") + "\n" + token.value[1:]
+
+
+def _scalar(text: str, like=None):
+    """Un texto con el estilo de `like` y entre comillas si PyYAML lo leería como otra cosa
+    (09:30 sería un número sexagesimal; yes, un booleano)."""
+    if isinstance(like, (DoubleQuotedScalarString, SingleQuotedScalarString)):
+        return type(like)(text)
+    try:
+        same = yaml.safe_load(text) == text
+    except yaml.YAMLError:
+        same = False
+    return text if same and text else DoubleQuotedScalarString(text)
+
+
+def _styled(old, new):
+    """Mismo estilo que el valor anterior: comillas, bloque | o lista en una línea."""
+    if isinstance(new, str):
+        if "\n" in new:
+            return LiteralScalarString(new.rstrip("\n") + "\n")
+        if isinstance(old, LiteralScalarString) and new:
+            return LiteralScalarString(new + "\n")
+        return _scalar(new, old)
+    if isinstance(new, list):
+        like = next((v for v in old or [] if isinstance(v, ScalarString)), None)
+        seq = CommentedSeq([_scalar(v, like) if isinstance(v, str) else v for v in new])
+        if old is None or _is_flow(old):
+            seq.fa.set_flow_style()
+        return seq
+    if isinstance(new, dict):
+        mapping = CommentedMap(new)
+        if old is not None and _is_flow(old):
+            mapping.fa.set_flow_style()
+        return mapping
+    return new
+
+
+def _replace_seq(seq: CommentedSeq, new: list) -> None:
+    """Cambia los elementos de una lista sin perder sus comentarios."""
+    like = next((v for v in seq if isinstance(v, ScalarString)), None)
+    styled = [_scalar(v, like) if isinstance(v, str) else v for v in new]
+    tail = _detach_tail(seq)
+    for i in reversed(range(len(seq))):
+        if _plain(seq[i]) not in new:
+            del seq[i]
+    current = [_plain(v) for v in seq]
+    if current + [v for v in new if v not in current] != list(new):  # cambia el orden: se reescribe
+        seq.clear()
+        seq.extend(styled)
+    else:
+        for item, value in zip(new, styled):
+            if item not in current:
+                seq.append(value)
+    _attach_tail(seq, tail)
+
+
+def append_key(mapping: CommentedMap, key, value) -> None:
+    tail = _detach_tail(mapping)
+    mapping[key] = value
+    _attach_tail(mapping, tail)
+
+
+def delete_key(mapping: CommentedMap, key) -> None:
+    last = list(mapping)[-1] == key
+    tail = _detach_tail(mapping) if last else None
+    del mapping[key]
+    _attach_tail(mapping, tail)
+
+
+def set_value(data: CommentedMap, path: tuple, value) -> bool:
+    """Pone un valor si ha cambiado. Devuelve True si cambia algo."""
+    node = data
+    for key in path[:-1]:
+        if key not in node or not isinstance(node[key], dict):
+            append_key(node, key, CommentedMap())
+        node = node[key]
+    key = path[-1]
+    old = node.get(key) if key in node else None
+    if key in node and _plain(old) == value:
+        return False
+    if isinstance(old, CommentedSeq) and isinstance(value, list):
+        _replace_seq(old, value)
+    elif isinstance(old, CommentedMap) and isinstance(value, dict):
+        for k in [k for k in old if k not in value]:
+            delete_key(old, k)
+        for k, v in value.items():
+            set_value(old, (k,), v)
+    elif key in node:
+        node[key] = _styled(old, value)
+    else:
+        append_key(node, key, _styled(None, value))
+    return True
+
+
+FLOW_LINE = re.compile(r"^(\s*[\w-]+: \[)([^\]#\"']*)\](\s*(?:#.*)?)$")
+
+
+def _wrap(text: str) -> str:
+    """Parte las listas en una línea que pasan de WIDTH, alineadas tras el corchete (como estaban)."""
+    out = []
+    for line in text.split("\n"):
+        found = FLOW_LINE.match(line)
+        if len(line) <= WIDTH or not found:
+            out.append(line)
+            continue
+        head, items, rest = found.group(1), [i.strip() for i in found.group(2).split(",")], found.group(3)
+        pad = " " * len(head)
+        current = head
+        for i, item in enumerate(items):
+            piece = item + ("," if i < len(items) - 1 else "]")
+            fresh = current in (head, pad)
+            if not fresh and len(current) + 1 + len(piece) > WIDTH:
+                out.append(current)
+                current = pad + piece
+            else:
+                current += ("" if fresh else " ") + piece
+        out.append(current + rest)
+    return "\n".join(out)
+
+
+class Store:
+    """Los dos archivos que se editan desde la bandeja."""
+
+    def __init__(self, ibiza: Path | None = None, outreach: Path | None = None):
+        self.paths = {"ibiza": Path(ibiza or common.CONFIG / "ibiza.yaml"),
+                      "outreach": Path(outreach or common.CONFIG / "outreach.yaml")}
+
+    def shown(self, name: str) -> str:
+        try:
+            return self.paths[name].resolve().relative_to(common.ROOT.resolve()).as_posix()
+        except ValueError:
+            return str(self.paths[name])
+
+    def plain(self, name: str) -> dict:
+        return yaml.safe_load(self.paths[name].read_text(encoding="utf-8")) or {}
+
+    def load(self, name: str) -> CommentedMap:
+        return _rt().load(self.paths[name].read_text(encoding="utf-8")) or CommentedMap()
+
+    def save(self, name: str, data: CommentedMap) -> None:
+        buffer = io.StringIO()
+        _rt().dump(data, buffer)
+        text = _wrap(buffer.getvalue())
+        try:
+            yaml.safe_load(text)
+        except yaml.YAMLError as exc:  # nunca se deja un archivo que el bot no pueda leer
+            raise SettingsError(f"No se ha guardado: el resultado no sería un YAML válido ({exc}).") from exc
+        path = self.paths[name]
+        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+
+    # --- valores para el formulario ---------------------------------------------------
+
+    def values(self, section: str) -> dict:
+        plain = {name: self.plain(name) for name in self.paths}
+        out = {}
+        for f in fields(section):
+            value = get(plain[f.file], f.path, f.default)
+            out[f.name] = "" if value is None else value
+        return out
+
+    # --- guardar ----------------------------------------------------------------------
+
+    def apply(self, section: str, form) -> tuple[list[str], dict[str, str], list[str]]:
+        """(etiquetas cambiadas, errores por campo, avisos). Con errores no se escribe nada."""
+        if section == "sectores":
+            return self.apply_sectors(form)
+        values, errors, warnings = {}, {}, []
+        for f in fields(section):
+            try:
+                values[f.name], notes = parse(f, form)
+                warnings += notes
+            except SettingsError as exc:
+                errors[f.name] = str(exc)
+        if section == "lotes":
+            if "hot" in values and "warm" in values and values["warm"] >= values["hot"]:
+                errors["warm"] = "Tiene que quedar por debajo de «caliente»."
+            zones, zone_errors = self._zones(form)
+            errors.update(zone_errors)
+        if section == "envio" and "first" in values and "total" in values and values["first"] > values["total"]:
+            errors["first"] = "No puede pasar del total diario."
+        if section == "firma":
+            for text, html in (("sig", "sig_html"), ("short", "short_html")):
+                if not values.get(text) and not values.get(html) and not values.get("name"):
+                    errors[text] = "Pon una firma o tu nombre."
+        if errors:
+            return [], errors, warnings
+        docs = {name: self.load(name) for name in self.paths}
+        changed = {name: [] for name in self.paths}
+        for f in fields(section):
+            if set_value(docs[f.file], f.path, values[f.name]):
+                changed[f.file].append(f.label)
+        if section == "lotes" and zones is not None and self._set_zones(docs["ibiza"], zones):
+            changed["ibiza"].append("Zonas")
+        for name, labels in changed.items():
+            if labels:
+                self.save(name, docs[name])
+        return [label for labels in changed.values() for label in labels], {}, warnings
+
+    # --- zonas ------------------------------------------------------------------------
+
+    def zones(self) -> list[tuple[str, str]]:
+        return [(str(k), str(v)) for k, v in (self.plain("ibiza").get("zones") or {}).items()]
+
+    def _zones(self, form) -> tuple[dict | None, dict]:
+        if "zone-count" not in form:
+            return None, {}
+        errors, zones = {}, {}
+        for i in range(int(form.get("zone-count") or 0)):
+            key = form.get(f"zone-{i}-key", "")
+            if form.get(f"zone-{i}-drop"):
+                continue
+            coords = form.get(f"zone-{i}-coords", "").strip()
+            if not _coords_ok(coords):
+                errors[f"zone-{i}"] = "Formato «latitud,longitud,radio_km», p. ej. 38.98,1.43,24."
+            zones[key] = coords
+        name, coords = form.get("zone-new-name", "").strip(), form.get("zone-new-coords", "").strip()
+        if name or coords:
+            if not ZONE_NAME.fullmatch(name):
+                errors["zone-new"] = "Pon un nombre de zona (letras, de 2 a 40)."
+            elif name in zones:
+                errors["zone-new"] = "Ya hay una zona con ese nombre."
+            elif not _coords_ok(coords):
+                errors["zone-new"] = "Formato «latitud,longitud,radio_km», p. ej. 38.91,1.43,8."
+            else:
+                zones[name] = coords
+        if not zones:
+            errors["zone-new"] = "Tiene que quedar al menos una zona."
+        return zones, errors
+
+    def _set_zones(self, doc: CommentedMap, zones: dict) -> bool:
+        current = doc.get("zones")
+        if not isinstance(current, CommentedMap):
+            doc["zones"] = current = CommentedMap()
+        changed = False
+        for key in [k for k in current if k not in zones]:
+            delete_key(current, key)
+            changed = True
+        for key, coords in zones.items():
+            if key in current:
+                if str(current[key]) != coords:
+                    current[key] = _scalar(coords, current[key])
+                    changed = True
+            else:
+                append_key(current, key, DoubleQuotedScalarString(coords))
+                changed = True
+        return changed
+
+    # --- sectores ---------------------------------------------------------------------
+
+    def sectors(self) -> dict:
+        plain = self.plain("ibiza")
+        return {"sectors": plain.get("sectors") or {}, "tiers": plain.get("tiers") or {"A": 35, "B": 24, "C": 12},
+                "exclude": plain.get("exclude_categories") or [], "competitors": plain.get("competitor_categories") or []}
+
+    def apply_sectors(self, form) -> tuple[list[str], dict[str, str], list[str]]:
+        errors, warnings = {}, []
+        current = self.sectors()
+        tiers = {}
+        for tier in TIERS:
+            try:
+                tiers[tier] = _int(form.get(f"tier-{tier}", ""), 0, 35)
+            except SettingsError as exc:
+                errors[f"tier-{tier}"] = str(exc)
+        sectors, dropped = {}, []
+        for key in current["sectors"]:
+            if form.get(f"s-{key}-drop"):
+                dropped.append(key)
+                continue
+            sector, problems = _sector(form, f"s-{key}")
+            sectors[key] = sector
+            errors.update({f"s-{key}-{k}": v for k, v in problems.items()})
+        new_key = form.get("s-new-key", "").strip().lower()
+        if new_key or form.get("s-new-label", "").strip():
+            if not SECTOR_KEY.fullmatch(new_key):
+                errors["s-new-key"] = "Clave en minúsculas, sin espacios ni tildes (p. ej. gimnasios)."
+            elif new_key in current["sectors"]:
+                errors["s-new-key"] = "Ya existe un sector con esa clave."
+            sector, problems = _sector(form, "s-new")
+            errors.update({f"s-new-{k}": v for k, v in problems.items()})
+            if new_key and "s-new-key" not in errors:
+                sectors[new_key] = sector
+        if not sectors:
+            errors["s-new-key"] = "Tiene que quedar al menos un sector."
+        lists = {}
+        for name, path in (("exclude", "exclude_categories"), ("competitors", "competitor_categories")):
+            try:
+                lists[path] = _lines(form.get(name, ""), CATEGORY_PATTERN, "categoría")
+            except SettingsError as exc:
+                errors[name] = str(exc)
+        if errors:
+            return [], errors, warnings
+        doc = self.load("ibiza")
+        changed = []
+        if set_value(doc, ("tiers",), tiers):
+            changed.append("Puntos por nivel")
+        node = doc.get("sectors")
+        for key in dropped:
+            delete_key(node, key)
+            changed.append(f"Sector {key} quitado")
+        for key, sector in sectors.items():
+            if key not in node:
+                fresh = CommentedMap()
+                for k in ("label", "tier", "categories", "offer", "reviews_full", "pitch"):
+                    fresh[k] = _styled(None, sector[k])
+                append_key(node, key, fresh)
+                changed.append(f"Sector {key} añadido")
+                continue
+            touched = [k for k, v in sector.items() if set_value(node[key], (k,), v)]
+            if touched:
+                changed.append(f"Sector {node[key].get('label') or key}")
+        for path, items in lists.items():
+            if set_value(doc, (path,), items):
+                changed.append("Categorías excluidas" if path == "exclude_categories" else "Categorías de competencia")
+        if changed:
+            self.save("ibiza", doc)
+        return changed, {}, warnings
+
+
+def _sector(form, prefix: str) -> tuple[dict, dict]:
+    problems = {}
+    label = form.get(f"{prefix}-label", "").strip()
+    if not 2 <= len(label) <= 80:
+        problems["label"] = "Pon un nombre (de 2 a 80 caracteres)."
+    tier = form.get(f"{prefix}-tier", "")
+    if tier not in TIERS:
+        problems["tier"] = "Nivel A, B o C."
+    try:
+        categories = _lines(form.get(f"{prefix}-categories", ""), CATEGORY, "categoría")
+        if not categories:
+            problems["categories"] = "Pon al menos una categoría de Google."
+        elif len(categories) > 10:
+            problems["categories"] = f"Máximo 10 por sector (hay {len(categories)}): DataForSEO no admite más por búsqueda."
+    except SettingsError as exc:
+        problems["categories"], categories = str(exc), []
+    offer = form.get(f"{prefix}-offer", "web,software")
+    if offer not in OFFERS:
+        problems["offer"] = "Elige qué le venderías."
+    try:
+        reviews = _int(form.get(f"{prefix}-reviews_full", ""), 1, 5000)
+    except SettingsError as exc:
+        problems["reviews_full"], reviews = str(exc), 0
+    pitch = " ".join(form.get(f"{prefix}-pitch", "").split())
+    if len(pitch) > 300:
+        problems["pitch"] = "Máximo 300 caracteres."
+    return {"label": label, "tier": tier, "categories": categories, "offer": offer.split(","),
+            "reviews_full": reviews, "pitch": pitch}, problems
+
+
+# --- validación de cada tipo de campo ----------------------------------------------------
+
+def _int(raw: str, lo: float | None, hi: float | None) -> int:
+    try:
+        value = int(str(raw).strip())
+    except ValueError:
+        raise SettingsError("Tiene que ser un número entero.") from None
+    if lo is not None and value < lo:
+        raise SettingsError(f"Como mínimo {lo:g}." if hi is None else f"Entre {lo:g} y {hi:g}.")
+    if hi is not None and value > hi:
+        raise SettingsError(f"Como máximo {hi:g}." if lo is None else f"Entre {lo:g} y {hi:g}.")
+    return value
+
+
+def _coords_ok(raw: str) -> bool:
+    found = COORDS.fullmatch(raw)
+    if not found:
+        return False
+    lat, lng, radius = (float(v) for v in found.groups())
+    return -90 <= lat <= 90 and -180 <= lng <= 180 and 0 < radius <= 100
+
+
+def _lines(raw: str, pattern: re.Pattern, what: str) -> list[str]:
+    items = []
+    for item in re.split(r"[\s,]+", raw.strip().lower()):
+        if not item:
+            continue
+        if not pattern.fullmatch(item):
+            raise SettingsError(f"«{item}» no parece una {what} de Google (minúsculas y guiones bajos, como dental_clinic).")
+        if item not in items:
+            items.append(item)
+    return items
+
+
+def _model(raw: str, field: Field) -> str:
+    value = raw.strip()
+    if not value:
+        if field.empty:
+            return ""
+        raise SettingsError("Pon un modelo.")
+    head, sep, name = value.partition("/")
+    if sep and head.lower() not in PROVIDERS:
+        raise SettingsError(f"Proveedor «{head}» desconocido: usa {', '.join(field.providers)}.")
+    provider = head.lower() if sep else "claude-cli"
+    if provider not in field.providers:
+        raise SettingsError(f"Aquí solo vale {' o '.join(field.providers)}.")
+    if not MODEL_NAME.fullmatch(name if sep else value):
+        raise SettingsError("El nombre del modelo solo lleva letras, números, puntos y guiones.")
+    return f"{provider}/{name}" if sep else value
+
+
+def parse(field: Field, form) -> tuple[object, list[str]]:
+    """Valor validado de un campo y avisos que no impiden guardar."""
+    raw = form.get(field.name, "")
+    kind = field.kind
+    if kind == "bool":
+        return field.name in form, []
+    if kind == "int":
+        return _int(raw, field.lo, field.hi), []
+    if kind == "float":
+        try:
+            value = float(str(raw).strip().replace(",", "."))
+        except ValueError:
+            raise SettingsError("Tiene que ser un número.") from None
+        if (field.lo is not None and value < field.lo) or (field.hi is not None and value > field.hi):
+            raise SettingsError(f"Entre {field.lo:g} y {field.hi:g}.")
+        return (int(value) if value.is_integer() else value), []
+    if kind == "text":
+        value = " ".join(raw.split())
+        if not value and not field.empty:
+            raise SettingsError("No puede quedar vacío.")
+        if len(value) > 200:
+            raise SettingsError("Máximo 200 caracteres.")
+        return value, []
+    if kind == "textarea":
+        value = "\n".join(line.rstrip() for line in raw.replace("\r\n", "\n").strip().split("\n"))
+        if len(value) > 2000:
+            raise SettingsError("Máximo 2000 caracteres.")
+        if not value and not field.empty:
+            raise SettingsError("No puede quedar vacío.")
+        return value, []
+    if kind == "html":
+        value = raw.replace("\r\n", "\n").strip()
+        if len(value) > 30000:
+            raise SettingsError("Máximo 30 000 caracteres. Quita las imágenes incrustadas (base64) y enlázalas.")
+        clean, notes = sequence.clean_html(value)
+        return clean, [f"{field.label} de la firma: {note}" for note in notes]
+    if kind == "footer":
+        value = " ".join(raw.split())
+        if not value:
+            raise SettingsError("El pie es obligatorio en el email comercial: quién escribe y cómo darse de baja.")
+        try:
+            value.format(source="vuestra web")
+        except (KeyError, IndexError, ValueError):
+            raise SettingsError("Solo admite {source} entre llaves.") from None
+        notes = [] if re.search(r"\bbaja\b", value, re.I) else [
+            "El pie no dice cómo darse de baja (p. ej. «contestad «baja»»): la LSSI lo exige."]
+        return value, notes
+    if kind == "model":
+        return _model(raw, field), []
+    if kind == "choice":
+        allowed = [c[0] if isinstance(c, tuple) else c for c in field.choices]
+        if raw not in allowed:
+            raise SettingsError("Elige una de las opciones.")
+        return raw, []
+    if kind == "days":
+        try:
+            days = [int(v) for v in re.split(r"[\s,;]+", raw.strip()) if v]
+        except ValueError:
+            raise SettingsError("Números separados por comas, p. ej. 0, 4, 11.") from None
+        if not days or days[0] != 0:
+            raise SettingsError("El primero es el email 1: día 0.")
+        if len(days) > 3:
+            raise SettingsError("Máximo 3 emails por secuencia (LSSI).")
+        if any(b <= a for a, b in zip(days, days[1:])) or days[-1] > 90:
+            raise SettingsError("De menor a mayor, sin repetir y hasta 90 días.")
+        return days, []
+    if kind == "weekdays":
+        try:
+            chosen = sorted({int(v) for v in form.getlist(field.name)})
+        except ValueError:
+            raise SettingsError("Día no válido.") from None
+        if not chosen or chosen[0] < 0 or chosen[-1] > 6:
+            raise SettingsError("Elige al menos un día.")
+        return chosen, []
+    if kind == "window":
+        start, end = form.get(f"{field.name}-start", ""), form.get(f"{field.name}-end", "")
+        if not (TIME.fullmatch(start) and TIME.fullmatch(end)):
+            raise SettingsError("Horas en formato HH:MM.")
+        if start >= end:
+            raise SettingsError("La hora de inicio va antes que la de fin.")
+        return [start, end], []
+    raise SettingsError(f"Tipo de campo desconocido: {kind}")

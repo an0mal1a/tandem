@@ -66,10 +66,10 @@ class Outbox:
     def __init__(self):
         self.sent = []
 
-    def __call__(self, to, subject, body, in_reply_to, references):
+    def __call__(self, to, subject, body, in_reply_to, references, html=""):
         mid = f"<m{len(self.sent) + 1}@impablo.dev>"
         self.sent.append({"to": to, "subject": subject, "body": body, "in_reply_to": in_reply_to,
-                          "references": references, "id": mid})
+                          "references": references, "html": html, "id": mid})
         return mid, "hola@impablo.dev"
 
 

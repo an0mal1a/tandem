@@ -41,6 +41,11 @@
       <button class="btn primary">{{ ui.icon('play') }}Analizar a fondo</button>
     </form>
     {% endif %}
+    {% if not thread %}
+    <p class="panel-alt"><a href="{{ url_for('lead', lead_id=card.id) }}#secuencia">{{ ui.icon('pencil') }}Preparar el email sin análisis</a></p>
+    {% elif thread.status != 'draft' %}
+    <p class="panel-alt"><a href="{{ url_for('lead', lead_id=card.id) }}#escribir">{{ ui.icon('pencil') }}Escribirle un mensaje</a></p>
+    {% endif %}
     <form method="post" action="{{ url_for('decision', lead_id=card.id) }}" class="decision">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="next" value="{{ here }}">

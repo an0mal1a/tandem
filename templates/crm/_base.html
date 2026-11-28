@@ -4,7 +4,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}{{ sheets[sheet] }}{% endblock %} · Prospección Ibiza</title>
+  <title>{% block title %}{{ sheets[sheet] }}{% endblock %} · Tándem</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="icon" href="{{ url_for('static', filename='favicon.png') }}" type="image/png" sizes="177x177">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='favicon.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='crm.css') }}">
 </head>
 <body>
@@ -13,8 +16,8 @@
   <div class="app">
     <aside class="rail">
       <a class="brand" href="{{ url_for('hoy') }}">
-        <span class="brand-mark">{{ ui.icon('mark') }}</span>
-        <span class="brand-name">Prospección<small>Ibiza · bandeja local</small></span>
+        <svg class="brand-glyph" aria-hidden="true" focusable="false"><use href="#i-brand"/></svg>
+        <span class="brand-name">Tándem<small>Prospección · Ibiza</small></span>
       </a>
 
       <section class="quota" aria-label="Envíos de hoy">

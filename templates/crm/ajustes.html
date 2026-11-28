@@ -1,0 +1,182 @@
+{% extends "crm/_base.html" %}
+{% import "crm/_ui.html" as ui with context %}
+{% block title %}Ajustes · {{ sections[section][0] }}{% endblock %}
+{% block crumbs %}<span>Configuración</span>{{ ui.icon('chevron', 'crumb-sep') }}<a href="{{ url_for('ajustes') }}">Ajustes</a>{{ ui.icon('chevron', 'crumb-sep') }}<span class="crumb-now" aria-current="page">{{ sections[section][0] }}</span>{% endblock %}
+
+{# Un campo de Ajustes según su tipo (settings_store.Field). #}
+{% macro field(f) %}
+{% set v = values.get(f.name, '') %}
+{% set err = errors.get(f.name) %}
+<div class="set-row{% if err %} has-error{% endif %}">
+  <div class="set-label">
+    <label for="f-{{ f.name }}">{{ f.label }}</label>
+    {% if f.help %}<p class="fine" id="h-{{ f.name }}">{{ f.help }}</p>{% endif %}
+  </div>
+  <div class="set-control">
+    {% if f.kind in ['int', 'float'] %}
+    <span class="with-unit"><input id="f-{{ f.name }}" type="number" name="{{ f.name }}" value="{{ v }}"{% if f.lo is not none %} min="{{ f.lo }}"{% endif %}{% if f.hi is not none %} max="{{ f.hi }}"{% endif %}{% if f.kind == 'float' %} step="any"{% endif %} required{% if f.help %} aria-describedby="h-{{ f.name }}"{% endif %}>{% if f.unit %}<span class="unit">{{ f.unit }}</span>{% endif %}</span>
+    {% elif f.kind == 'bool' %}
+    <input id="f-{{ f.name }}" class="toggle" type="checkbox" role="switch" name="{{ f.name }}" value="1"{% if v %} checked{% endif %}{% if f.help %} aria-describedby="h-{{ f.name }}"{% endif %}>
+    {% elif f.kind == 'text' %}
+    <input id="f-{{ f.name }}" type="text" name="{{ f.name }}" value="{{ v }}" maxlength="200">
+    {% elif f.kind == 'model' %}
+    <input id="f-{{ f.name }}" type="text" name="{{ f.name }}" value="{{ v }}" list="model-options" placeholder="{{ 'vacío = desactivado o predeterminado' if f.empty else 'proveedor/modelo' }}" class="mono-input" spellcheck="false">
+    {% elif f.kind == 'choice' %}
+    <select id="f-{{ f.name }}" name="{{ f.name }}">{% for key, label in f.choices %}<option value="{{ key }}"{% if key == v %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    {% elif f.kind == 'days' %}
+    <input id="f-{{ f.name }}" type="text" name="{{ f.name }}" value="{{ v|join(', ') if v is not string else v }}" inputmode="numeric" class="mono-input">
+    {% elif f.kind == 'weekdays' %}
+    <fieldset class="weekdays"><legend class="visually-hidden">{{ f.label }}</legend>
+      {% for day in weekdays %}<label class="day"><input type="checkbox" name="{{ f.name }}" value="{{ loop.index0 }}"{% if loop.index0 in v|map('int')|list %} checked{% endif %}><span title="{{ day }}">{{ day[:1]|upper if loop.index0 != 2 else 'X' }}</span><span class="visually-hidden">{{ day }}</span></label>{% endfor %}
+    </fieldset>
+    {% elif f.kind == 'window' %}
+    <span class="window"><label class="visually-hidden" for="f-{{ f.name }}">Desde</label><input id="f-{{ f.name }}" type="time" name="{{ f.name }}-start" value="{{ v[0] if v else '' }}"><span class="muted">a</span><label class="visually-hidden" for="f-{{ f.name }}-end">Hasta</label><input id="f-{{ f.name }}-end" type="time" name="{{ f.name }}-end" value="{{ v[1] if v else '' }}"></span>
+    {% elif f.kind == 'html' %}
+    <textarea id="f-{{ f.name }}" name="{{ f.name }}" rows="7" class="mono-input" spellcheck="false" placeholder="&lt;table&gt;…&lt;/table&gt;">{{ v }}</textarea>
+    {% elif f.kind == 'footer' %}
+    <textarea id="f-{{ f.name }}" name="{{ f.name }}" rows="3">{{ v }}</textarea>
+    {% else %}
+    <textarea id="f-{{ f.name }}" name="{{ f.name }}" rows="4">{{ v }}</textarea>
+    {% endif %}
+    {% if err %}<span class="set-error">{{ ui.icon('alert') }}{{ err }}</span>{% endif %}
+  </div>
+</div>
+{% endmacro %}
+
+{% macro fv(name, default='') -%}{{ form.get(name, '') if form else default }}{%- endmacro %}
+{% macro error(name) -%}{% if errors.get(name) %}<span class="set-error">{{ ui.icon('alert') }}{{ errors[name] }}</span>{% endif %}{%- endmacro %}
+
+{% block main %}
+<header class="page-head">
+  <div>
+    <h1>Ajustes</h1>
+    <p class="sub">Se guardan en <span class="mono">{{ files.ibiza }}</span> y <span class="mono">{{ files.outreach }}</span> sin perder sus comentarios. La bandeja los usa al momento; el bot y el cron, desde su próxima ejecución.</p>
+  </div>
+</header>
+
+<nav class="set-tabs pad" aria-label="Secciones de ajustes">
+  {% for key, (title, _) in sections.items() %}<a href="{{ url_for('ajustes_seccion', section=key) }}"{% if key == section %} aria-current="page"{% endif %}>{{ title }}</a>{% endfor %}
+</nav>
+
+<form method="post" action="{{ url_for('ajustes_guardar', section=section) }}" class="settings" novalidate>
+  <input type="hidden" name="token" value="{{ token }}">
+  <p class="set-intro">{{ sections[section][1] }}</p>
+  {% if errors.get('_') %}<p class="set-error is-top">{{ ui.icon('alert') }}{{ errors['_'] }}</p>{% endif %}
+
+  {% if section == 'sectores' %}
+  <section class="set-group" aria-labelledby="g-tiers">
+    <header class="set-head"><h2 id="g-tiers">Puntos por nivel</h2><p class="fine">Lo que suma el sector en la puntuación (máximo 35). A encaja de lleno, B encaja, C solo con mucha actividad.</p></header>
+    <div class="set-row">
+      <div class="set-label"><span>Niveles</span></div>
+      <div class="set-control tier-inputs">
+        {% for tier in tiers %}<label class="with-unit"><span class="chip t-slate">{{ tier }}</span><input type="number" name="tier-{{ tier }}" min="0" max="35" value="{{ fv('tier-' ~ tier, sec.tiers.get(tier, '')) }}" aria-label="Puntos del nivel {{ tier }}"><span class="unit">/35</span></label>{% endfor %}
+        {% for tier in tiers %}{{ error('tier-' ~ tier) }}{% endfor %}
+      </div>
+    </div>
+  </section>
+
+  <section class="set-group" aria-labelledby="g-sectors">
+    <header class="set-head"><h2 id="g-sectors">Sectores</h2><p class="fine">Las categorías son las de Google en DataForSEO (snake_case), máximo 10 por sector. Al guardar se comparan con el listado guardado y se avisa de las que no existen.</p></header>
+    <div class="sectors">
+      {% for key, s in sec.sectors.items() %}
+      {% set p = 's-' ~ key %}
+      {% set bad = errors.keys()|select('startswith', p ~ '-')|list %}
+      <details class="sector"{% if bad %} open{% endif %}>
+        <summary>{{ ui.icon('chevron', 'disclosure-icon') }}<span class="sector-name">{{ s.label or key }}</span>{{ ui.chip('Nivel ' ~ s.tier, {'A': 'emerald', 'B': 'indigo'}.get(s.tier, 'slate'), False) }}<span class="fine num">{{ (s.categories or [])|length }} categorías</span><span class="mono faint">{{ key }}</span></summary>
+        <div class="sector-body">
+          <div class="sector-grid">
+            <label class="field"><span>Nombre</span><input type="text" name="{{ p }}-label" value="{{ fv(p ~ '-label', s.label) }}" maxlength="80">{{ error(p ~ '-label') }}</label>
+            <label class="field"><span>Nivel</span><select name="{{ p }}-tier">{% set t = fv(p ~ '-tier', s.tier) %}{% for tier in tiers %}<option{% if tier == t %} selected{% endif %}>{{ tier }}</option>{% endfor %}</select>{{ error(p ~ '-tier') }}</label>
+            <label class="field"><span>Le vendería</span><select name="{{ p }}-offer">{% set o = fv(p ~ '-offer', (s.offer or ['web'])|join(',')) %}{% for value, label in offers.items() %}<option value="{{ value }}"{% if value == o %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>{{ error(p ~ '-offer') }}</label>
+            <label class="field"><span>Reseñas para actividad máxima</span><input type="number" name="{{ p }}-reviews_full" min="1" max="5000" value="{{ fv(p ~ '-reviews_full', s.reviews_full or 60) }}">{{ error(p ~ '-reviews_full') }}</label>
+          </div>
+          <label class="field"><span>Categorías de Google (una por línea o separadas por comas)</span><textarea name="{{ p }}-categories" rows="3" class="mono-input" spellcheck="false">{{ fv(p ~ '-categories', (s.categories or [])|join(', ')) }}</textarea>{{ error(p ~ '-categories') }}</label>
+          <label class="field"><span>Propuesta (sale en la bandeja y se pasa al análisis)</span><textarea name="{{ p }}-pitch" rows="2">{{ fv(p ~ '-pitch', s.pitch) }}</textarea>{{ error(p ~ '-pitch') }}</label>
+          <label class="check danger-check"><input type="checkbox" name="{{ p }}-drop" value="1"{% if form and form.get(p ~ '-drop') %} checked{% endif %}>Quitar este sector al guardar</label>
+        </div>
+      </details>
+      {% endfor %}
+      {% set bad = errors.keys()|select('startswith', 's-new')|list %}
+      <details class="sector is-new"{% if bad %} open{% endif %}>
+        <summary>{{ ui.icon('chevron', 'disclosure-icon') }}<span class="sector-name">Añadir un sector</span></summary>
+        <div class="sector-body">
+          <div class="sector-grid">
+            <label class="field"><span>Clave (minúsculas, sin tildes)</span><input type="text" name="s-new-key" value="{{ fv('s-new-key') }}" placeholder="gimnasios" class="mono-input" spellcheck="false">{{ error('s-new-key') }}</label>
+            <label class="field"><span>Nombre</span><input type="text" name="s-new-label" value="{{ fv('s-new-label') }}" maxlength="80" placeholder="Gimnasios y centros deportivos">{{ error('s-new-label') }}</label>
+            <label class="field"><span>Nivel</span><select name="s-new-tier">{% set t = fv('s-new-tier', 'B') %}{% for tier in tiers %}<option{% if tier == t %} selected{% endif %}>{{ tier }}</option>{% endfor %}</select>{{ error('s-new-tier') }}</label>
+            <label class="field"><span>Le vendería</span><select name="s-new-offer">{% set o = fv('s-new-offer', 'web,software') %}{% for value, label in offers.items() %}<option value="{{ value }}"{% if value == o %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+            <label class="field"><span>Reseñas para actividad máxima</span><input type="number" name="s-new-reviews_full" min="1" max="5000" value="{{ fv('s-new-reviews_full', 40) }}">{{ error('s-new-reviews_full') }}</label>
+          </div>
+          <label class="field"><span>Categorías de Google</span><textarea name="s-new-categories" rows="3" class="mono-input" spellcheck="false" placeholder="gym, fitness_center">{{ fv('s-new-categories') }}</textarea>{{ error('s-new-categories') }}</label>
+          <label class="field"><span>Propuesta</span><textarea name="s-new-pitch" rows="2">{{ fv('s-new-pitch') }}</textarea>{{ error('s-new-pitch') }}</label>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section class="set-group" aria-labelledby="g-excl">
+    <header class="set-head"><h2 id="g-excl">Categorías que se descartan o restan</h2></header>
+    <div class="set-row{% if errors.get('exclude') %} has-error{% endif %}">
+      <div class="set-label"><label for="f-exclude">Excluidas</label><p class="fine">La ficha se descarta aunque salga en una búsqueda. Admite comodines (*_restaurant).</p></div>
+      <div class="set-control"><textarea id="f-exclude" name="exclude" rows="6" class="mono-input" spellcheck="false">{{ fv('exclude', sec.exclude|join('\n')) }}</textarea>{{ error('exclude') }}</div>
+    </div>
+    <div class="set-row{% if errors.get('competitors') %} has-error{% endif %}">
+      <div class="set-label"><label for="f-competitors">Competencia</label><p class="fine">Si sale aunque sea como categoría secundaria, resta 15 puntos y se avisa al revisor IA.</p></div>
+      <div class="set-control"><textarea id="f-competitors" name="competitors" rows="4" class="mono-input" spellcheck="false">{{ fv('competitors', sec.competitors|join('\n')) }}</textarea>{{ error('competitors') }}</div>
+    </div>
+  </section>
+
+  {% else %}
+  {% for title, help, group in groups %}
+  <section class="set-group" aria-labelledby="g-{{ loop.index }}">
+    <header class="set-head"><h2 id="g-{{ loop.index }}">{{ title }}</h2>{% if help %}<p class="fine">{{ help }}</p>{% endif %}</header>
+    {% for f in group %}{{ field(f) }}{% endfor %}
+    {% if section == 'firma' and title in ['Firma completa', 'Firma corta'] %}
+    {% set which = 'completa' if title == 'Firma completa' else 'corta' %}
+    <div class="set-row">
+      <div class="set-label"><span>Vista previa</span><p class="fine">Lo guardado, debajo de un email de ejemplo. Guarda para verla cambiar.</p></div>
+      <div class="set-control"><iframe class="mail-html" src="{{ url_for('signature_preview', cual=which) }}" sandbox title="Vista previa de la {{ title|lower }}"></iframe></div>
+    </div>
+    {% endif %}
+  </section>
+
+  {% if section == 'lotes' and loop.first %}
+  <section class="set-group" aria-labelledby="g-zones">
+    <header class="set-head"><h2 id="g-zones">Zonas de búsqueda</h2><p class="fine">«latitud,longitud,radio_km». Un radio de 24 km desde el centro cubre toda Ibiza. Cada zona multiplica las peticiones del lote.</p></header>
+    <input type="hidden" name="zone-count" value="{{ zones|length }}">
+    <table class="table flush zones">
+      <thead><tr><th scope="col">Zona</th><th scope="col">Centro y radio</th><th scope="col" class="col-drop">Quitar</th></tr></thead>
+      <tbody>
+        {% for name, coords in zones %}
+        <tr{% if errors.get('zone-' ~ loop.index0) %} class="has-error"{% endif %}>
+          <td><input type="hidden" name="zone-{{ loop.index0 }}-key" value="{{ name }}"><span class="row-name">{{ name }}</span></td>
+          <td><input type="text" name="zone-{{ loop.index0 }}-coords" value="{{ form.get('zone-' ~ loop.index0 ~ '-coords', coords) if form else coords }}" class="mono-input" aria-label="Centro y radio de {{ name }}" spellcheck="false">{{ error('zone-' ~ loop.index0) }}</td>
+          <td class="col-drop"><input type="checkbox" name="zone-{{ loop.index0 }}-drop" value="1" aria-label="Quitar {{ name }}"></td>
+        </tr>
+        {% endfor %}
+        <tr class="is-new{% if errors.get('zone-new') %} has-error{% endif %}">
+          <td><input type="text" name="zone-new-name" value="{{ fv('zone-new-name') }}" placeholder="Nueva zona" aria-label="Nombre de la nueva zona"></td>
+          <td><input type="text" name="zone-new-coords" value="{{ fv('zone-new-coords') }}" placeholder="38.91,1.43,8" class="mono-input" aria-label="Centro y radio de la nueva zona" spellcheck="false">{{ error('zone-new') }}</td>
+          <td class="col-drop"></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+  {% endfor %}
+  {% endif %}
+
+  <footer class="set-actions">
+    <span class="fine">Solo se escribe lo que cambia. Si algo no vale, no se guarda nada.</span>
+    <span class="spacer"></span>
+    <a class="btn ghost" href="{{ url_for('ajustes_seccion', section=section) }}">Descartar cambios</a>
+    <button class="btn primary">{{ ui.icon('check') }}Guardar cambios</button>
+  </footer>
+</form>
+
+<datalist id="model-options">
+  <option value="claude-cli/haiku"><option value="claude-cli/sonnet"><option value="claude-cli/opus">
+  <option value="codex-cli/gpt-6-luna"><option value="codex-cli/gpt-6.2-sol">
+  <option value="anthropic/claude-haiku-5-5"><option value="anthropic/claude-sonnet-5-5"><option value="openai/gpt-4o-mini">
+</datalist>
+{% endblock %}

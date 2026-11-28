@@ -67,15 +67,34 @@
       </header>
       <div class="card-body">
         {% if thread %}
+        {% set manual = thread.draft_file == manual_draft %}
         <dl class="facts inline">
           <div><dt>Ángulo</dt><dd>{{ angle_text(thread.angle) or '—' }}</dd></div>
-          <div><dt>Lector</dt><dd>{{ thread.reader or '—' }}</dd></div>
-          <div><dt>Archivo</dt><dd class="mono">{{ thread.draft_file or '—' }}</dd></div>
+          {% if not manual %}<div><dt>Lector</dt><dd>{{ thread.reader or '—' }}</dd></div>{% endif %}
+          <div><dt>Origen</dt><dd{% if not manual %} class="mono"{% endif %}>{{ 'Preparado en la bandeja' if manual else (thread.draft_file or '—') }}</dd></div>
           {% if thread.outcome %}<div><dt>Estado</dt><dd>{{ outcomes[thread.outcome] }}</dd></div>{% endif %}
         </dl>
-        <div class="mails">{% for msg in messages %}{% include "crm/_message.html" %}{% endfor %}</div>
+        {% if thread.status == 'draft' and manual %}
+        <div class="prep-bar">
+          <form method="post" action="{{ url_for('prepare', lead_id=card.id) }}">
+            <input type="hidden" name="token" value="{{ token }}">
+            <button class="btn sm" name="modo" value="ia">{{ ui.icon('sparkles') }}Volver a redactar con IA</button>
+          </form>
+          {% if analysis_draft %}
+          <form method="post" action="{{ url_for('import_sequence', lead_id=card.id) }}">
+            <input type="hidden" name="token" value="{{ token }}">
+            <button class="btn sm">{{ ui.icon('file') }}Usar la secuencia del análisis</button>
+          </form>
+          <span class="fine">El análisis dejó <span class="mono">{{ analysis_draft }}</span>. Cargarla sustituye este borrador.</span>
+          {% else %}
+          <span class="fine">Redactar de nuevo sustituye el texto de abajo.</span>
+          {% endif %}
+        </div>
+        {% endif %}
+        <div class="mails">{% for msg in messages if not (msg.kind == 'respuesta_manual' and msg.status in ['draft', 'failed']) %}{% include "crm/_message.html" %}{% endfor %}</div>
         {% if thread.whatsapp %}<details class="disclosure"><summary>{{ ui.icon('chevron', 'disclosure-icon') }}Versión WhatsApp</summary><pre class="mail-body">{{ thread.whatsapp }}</pre></details>{% endif %}
-        {% elif card.analysis and card.analysis.status == 'done' %}
+        {% else %}
+        {% if card.analysis and card.analysis.status == 'done' %}
         <p>El análisis terminó sin secuencia de emails{% if card.analysis.potential %} (potencial {{ card.analysis.potential }}){% endif %}. Motivo, según el análisis:</p>
         <pre class="mail-body">{{ (card.analysis.summary or '')[:1500] }}</pre>
         {% elif card.analysis and card.analysis.status == 'failed' %}
@@ -83,10 +102,36 @@
         {% elif stage in ['en_cola', 'analizando'] %}
         <p>{{ stages[stage] }}… Al terminar aparecerá aquí la secuencia lista para revisar.</p>
         {% else %}
-        <p class="muted">Todavía no hay borrador. Sale del análisis completo («Analizar a fondo»).</p>
+        <p class="muted">Todavía no hay borrador. Sale del análisis completo («Analizar a fondo») o prepáralo aquí.</p>
+        {% endif %}
+        <div class="prep">
+          <div class="prep-text">
+            <p class="prep-title">{{ ui.icon('pencil') }}Preparar el primer email sin análisis completo</p>
+            <p class="fine">{% if ai and ai.decision == 'descartar' %}El revisor IA lo descartó, pero la decisión es tuya. {% endif %}La IA lo redacta con lo que hay en esta ficha (Google, escaneo y revisor); solo señala lo comprobado. Pasa por el lint, la firma, el pie y los topes de siempre, y nada sale sin tu «Enviar».</p>
+          </div>
+          <div class="prep-actions">
+            <form method="post" action="{{ url_for('prepare', lead_id=card.id) }}">
+              <input type="hidden" name="token" value="{{ token }}">
+              <button class="btn primary" name="modo" value="ia">{{ ui.icon('sparkles') }}Redactar con IA</button>
+            </form>
+            <form method="post" action="{{ url_for('prepare', lead_id=card.id) }}">
+              <input type="hidden" name="token" value="{{ token }}">
+              <button class="btn" name="modo" value="manual">{{ ui.icon('pencil') }}Escribirlo yo</button>
+            </form>
+          </div>
+        </div>
         {% endif %}
       </div>
     </section>
+
+    {% if thread and thread.status != 'draft' %}
+    <section class="card" aria-label="Escribir un mensaje">
+      <div class="card-body composer-wrap">
+        {% set from_lead = True %}
+        {% include "crm/_composer.html" %}
+      </div>
+    </section>
+    {% endif %}
 
     {% if analysis_html %}
     <details class="card disclosure-card" id="analisis">

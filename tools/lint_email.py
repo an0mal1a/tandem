@@ -172,6 +172,38 @@ def lint_step(body: str, subjects: list[str], step: int, closing: bool, cfg: dic
     return {"errors": errors, "warnings": warnings, "hard": hard}
 
 
+def lint_free(body: str, subject: str, cold: bool) -> dict[str, list[str]]:
+    """Mensaje libre de la bandeja (fuera de la secuencia). Sin límites de palabras ni de preguntas.
+
+    A quien nunca ha contestado (`cold`) le aplican las reglas del primer contacto que bloquean:
+    nada que ofenda, nada de seguridad o temas legales. Si ya hay conversación, solo se avisa."""
+    hard: list[str] = []
+    warnings: list[str] = []
+    if not body.strip():
+        hard.append("El mensaje está vacío.")
+    marks = sorted(set(PLACEHOLDER.findall(body)))
+    if marks:
+        hard.append(f"Quedan marcadores sin rellenar: {', '.join(marks[:4])}.")
+    text = f"{subject}\n{body}"
+    found = _hits(OFFENSIVE, text)
+    if found:
+        message = f"Puede ofender: {', '.join(found)}. Describe lo que ve su cliente, sin juzgar."
+        (hard if cold else warnings).append(message)
+    found = _hits(SECURITY, text)
+    if found:
+        message = f"Habla de seguridad o de temas legales ({', '.join(found)}): eso va por /disclose, nunca en la venta."
+        (hard if cold else warnings).append(message)
+    if cold:
+        found = _hits(REPROACH + COMPETITION, body)
+        if found:
+            warnings.append(f"Suena a reproche o a comparación: {', '.join(found)}.")
+        if INVENTED_FIGURES.search(body):
+            warnings.append("Cifras de porcentajes o dinero: en frío no se pueden probar.")
+        if FAKE_THREAD.match(subject or "") and not subject.lower().startswith("re:"):
+            warnings.append("Asunto con Fwd:/Rv: falso.")
+    return {"hard": hard, "warnings": warnings}
+
+
 def lint_whatsapp(text: str, cfg: dict) -> dict[str, list[str]]:
     errors: list[str] = []
     lo, hi = _range(cfg, "whatsapp", (20, 60))

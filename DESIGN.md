@@ -337,7 +337,10 @@ Pastilla gris de 2 px de relleno con botones POST; el pulsado (`aria-pressed`) p
 - **En email:** los campos del editor van sin borde hasta el hover; el textarea enfocado muestra un borde interior de 2 px cian.
 
 ### Navigation
-- **Carril:** marca (cuadrado de 30 px con degradado cian), tarjeta «Enviados hoy» con medidor, grupos con etiqueta en mayúsculas y estado del correo al pie.
+- **Carril:** marca Tándem (el símbolo de dos piezas de `branding/`, 28×25 px, en cian vivo y acento, con «Tándem» en Inter 700 a 16 px y «Prospección · Ibiza» debajo en `muted`), tarjeta «Enviados hoy» con medidor, grupos con etiqueta en mayúsculas (Bandeja, Prospección, Configuración) y estado del correo al pie. El favicon es el mismo símbolo.
+
+### Settings
+Pestañas de sección encima de un formulario de filas a dos columnas (etiqueta y ayuda a la izquierda, 300 px; control a la derecha), agrupadas con cabecera de 13,5 px y separadas por `line-soft`. Interruptor de 34×20 px en cian, días de la semana como casillas de 32 px, sectores como acordeones con borde de 9 px (el de «Añadir» con borde discontinuo). Errores en rosa bajo el campo. Barra de acciones fija abajo, blanca translúcida. Las vistas previas HTML van en un iframe aislado (sin scripts) con borde de 9 px.
 - **Ítem:** 32 px, icono gris + texto `ink-2`; hover con velo de tinta al 4,5 %; actual en blanco con borde, sombra de contacto e icono cian.
 - **Contadores:** píldora gris; Seguimientos en ámbar, Lotes en violeta y Conversaciones en rosa macizo con texto blanco (respuestas sin leer).
 - **Miga:** gris con chevrons tenues; el nodo actual en tinta 550.
