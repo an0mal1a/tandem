@@ -21,7 +21,7 @@ import common
 import lead_score
 from crm import CRM
 from discovery import Business, words
-from llm import LLM, LLMError
+from llm import LLM, LLMError, cli_allowed
 
 LOG = logging.getLogger("prospecting")
 DECISIONS = ("analizar", "descartar", "dudoso")
@@ -250,6 +250,9 @@ def run(queue, crm: CRM, settings: dict, llm: LLM | None = None, ids: list[str] 
                 LOG.info("%s · %s (%s) · %s", result.get("name"), result["decision"], result.get("confidence"),
                          result.get("summary", "")[:140])
     auto = options.get("auto_analyze", True) if enqueue is None else enqueue
+    if auto and save and not cli_allowed():
+        LOG.info("Sin análisis completo en esta instalación (TANDEM_ALLOW_CLI=0): lo aprobado queda como «Aprobado por IA».")
+        auto = False
     if auto and save:
         room = int(options.get("max_auto_analyses_per_day") or 4) - crm.auto_jobs_today()
         for result in sorted((r for r in results if r["decision"] == "analizar"), key=lambda r: r.get("confidence") != "alta"):

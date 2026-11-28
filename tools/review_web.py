@@ -40,8 +40,10 @@ import lead_score
 import mailer
 import sequence
 import settings_store
+from autopilot import ANALYSIS_OFF_MESSAGE
 from crm import CRM, CRMError, MANUAL, OUTCOMES, STAGES, sync_mail
 from discovery import CategoryCache, load_settings, website_url
+from llm import CLI_PROVIDERS, cli_allowed
 from review_queue import DECISIONS, ReviewQueue
 
 PAGE_SIZE = 100
@@ -171,8 +173,10 @@ def role_model(role: str, default: str, fallback: str = "", effort: str = "") ->
         origin = "configuración"
         provider, model = parse_spec(default or fallback)
     chosen = os.environ.get(prefix + "EFFORT", "").strip().lower() or effort or DEFAULT_EFFORT.get(role, "")
+    cli_off = provider in CLI_PROVIDERS and not cli_allowed()
     return {"provider": provider, "model": model, "origin": origin if provider else "",
-            "valid": not provider or provider in PROVIDERS, "effort": chosen if provider == "codex-cli" else ""}
+            "valid": not provider or (provider in PROVIDERS and not cli_off), "cli_off": cli_off,
+            "effort": chosen if provider == "codex-cli" else ""}
 
 
 def analysis_file(slug: str) -> Path | None:
@@ -299,7 +303,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 "thread_labels": THREAD_LABELS, "thread_tones": THREAD_TONES, "outcome_tones": OUTCOME_TONES, "outcomes": OUTCOMES, "verdicts": VERDICTS,
                 "ai_labels": AI_LABELS, "band_labels": BAND_LABELS, "thresholds": thresholds, "mail_ready": transport is not None,
                 "test_mode": bool(mail_cfg and mail_cfg.test_to), "mail_from": mail_cfg.from_email if mail_cfg else "",
-                "signature_labels": sequence.SIGNATURE_LABELS, "manual_draft": MANUAL,
+                "signature_labels": sequence.SIGNATURE_LABELS, "manual_draft": MANUAL, "cli_allowed": cli_allowed(),
                 "fmt": fmt_time, "ago": ago, "angle_text": angle_text, "pct": lambda part, whole: max(0, min(100, round(100 * part / whole))) if whole else 0}
 
     def next_url(default: str) -> str:
@@ -560,7 +564,9 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         check_token()
         if queue.card(lead_id) is None:
             abort(404)
-        if crm.enqueue(lead_id, "manual"):
+        if not cli_allowed():
+            flash(ANALYSIS_OFF_MESSAGE)
+        elif crm.enqueue(lead_id, "manual"):
             spawn("worker")
             flash("Análisis completo en cola. Tarda unos minutos: la ficha se actualiza sola al terminar.")
         else:

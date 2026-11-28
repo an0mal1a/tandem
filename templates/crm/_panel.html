@@ -35,6 +35,8 @@
     <p>Analizado sin secuencia{% if card.analysis.potential %} (potencial {{ card.analysis.potential }}){% endif %}. El motivo está en la ficha.</p>
     {% elif review.status == 'no_website' %}
     <p>No tiene web propia que analizar a fondo. Decide con lo que hay.</p>
+    {% elif not cli_allowed %}
+    <p class="muted">Sin análisis completo en esta instalación: prepara el email sin análisis.</p>
     {% else %}
     <form method="post" action="{{ url_for('analyze', lead_id=card.id) }}">
       <input type="hidden" name="token" value="{{ token }}">

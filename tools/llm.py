@@ -18,6 +18,10 @@ visual de las capturas durante el escaneo).
 Sin variables, cada papel usa lo que diga su configuración («proveedor/modelo», p. ej.
 reviewer.model en config/ibiza.yaml). El revisor, además, reutiliza PROSPECTING_VISION_* si
 existe; si no hay nada, claude-cli.
+
+TANDEM_ALLOW_CLI=0 desactiva claude-cli y codex-cli en esa instalación (p. ej. un servidor donde
+no debe correr tu sesión de Claude Code o Codex): solo quedan las APIs y no hay análisis
+completo. Sin la variable, están permitidos.
 """
 from __future__ import annotations
 
@@ -47,6 +51,19 @@ STRIPPED_ENV = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DATAFORSEO_USERNAME", "D
 
 class LLMError(RuntimeError):
     pass
+
+
+CLI_OFF_MESSAGE = ("claude-cli y codex-cli están desactivados en esta instalación (TANDEM_ALLOW_CLI=0): "
+                   "usa anthropic/<modelo> u openai/<modelo>.")
+
+
+def cli_allowed() -> bool:
+    """Si esta instalación puede usar claude-cli y codex-cli. Por defecto, sí."""
+    return os.environ.get("TANDEM_ALLOW_CLI", "").strip().lower() not in ("0", "false", "no", "off")
+
+
+def allowed_providers(providers: tuple = PROVIDERS) -> tuple:
+    return providers if cli_allowed() else tuple(p for p in providers if p not in CLI_PROVIDERS)
 
 
 def parse_spec(spec: str) -> tuple[str, str]:
@@ -110,7 +127,9 @@ class LLM:
         prefix = f"PROSPECTING_{role}_"
         provider = (provider or "claude-cli").strip().lower()
         if provider not in PROVIDERS:
-            raise LLMError(f"{prefix}PROVIDER debe ser uno de: {', '.join(PROVIDERS)}.")
+            raise LLMError(f"{prefix}PROVIDER debe ser uno de: {', '.join(allowed_providers())}.")
+        if provider in CLI_PROVIDERS and not cli_allowed():
+            raise LLMError(CLI_OFF_MESSAGE)
         model = model or (cli_model if provider == "claude-cli" and cli_model else DEFAULT_MODELS.get(provider, ""))
         if not model and provider != "codex-cli":
             raise LLMError(f"Falta {prefix}MODEL para el proveedor {provider}.")
@@ -126,6 +145,8 @@ class LLM:
 
     def json(self, prompt: str, schema: dict, images: list[Path] | tuple = (), system: str = "") -> Answer:
         images = [Path(p) for p in images if Path(p).is_file()]
+        if self.provider in CLI_PROVIDERS and not cli_allowed():
+            raise LLMError(CLI_OFF_MESSAGE)
         if self.provider == "claude-cli":
             return self._cli(prompt, schema, images, system)
         if self.provider == "codex-cli":

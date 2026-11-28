@@ -324,6 +324,20 @@ def test_settings_roundtrip_keeps_comments_and_validates(store):
     assert yaml.safe_load(store.paths["ibiza"].read_text(encoding="utf-8"))["lot"]["limit"] == 20  # nada a medias
 
 
+def test_settings_without_cli_reject_new_cli_models_only(store, monkeypatch):
+    monkeypatch.setenv("TANDEM_ALLOW_CLI", "0")
+    # El codex-cli que ya tiene el revisor no impide guardar lo demás...
+    changed, errors, _ = store.apply("lotes", form_for(store, "lotes", lot_limit="20"))
+    assert errors == {} and changed == ["Webs a revisar por lote"]
+    # ...pero no se puede poner uno nuevo.
+    _, errors, _ = store.apply("lotes", form_for(store, "lotes", rev_model="claude-cli/haiku"))
+    assert "TANDEM_ALLOW_CLI" in errors["rev_model"]
+    _, errors, _ = store.apply("lotes", form_for(store, "lotes", an_model="claude-cli/opus"))
+    assert "TANDEM_ALLOW_CLI" in errors["an_model"]
+    changed, errors, _ = store.apply("lotes", form_for(store, "lotes", rev_model="anthropic/claude-haiku-5-5"))
+    assert errors == {} and changed == ["Modelo"]
+
+
 def test_settings_envio_and_firma(store):
     _, errors, _ = store.apply("envio", form_for(store, "envio", days="0, 3, 9", weekdays=["0", "2"],
                                                  window__start="09:30", window__end="12:00"))

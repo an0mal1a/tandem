@@ -357,6 +357,27 @@ def test_reviewer_saves_decision_and_enqueues_analysis(setup):
     assert reviewer.run(queue, manager, settings, llm) == []  # ya revisado
 
 
+def test_without_cli_nothing_is_queued_for_analysis(setup, monkeypatch):
+    queue, manager, lead = setup
+    queue.forget_analysis(lead)
+    monkeypatch.setenv("TANDEM_ALLOW_CLI", "0")
+    settings = load_settings()
+    settings["reviewer"] = {"min_score": 85, "max_per_lot": 10, "workers": 1, "auto_analyze": True,
+                            "max_auto_analyses_per_day": 4}
+    assert [r["decision"] for r in reviewer.run(queue, manager, settings, FakeLLM("analizar"))] == ["analizar"]
+    assert manager.next_job() is None
+    spawned = []
+    app = create_app(queue, settings, transport=Outbox(), outreach=OUTREACH, spawner=spawned.append)
+    client = app.test_client()
+    assert "TANDEM_ALLOW_CLI=0" in client.get(f"/lead/{lead}").data.decode()
+    assert "CLI desactivado aquí" in client.get("/lotes").data.decode()
+    with client.session_transaction() as session:
+        token = session["token"]
+    page = client.post(f"/lead/{lead}/analizar", data={"token": token}, follow_redirects=True).data.decode()
+    assert "necesita claude-cli o codex-cli" in page
+    assert manager.next_job() is None and spawned == []
+
+
 def test_reviewer_discard_does_not_enqueue(setup):
     queue, manager, lead = setup
     settings = load_settings()

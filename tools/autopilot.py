@@ -34,7 +34,7 @@ from pathlib import Path
 
 import common
 from discovery import Business
-from llm import CLI_PROVIDERS, EFFORTS, parse_spec
+from llm import CLI_PROVIDERS, EFFORTS, cli_allowed, parse_spec
 
 LOG = logging.getLogger("prospecting")
 
@@ -53,6 +53,8 @@ STRIPPED_ENV = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DATAFORSEO_USERNAME", "D
 CODEX_HOOK = 'python3 "$(git rev-parse --show-toplevel)/.claude/hooks/block_active_scanning.py"'
 CODEX_RULES = common.ROOT / ".codex" / "rules" / "passive.rules"
 CODEX_HOOKS = common.ROOT / ".codex" / "hooks.json"
+ANALYSIS_OFF_MESSAGE = ("El análisis completo necesita claude-cli o codex-cli, desactivados en esta "
+                        "instalación (TANDEM_ALLOW_CLI=0). Hazlo desde una instalación que los permita.")
 
 
 def gbp_markdown(business: Business, review: dict) -> str:
@@ -87,6 +89,8 @@ def gbp_markdown(business: Business, review: dict) -> str:
 
 def engine(settings: dict) -> tuple[str, str, str]:
     """(proveedor, modelo, razonamiento) del análisis: PROSPECTING_ANALYSIS_* o autopilot.model."""
+    if not cli_allowed():
+        raise RuntimeError(ANALYSIS_OFF_MESSAGE)
     options = settings.get("autopilot") or {}
     provider = os.environ.get("PROSPECTING_ANALYSIS_PROVIDER", "").strip().lower()
     model = os.environ.get("PROSPECTING_ANALYSIS_MODEL", "").strip()
@@ -323,6 +327,10 @@ def analyze_lead(queue, crm, lead_id: str, settings: dict, dry_run: bool = False
     review = card["review"]
     if not (review.get("website") or business.url) or review.get("status") == "no_website":
         raise ValueError("No tiene web propia que analizar: contacto directo por teléfono o WhatsApp.")
+    # Sin CLI solo se puede recoger un analysis.md que ya exista; antes de olvidar el anterior.
+    if not cli_allowed() and not (common.prospect_dir(common.slugify(review.get("website") or business.url))
+                                  / "analysis.md").is_file():
+        raise RuntimeError(ANALYSIS_OFF_MESSAGE)
     if not dry_run and card.get("analysis") and card["analysis"]["status"] != "running":
         queue.forget_analysis(lead_id)
     result = analyze_one(queue, lead_id, business, review, settings, dry_run, crm.review(lead_id), crm.best_contact(lead_id))

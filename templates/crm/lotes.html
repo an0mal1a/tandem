@@ -93,7 +93,7 @@
       {% for title, what, where, m in models %}
       <tr>
         <td class="col-name"><span class="row-name">{{ title }}</span><span class="cell-sub">{{ what }}</span></td>
-        <td>{% if m.provider %}<span class="mono">{{ m.provider }}/{{ m.model or 'predeterminado' }}</span>{% if not m.valid %} {{ ui.chip('Proveedor no válido', 'rose') }}<span class="cell-sub bad-text">Usa claude-cli, codex-cli, anthropic u openai</span>{% endif %}<span class="cell-sub">desde {{ m.origin }}</span>{% else %}{{ ui.chip('Desactivado', 'slate') }}{% endif %}</td>
+        <td>{% if m.provider %}<span class="mono">{{ m.provider }}/{{ m.model or 'predeterminado' }}</span>{% if m.cli_off %} {{ ui.chip('CLI desactivado aquí', 'rose') }}<span class="cell-sub bad-text">{% if title == 'Análisis completo' %}Sin análisis completo en esta instalación (TANDEM_ALLOW_CLI=0){% else %}Usa anthropic u openai: esta instalación no permite claude-cli ni codex-cli{% endif %}</span>{% elif not m.valid %} {{ ui.chip('Proveedor no válido', 'rose') }}<span class="cell-sub bad-text">Usa {{ 'claude-cli, codex-cli, ' if cli_allowed }}anthropic u openai</span>{% endif %}<span class="cell-sub">desde {{ m.origin }}</span>{% else %}{{ ui.chip('Desactivado', 'slate') }}{% endif %}</td>
         <td>{% if m.effort %}<span class="mono">{{ m.effort }}</span>{% else %}<span class="faint">—</span>{% endif %}</td>
         <td><span class="mono muted">{{ where }}</span></td>
       </tr>

@@ -4,7 +4,8 @@ ENV PYTHONUNBUFFERED=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     TANDEM_HOST=0.0.0.0
 
-RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates \
+# libatomic1: el Node que trae Playwright la necesita para arrancar (antes de instalar --with-deps).
+RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 

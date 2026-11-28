@@ -175,8 +175,8 @@
 </form>
 
 <datalist id="model-options">
-  <option value="claude-cli/haiku"><option value="claude-cli/sonnet"><option value="claude-cli/opus">
-  <option value="codex-cli/gpt-6-luna"><option value="codex-cli/gpt-6.2-sol">
+  {% if cli_allowed %}<option value="claude-cli/haiku"><option value="claude-cli/sonnet"><option value="claude-cli/opus">
+  <option value="codex-cli/gpt-6-luna"><option value="codex-cli/gpt-6.2-sol">{% endif %}
   <option value="anthropic/claude-haiku-5-5"><option value="anthropic/claude-sonnet-5-5"><option value="openai/gpt-4o-mini">
 </datalist>
 {% endblock %}

@@ -23,7 +23,7 @@ from ruamel.yaml.scalarstring import (DoubleQuotedScalarString, LiteralScalarStr
 
 import common
 import sequence
-from llm import CLI_PROVIDERS, EFFORTS, PROVIDERS
+from llm import CLI_PROVIDERS, EFFORTS, PROVIDERS, cli_allowed
 
 WIDTH = 104
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
@@ -41,6 +41,10 @@ TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d\Z")
 
 class SettingsError(ValueError):
     pass
+
+
+class CLIDisabled(SettingsError):
+    """Modelo claude-cli/codex-cli en una instalación con TANDEM_ALLOW_CLI=0."""
 
 
 @dataclass(frozen=True)
@@ -442,10 +446,17 @@ class Store:
         if section == "sectores":
             return self.apply_sectors(form)
         values, errors, warnings = {}, {}, []
+        current = self.values(section)
         for f in fields(section):
             try:
                 values[f.name], notes = parse(f, form)
                 warnings += notes
+            except CLIDisabled as exc:
+                # Un modelo CLI que ya estaba y no has tocado no impide guardar lo demás.
+                if form.get(f.name, "").strip() == str(current.get(f.name, "")).strip():
+                    values[f.name] = current[f.name]
+                else:
+                    errors[f.name] = str(exc)
             except SettingsError as exc:
                 errors[f.name] = str(exc)
         if section == "lotes":
@@ -667,6 +678,9 @@ def _model(raw: str, field: Field) -> str:
     if sep and head.lower() not in PROVIDERS:
         raise SettingsError(f"Proveedor «{head}» desconocido: usa {', '.join(field.providers)}.")
     provider = head.lower() if sep else "claude-cli"
+    if provider in CLI_PROVIDERS and not cli_allowed():
+        raise CLIDisabled("Esta instalación no permite claude-cli ni codex-cli (TANDEM_ALLOW_CLI=0): "
+                            "usa anthropic/<modelo> u openai/<modelo>.")
     if provider not in field.providers:
         raise SettingsError(f"Aquí solo vale {' o '.join(field.providers)}.")
     if not MODEL_NAME.fullmatch(name if sep else value):
