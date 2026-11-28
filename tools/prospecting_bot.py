@@ -475,6 +475,8 @@ def main(argv: list[str] | None = None) -> int:
     reset.add_argument("slug", help="Slug del prospecto, p. ej. apartamentosdelrey-com")
     serve = actions.add_parser("serve", help="Abre la bandeja en http://127.0.0.1:8765")
     serve.add_argument("--port", type=positive_int, default=8765, help="Puerto local")
+    serve.add_argument("--host", default=os.environ.get("TANDEM_HOST", "127.0.0.1"),
+                       help="Interfaz (0.0.0.0 en contenedor; exige TANDEM_AUTH_USER y TANDEM_AUTH_PASSWORD)")
     args = parser.parse_args(argv)
     if args.action == "serve" and args.port > 65535:
         parser.error("el puerto debe estar entre 1 y 65535")
@@ -501,7 +503,10 @@ def main(argv: list[str] | None = None) -> int:
             return reset_command(args, queue, settings)
         from review_web import create_app
 
-        create_app(queue, settings, config_path=args.config).run(host="127.0.0.1", port=args.port, debug=False, use_reloader=False)
+        if args.host not in ("127.0.0.1", "localhost") and not (
+                os.environ.get("TANDEM_AUTH_USER") and os.environ.get("TANDEM_AUTH_PASSWORD")):
+            raise RuntimeError("Para escuchar fuera de localhost define TANDEM_AUTH_USER y TANDEM_AUTH_PASSWORD.")
+        create_app(queue, settings, config_path=args.config).run(host=args.host, port=args.port, debug=False, use_reloader=False)
         return 0
     except (OSError, ValueError, RuntimeError, sqlite3.Error, MailError, LLMError) as exc:
         LOG.error("%s", exc)

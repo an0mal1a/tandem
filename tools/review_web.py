@@ -206,11 +206,29 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
     templates = Path(__file__).resolve().parent.parent / "templates"
     app = Flask(__name__, template_folder=str(templates), static_folder=str(templates / "review-static"))
     app.config.update(
-        SECRET_KEY=secrets.token_bytes(32),
+        SECRET_KEY=os.environ.get("TANDEM_SECRET_KEY") or secrets.token_bytes(32),
         SESSION_COOKIE_SAMESITE="Strict",
-        TRUSTED_HOSTS=["127.0.0.1", "localhost"],
+        TRUSTED_HOSTS=["127.0.0.1", "localhost",
+                       *[h.strip() for h in os.environ.get("TANDEM_TRUSTED_HOSTS", "").split(",") if h.strip()]],
         MAX_CONTENT_LENGTH=400_000,
     )
+    auth_user, auth_pass = os.environ.get("TANDEM_AUTH_USER", ""), os.environ.get("TANDEM_AUTH_PASSWORD", "")
+    if auth_user and auth_pass:
+        @app.before_request
+        def require_basic_auth():
+            if request.path == "/healthz":
+                return None
+            given = request.authorization
+            if (given and given.type == "basic"
+                    and secrets.compare_digest((given.username or "").encode(), auth_user.encode())
+                    and secrets.compare_digest((given.password or "").encode(), auth_pass.encode())):
+                return None
+            return make_response("Acceso restringido", 401, {"WWW-Authenticate": 'Basic realm="Tándem"'})
+
+    @app.get("/healthz")
+    def healthz():
+        return "ok"
+
     # Copias propias: «Ajustes» las recarga en su sitio tras guardar, sin tocar las del llamador.
     settings = copy.deepcopy(settings)
     crm = CRM(queue, copy.deepcopy(outreach) if outreach is not None else None, settings)

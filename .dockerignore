@@ -1,0 +1,16 @@
+.git
+.venv
+.env
+.env.local
+prospects/*
+!prospects/.gitkeep
+pipeline/index.csv
+pipeline/review/
+inbox/*
+.pytest_cache
+.ruff_cache
+.impeccable
+.swarm
+.codex
+.claude-flow
+__pycache__
