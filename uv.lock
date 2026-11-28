@@ -489,45 +489,6 @@ wheels = [
 ]
 
 [[package]]
-name = "prospecting"
-version = "0.2.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "beautifulsoup4" },
-    { name = "dnspython", version = "2.8.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "dnspython", version = "2.9.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "flask" },
-    { name = "httpx" },
-    { name = "markdown-it-py" },
-    { name = "pyyaml" },
-]
-
-[package.optional-dependencies]
-render = [
-    { name = "playwright" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "beautifulsoup4", specifier = ">=4.12" },
-    { name = "dnspython", specifier = ">=2.6" },
-    { name = "flask", specifier = ">=3.1" },
-    { name = "httpx", specifier = ">=0.27" },
-    { name = "markdown-it-py", specifier = ">=3.0" },
-    { name = "playwright", marker = "extra == 'render'", specifier = ">=1.48" },
-    { name = "pyyaml", specifier = ">=6.0" },
-]
-provides-extras = ["render"]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8.0" }]
-
-[[package]]
 name = "pygments"
 version = "2.21.0"
 source = { registry = "https://pypi.org/simple" }
@@ -660,6 +621,45 @@ sdist = { url = "https://files.pythonhosted.org/packages/82/77/d59ca6aa338bdd8d8
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f6/f7/be207468cac6ad79389f36cf1fce4f2836960df91659979ec486c727bb2e/soupsieve-4.1.3-py3-none-any.whl", hash = "sha256:7a390d1a57d1ab7bb228531e9b8a750a5ebf87db774e0ef6faeeac057d22a5bf", size = 59792, upload-time = "2026-11-20T12:58:26.459Z" },
 ]
+
+[[package]]
+name = "tandem"
+version = "0.2.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "beautifulsoup4" },
+    { name = "dnspython", version = "2.8.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "dnspython", version = "2.9.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "flask" },
+    { name = "httpx" },
+    { name = "markdown-it-py" },
+    { name = "pyyaml" },
+]
+
+[package.optional-dependencies]
+render = [
+    { name = "playwright" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "beautifulsoup4", specifier = ">=4.12" },
+    { name = "dnspython", specifier = ">=2.6" },
+    { name = "flask", specifier = ">=3.1" },
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "markdown-it-py", specifier = ">=3.0" },
+    { name = "playwright", marker = "extra == 'render'", specifier = ">=1.48" },
+    { name = "pyyaml", specifier = ">=6.0" },
+]
+provides-extras = ["render"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.0" }]
 
 [[package]]
 name = "tomli"

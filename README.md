@@ -1,4 +1,4 @@
-# Prospecting
+# Tándem
 
 Proyecto de Claude Code para prospectar empresas: le das una URL y/o su ficha de Google y
 analiza qué es la empresa, si su web necesita renovarse (diseño antiguo, tecnología obsoleta,

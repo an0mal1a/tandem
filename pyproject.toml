@@ -1,5 +1,5 @@
 [project]
-name = "prospecting"
+name = "tandem"
 version = "0.2.0"
 description = "Prospección web con Claude Code: triaje, SEO, stack, seguridad pasiva y outreach"
 requires-python = ">=3.10"

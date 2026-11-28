@@ -1,4 +1,4 @@
-# Prospecting: analista de prospección web
+# Tándem: analista de prospección web
 
 Repo de Pablo (autónomo, Ibiza) para analizar empresas a partir de una URL y/o su ficha de
 Google, valorar si merece la pena venderles una web nueva (o mejoras) y redactar el borrador
