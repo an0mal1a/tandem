@@ -1,0 +1,15 @@
+{% extends "crm/_base.html" %}
+{% import "crm/_ui.html" as ui with context %}
+{% block title %}Cola de análisis{% endblock %}
+{% block head %}{% if cli_allowed and pending and not paused_job %}<meta http-equiv="refresh" content="8">{% endif %}{% endblock %}
+{% block crumbs %}<a href="{{ url_for('lotes') }}">Lotes</a>{{ ui.icon('chevron', 'crumb-sep') }}<span class="crumb-now" aria-current="page">Cola de análisis</span>{% endblock %}
+{% block main %}
+<header class="page-head">
+  <div>
+    <h1>Progreso de análisis</h1>
+    {% if cli_allowed and pending and not paused_job %}<p class="sub">Esta vista se actualiza cada 8 segundos.</p>{% endif %}
+  </div>
+  <a class="btn" href="{{ url_for('analysis_queue') }}">{{ ui.icon('refresh') }}Actualizar</a>
+</header>
+{% include "crm/_analysis_queue.html" %}
+{% endblock %}

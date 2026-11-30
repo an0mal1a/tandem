@@ -1,0 +1,63 @@
+{% import "crm/_ui.html" as ui with context %}
+{% set labels = {'queued': 'En cola', 'running': 'Analizando', 'done': 'Listo', 'failed': 'Falló'} %}
+{% set tones = {'queued': 'slate', 'running': 'violet', 'done': 'emerald', 'failed': 'rose'} %}
+{% set running = jobs|selectattr('status', 'equalto', 'running')|list %}
+<section class="card" aria-labelledby="cola">
+  <header class="card-head">
+    <h2 id="cola">Cola de análisis completos</h2>
+    <div class="actions">
+      {% if paused_job %}{{ ui.chip('Pausada', 'amber') }}{% endif %}
+      <span class="card-meta num">{{ pending }} {{ 'pendiente' if pending == 1 else 'pendientes' }}</span>
+    </div>
+  </header>
+  {% if cli_allowed and (paused_job or pending) %}
+  <form method="post" action="{{ url_for('resume_analysis_queue') }}" class="card-body actions">
+    <input type="hidden" name="token" value="{{ token }}">
+    {% if paused_job %}
+    <input type="hidden" name="trabajo" value="{{ paused_job }}">
+    <button class="btn primary sm" name="accion" value="reintentar">Reintentar el fallido y continuar</button>
+    <button class="btn sm" name="accion" value="saltar">Saltar el fallo y continuar</button>
+    {% else %}
+    <button class="btn sm" name="accion" value="procesar">{{ ui.icon('play') }}Procesar pendientes</button>
+    {% endif %}
+  </form>
+  {% endif %}
+  {% if jobs %}
+  <div class="table-wrap analysis-queue-table">
+  <table class="table flush">
+    <thead><tr><th scope="col" class="col-name">Negocio</th><th scope="col">Estado y progreso</th><th scope="col">Origen</th><th scope="col">Encolado</th><th scope="col">Terminado</th></tr></thead>
+    <tbody>
+      {% for j in jobs %}
+      <tr>
+        <td class="col-name"><a class="row-link" href="{{ url_for('lead', lead_id=j.lead_id) }}">{{ j.name or j.lead_id }}</a></td>
+        <td class="wrap">
+          {{ ui.chip(labels[j.status], tones[j.status]) }}
+          {% if j.error %}<span class="cell-sub job-error bad-text">{{ j.error }}</span>{% endif %}
+          {% if j.status == 'running' %}<span class="cell-sub">Inicio del intento {{ fmt(j.started_at) }}</span>{% endif %}
+          {% if j.progress and j.progress.steps %}
+          {% if j.status == 'running' %}
+          <p class="job-progress">{{ j.progress.steps|join(' · ') }}</p>
+          {% else %}<details class="disclosure flat">
+            <summary>{{ ui.icon('chevron', 'disclosure-icon') }}Ver pasos guardados</summary>
+            <p class="job-progress">{{ j.progress.steps|join(' · ') }}</p>
+          </details>{% endif %}
+          {% if j.progress.updated_at %}<span class="cell-sub">Último archivo guardado {{ fmt(j.progress.updated_at) }}</span>{% endif %}
+          {% elif j.status == 'running' %}<span class="cell-sub">Preparando el análisis</span>{% endif %}
+          {% if cli_allowed and not paused_job and not running and j.status == 'failed' and j.latest %}
+          <form method="post" action="{{ url_for('resume_analysis_queue') }}" class="job-retry">
+            <input type="hidden" name="token" value="{{ token }}">
+            <input type="hidden" name="trabajo" value="{{ j.id }}">
+            <button class="btn sm" name="accion" value="reintentar">Reintentar</button>
+          </form>
+          {% endif %}
+        </td>
+        <td>{{ j.origin }}</td>
+        <td class="nowrap num muted">{{ fmt(j.created_at) }}</td>
+        <td class="nowrap num muted">{{ fmt(j.finished_at) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="card-body muted">Vacía.</p>{% endif %}
+</section>

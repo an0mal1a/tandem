@@ -40,7 +40,7 @@ import lead_score
 import mailer
 import sequence
 import settings_store
-from autopilot import ANALYSIS_OFF_MESSAGE
+from autopilot import ANALYSIS_OFF_MESSAGE, analysis_progress
 from crm import CRM, CRMError, MANUAL, OUTCOMES, STAGES, sync_mail
 from discovery import CategoryCache, load_settings, website_url
 from llm import CLI_PROVIDERS, cli_allowed
@@ -172,11 +172,30 @@ def role_model(role: str, default: str, fallback: str = "", effort: str = "") ->
     if not (provider or model):
         origin = "configuración"
         provider, model = parse_spec(default or fallback)
-    chosen = os.environ.get(prefix + "EFFORT", "").strip().lower() or effort or DEFAULT_EFFORT.get(role, "")
+        if not provider and role == "REVIEWER":
+            provider = os.environ.get("PROSPECTING_VISION_PROVIDER", "").strip().lower()
+            model = os.environ.get("PROSPECTING_VISION_MODEL", "").strip()
+            if provider or model:
+                origin = "variables de valoración visual"
+                provider = provider or ("anthropic" if os.environ.get("ANTHROPIC_API_KEY") else "openai")
+    elif not provider:
+        provider = (("anthropic" if os.environ.get("ANTHROPIC_API_KEY") else "openai")
+                    if role == "VISION" else "claude-cli")
+    effort_var = prefix + "EFFORT"
+    chosen = os.environ.get(effort_var, "").strip().lower()
+    effort_origin = effort_var
+    if not chosen:
+        chosen = effort.strip().lower() or DEFAULT_EFFORT.get(role, "")
+        if effort.strip():
+            effort_origin = "autopilot.effort"
+        else:
+            effort_origin = "Valor por defecto de Tándem" if chosen else "Valor por defecto de Codex"
     cli_off = provider in CLI_PROVIDERS and not cli_allowed()
+    providers = CLI_PROVIDERS if role == "ANALYSIS" else PROVIDERS
     return {"provider": provider, "model": model, "origin": origin if provider else "",
-            "valid": not provider or (provider in PROVIDERS and not cli_off), "cli_off": cli_off,
-            "effort": chosen if provider == "codex-cli" else ""}
+            "valid": not provider or (provider in providers and not cli_off), "cli_off": cli_off,
+            "effort": chosen if provider == "codex-cli" else "",
+            "effort_origin": effort_origin if provider == "codex-cli" else ""}
 
 
 def analysis_file(slug: str) -> Path | None:
@@ -263,7 +282,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             spawner(args)
             return
         with log_path.open("a", encoding="utf-8") as log:
-            subprocess.Popen([sys.executable, str(common.ROOT / "tools" / "prospecting_bot.py"), *args],
+            subprocess.Popen([sys.executable, str(common.ROOT / "tools" / "prospecting_bot.py"),
+                              "--data-dir", str(queue.root.resolve()), "--config", str(store.paths["ibiza"].resolve()), *args],
                              cwd=common.ROOT, env=os.environ.copy(), stdout=log, stderr=subprocess.STDOUT,
                              stdin=subprocess.DEVNULL, start_new_session=True)
 
@@ -452,10 +472,47 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
              role_model("VISION", str((settings.get("vision") or {}).get("model") or ""))),
         ]
         sectors = sorted((settings.get("sectors") or {}).items(), key=lambda item: (item[1].get("tier", "C"), item[0]))
-        return page("crm/lotes.html", "lotes", jobs=crm.jobs(), runs=crm.runs(), events=crm.events(limit=40),
+        return page("crm/lotes.html", "lotes", **analysis_queue_context(), runs=crm.runs(), events=crm.events(limit=40),
                     sync=synced_at, can_sync=bool(mail_cfg and mail_cfg.can_receive), models=models,
                     lot=settings.get("lot") or {}, zones=list(settings.get("zones") or {}), sector_list=sectors,
                     reviewer=settings.get("reviewer") or {})
+
+    def analysis_queue_context() -> dict:
+        jobs = crm.jobs()
+        for job in jobs:
+            slug = job["slug"]
+            if job["latest"] and job["status"] in ("queued", "running", "failed") and SLUG_PATTERN.fullmatch(slug or ""):
+                job["progress"] = analysis_progress(slug)
+        return {"jobs": jobs, "pending": crm.pending_jobs(), "paused_job": crm.paused_analysis()}
+
+    @app.get("/lotes/analisis")
+    def analysis_queue():
+        return page("crm/analysis_queue.html", "lotes", **analysis_queue_context())
+
+    @app.post("/lotes/analisis")
+    def resume_analysis_queue():
+        check_token()
+        action = request.form.get("accion")
+        if action not in ("procesar", "saltar", "reintentar"):
+            abort(400)
+        if not cli_allowed():
+            flash(ANALYSIS_OFF_MESSAGE)
+        elif action == "procesar" and crm.paused_analysis():
+            flash("Elige si quieres saltar o reintentar el análisis que falló.")
+        else:
+            if action != "procesar":
+                job_id = request.form.get("trabajo", type=int)
+                if job_id is None or not crm.resume_analysis_queue(job_id, retry=action == "reintentar"):
+                    flash("La cola ha cambiado. Revisa su estado antes de seguir.")
+                    return redirect(url_for("analysis_queue"), code=303)
+            if crm.pending_jobs():
+                spawn("worker", "--wait")
+                flash({"procesar": "Cola de análisis lanzada.",
+                       "saltar": "Cola reanudada. El análisis fallido queda en el historial.",
+                       "reintentar": "Cola reanudada. Se empieza por el análisis que falló."}[action])
+            elif action == "saltar":
+                flash("El análisis fallido queda en el historial.")
+        return redirect(url_for("analysis_queue"), code=303)
 
     # --- ficha -------------------------------------------------------------------
 
@@ -568,9 +625,9 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             flash(ANALYSIS_OFF_MESSAGE)
         elif crm.enqueue(lead_id, "manual"):
             spawn("worker")
-            flash("Análisis completo en cola. Tarda unos minutos: la ficha se actualiza sola al terminar.")
+            flash("Análisis completo en cola. Puedes seguir el progreso desde Lotes.")
         else:
-            flash("Ya estaba en cola o analizándose.")
+            flash("Ya estaba en cola o tiene un fallo pendiente de resolver en Lotes.")
         return redirect(url_for("lead", lead_id=lead_id), code=303)
 
     @app.post("/lead/<lead_id>/revisar")
@@ -824,8 +881,11 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 spawn(*args)
                 flash("Revisor IA lanzado" + (f": {' '.join(args[1:])}." if len(args) > 1 else " sobre lo pendiente."))
             elif kind == "cola":
-                spawn("worker")
-                flash("Procesando la cola de análisis.")
+                if not cli_allowed():
+                    flash(ANALYSIS_OFF_MESSAGE)
+                elif not crm.paused_analysis() and crm.pending_jobs():
+                    spawn("worker", "--wait")
+                return redirect(url_for("analysis_queue"), code=303)
             else:
                 abort(400)
         except CRMError as exc:

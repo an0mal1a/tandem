@@ -152,6 +152,9 @@ Para un primer lote pequeño: `run --sector agencias --sector consultoras --limi
   `autopilot.max_analyses_per_lot` (3) por ejecución del `worker`. Usa tu sesión de Claude Code
   (`claude -p`) y, si el potencial sale medio o alto, el presupuesto de DataForSEO de
   `deep_analysis` en `config/scoring.yaml`. Al terminar, la secuencia aparece en **Para enviar**.
+- En **Lotes → Ver la cola** puedes seguir los pasos guardados. Si un análisis falla, puedes
+  saltarlo y continuar con los pendientes o reintentarlo primero aprovechando los resultados
+  que ya se guardaron. El reintento cuenta en el máximo de análisis por ejecución.
 - Corre con permisos mínimos: solo escribe en `prospects/`, solo ejecuta los scripts del repo,
   puede usar DataForSEO y no tiene acceso libre a la red. Lo demás se deniega y queda anotado
   como limitación. Si quieres darle más (por ejemplo, los scripts de claude-seo), añádelo a
@@ -186,6 +189,11 @@ que está en uso y de dónde sale.
 | Análisis completo | `autopilot.model` y `autopilot.effort` en `config/ibiza.yaml` | `PROSPECTING_ANALYSIS_*` | `claude-cli`, `codex-cli` |
 | Sugerir respuesta | `writer.model` en `config/outreach.yaml` (`claude-cli/sonnet`) | `PROSPECTING_WRITER_*` | los cuatro |
 | Valoración visual | `vision.model` en `config/ibiza.yaml` (vacío: sin valoración) | `PROSPECTING_VISION_*` | los cuatro |
+
+Con `codex-cli`, `PROSPECTING_<PAPEL>_EFFORT` cambia el razonamiento del papel. Los valores
+por defecto de Tándem son `low` para Revisor IA y Valoración visual y `medium` para Sugerir
+respuesta. El Análisis completo usa `autopilot.effort`. El apartado **Modelos** de **Lotes**
+muestra el nivel y su origen.
 
 Para comparar revisores con tus propias decisiones: `prospecting_bot.py review --calibrar
 --modelo codex-cli/gpt-6-luna`.

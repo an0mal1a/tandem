@@ -13,6 +13,7 @@
       {% if ai %}{{ ui.chip('IA: ' ~ ai_labels.get(ai.decision, ai.decision), ai_tones.get(ai.decision, 'slate')) }}{% endif %}
       {% if row.competitor %}{{ ui.chip('Competencia', 'rose') }}{% endif %}
     </p>
+    {% if stage in ('en_cola', 'analizando', 'analisis_fallido') %}<p><a href="{{ url_for('analysis_queue') }}">Ver progreso y cola de análisis</a></p>{% endif %}
   </div>
   <div class="actions">
     {% if review.website %}<a class="btn" href="{{ review.website }}" target="_blank" rel="noopener noreferrer">{{ ui.icon('globe') }}Su web<span class="visually-hidden"> (se abre en otra pestaña)</span></a>{% endif %}

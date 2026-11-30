@@ -9,6 +9,7 @@
   <link rel="icon" href="{{ url_for('static', filename='favicon.png') }}" type="image/png" sizes="177x177">
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='favicon.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='crm.css') }}">
+  {% block head %}{% endblock %}
 </head>
 <body>
   {% include "crm/_icons.html" %}
@@ -54,7 +55,7 @@
           {% block crumbs %}<span class="crumb-now" aria-current="page">{{ sheets[sheet] }}</span>{% endblock %}
         </nav>
         <div class="topbar-tools">
-          {% if tabs.jobs %}<a class="live" href="{{ url_for('lotes') }}"><span class="live-dot" aria-hidden="true"></span>{{ tabs.jobs }} en análisis</a>{% endif %}
+          {% if tabs.jobs %}<a class="live" href="{{ url_for('analysis_queue') }}"><span class="live-dot" aria-hidden="true"></span>{{ tabs.jobs }} en la cola de análisis</a>{% endif %}
           <form class="search" role="search" method="get" action="{{ url_for('prospectos') }}">
             {{ ui.icon('search') }}
             <label class="visually-hidden" for="q-top">Buscar un negocio</label>

@@ -594,6 +594,10 @@ details[open] > summary .disclosure-icon { transform: rotate(90deg); }
 .launcher-title .icon { color: #7b8aa0; }
 .launcher-text { flex: 1; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
 .launcher .btn { align-self: flex-start; }
+.analysis-queue-table { overflow-x: auto; }
+.job-progress { max-width: 54ch; margin-top: 4px; font-size: 12px; color: var(--ink-2); }
+.cell-sub.job-error { max-width: 54ch; white-space: normal; overflow-wrap: anywhere; }
+.job-retry { margin-top: 6px; }
 
 /* --- proporciones sin estilos en línea: w-N reparte el ancho (flex-grow N) -------------- */
 

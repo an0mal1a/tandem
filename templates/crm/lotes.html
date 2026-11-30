@@ -2,8 +2,6 @@
 {% import "crm/_ui.html" as ui with context %}
 {% block crumbs %}<span>Prospección</span>{{ ui.icon('chevron', 'crumb-sep') }}<span class="crumb-now" aria-current="page">Lotes</span>{% endblock %}
 {% block main %}
-{% set job_labels = {'queued': 'En cola', 'running': 'Analizando', 'done': 'Listo', 'failed': 'Falló'} %}
-{% set job_tones = {'queued': 'slate', 'running': 'violet', 'done': 'emerald', 'failed': 'rose'} %}
 <header class="page-head">
   <div>
     <h1>Lotes, cola y correo</h1>
@@ -24,12 +22,11 @@
     <p class="launcher-text">Pasa el revisor a lo pendiente que llega a {{ thresholds.review }} puntos y encola lo aprobado.</p>
     <button class="btn sm" name="tipo" value="revisor">Pasar el revisor</button>
   </form>
-  <form method="post" action="{{ url_for('lanzar') }}" class="launcher">
-    <input type="hidden" name="token" value="{{ token }}">
+  <div class="launcher">
     <p class="launcher-title">{{ ui.icon('play') }}Cola de análisis</p>
-    <p class="launcher-text">Procesa los análisis completos en cola, con el tope diario de la configuración.</p>
-    <button class="btn sm" name="tipo" value="cola">Procesar la cola</button>
-  </form>
+    <p class="launcher-text">Sigue el progreso de los análisis y reanuda la cola si se detiene.</p>
+    <a class="btn sm" href="{{ url_for('analysis_queue') }}">Ver la cola</a>
+  </div>
   <form method="post" action="{{ url_for('sincronizar') }}" class="launcher">
     <input type="hidden" name="token" value="{{ token }}">
     <p class="launcher-title">{{ ui.icon('refresh') }}Leer el correo</p>
@@ -37,6 +34,8 @@
     <button class="btn sm" {% if not can_sync %}disabled{% endif %}>Leer respuestas</button>
   </form>
 </section>
+
+{% include "crm/_analysis_queue.html" %}
 
 <details class="card disclosure-card" id="a-medida">
   <summary class="card-head"><h2>{{ ui.icon('sliders') }}Lanzar a medida</h2><span class="card-meta disclosure-meta">{{ ui.icon('chevron', 'disclosure-icon') }}Solo para esta vez; lo de siempre está en Ajustes</span></summary>
@@ -93,33 +92,13 @@
       {% for title, what, where, m in models %}
       <tr>
         <td class="col-name"><span class="row-name">{{ title }}</span><span class="cell-sub">{{ what }}</span></td>
-        <td>{% if m.provider %}<span class="mono">{{ m.provider }}/{{ m.model or 'predeterminado' }}</span>{% if m.cli_off %} {{ ui.chip('CLI desactivado aquí', 'rose') }}<span class="cell-sub bad-text">{% if title == 'Análisis completo' %}Sin análisis completo en esta instalación (TANDEM_ALLOW_CLI=0){% else %}Usa anthropic u openai: esta instalación no permite claude-cli ni codex-cli{% endif %}</span>{% elif not m.valid %} {{ ui.chip('Proveedor no válido', 'rose') }}<span class="cell-sub bad-text">Usa {{ 'claude-cli, codex-cli, ' if cli_allowed }}anthropic u openai</span>{% endif %}<span class="cell-sub">desde {{ m.origin }}</span>{% else %}{{ ui.chip('Desactivado', 'slate') }}{% endif %}</td>
-        <td>{% if m.effort %}<span class="mono">{{ m.effort }}</span>{% else %}<span class="faint">—</span>{% endif %}</td>
+        <td>{% if m.provider %}<span class="mono">{{ m.provider }}/{{ m.model or 'predeterminado' }}</span>{% if m.cli_off %} {{ ui.chip('CLI desactivado aquí', 'rose') }}<span class="cell-sub bad-text">{% if title == 'Análisis completo' %}Sin análisis completo en esta instalación (TANDEM_ALLOW_CLI=0){% else %}Usa anthropic u openai: esta instalación no permite claude-cli ni codex-cli{% endif %}</span>{% elif not m.valid %} {{ ui.chip('Proveedor no válido', 'rose') }}<span class="cell-sub bad-text">{% if title == 'Análisis completo' %}Usa claude-cli o codex-cli{% else %}Usa {{ 'claude-cli, codex-cli, ' if cli_allowed }}anthropic u openai{% endif %}</span>{% endif %}<span class="cell-sub">desde {{ m.origin }}</span>{% else %}{{ ui.chip('Desactivado', 'slate') }}{% endif %}</td>
+        <td>{% if m.effort %}<span class="mono">{{ m.effort }}</span><span class="cell-sub">{{ m.effort_origin }}</span>{% elif m.effort_origin %}<span class="muted">{{ m.effort_origin }}</span>{% else %}<span class="faint">—</span>{% endif %}</td>
         <td><span class="mono muted">{{ where }}</span></td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
-</section>
-
-<section class="card" aria-labelledby="cola">
-  <header class="card-head"><h2 id="cola">Cola de análisis completos</h2><span class="card-meta num">{{ jobs|selectattr('status', 'in', ['queued', 'running'])|list|length }} pendientes</span></header>
-  {% if jobs %}
-  <table class="table flush">
-    <thead><tr><th scope="col" class="col-name">Negocio</th><th scope="col">Estado</th><th scope="col">Origen</th><th scope="col">Encolado</th><th scope="col">Terminado</th></tr></thead>
-    <tbody>
-      {% for j in jobs %}
-      <tr>
-        <td class="col-name"><a class="row-link" href="{{ url_for('lead', lead_id=j.lead_id) }}">{{ j.name }}</a>{% if j.error %}<span class="cell-sub bad-text">{{ j.error }}</span>{% endif %}</td>
-        <td>{{ ui.chip(job_labels[j.status], job_tones[j.status]) }}</td>
-        <td>{{ j.origin }}</td>
-        <td class="nowrap num muted">{{ fmt(j.created_at) }}</td>
-        <td class="nowrap num muted">{{ fmt(j.finished_at) }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}<p class="card-body muted">Vacía.</p>{% endif %}
 </section>
 
 <section class="card" aria-labelledby="lotes-bot">

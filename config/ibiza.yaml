@@ -231,7 +231,7 @@ vision:
   # Valoración visual de las capturas durante el escaneo (optativa), como «proveedor/modelo»:
   # claude-cli/haiku o codex-cli/gpt-6-luna (tu sesión, sin clave), anthropic/... u openai/...
   # (por API). Vacío = sin valoración visual. PROSPECTING_VISION_PROVIDER/MODEL mandan sobre esto.
-  model: ""
+  model: "codex-cli/gpt-6-luna"
 
 reviewer:
   # Modelo del revisor (proveedor/modelo). PROSPECTING_REVIEWER_PROVIDER/MODEL en .env manda
@@ -263,8 +263,8 @@ autopilot:
   #   comandos y skills leyéndolos, con los mismos bloqueos (.codex/rules y el hook del repo) y
   #   solo escribe en prospects/ y pipeline/. No tiene DataForSEO ni claude-seo: salta la fase 2.
   # PROSPECTING_ANALYSIS_PROVIDER/MODEL/EFFORT mandan sobre esto.
-  model: ""
-  effort: medium           # solo codex-cli: minimal|low|medium|high|xhigh
+  model: "codex-cli/gpt-6-luna"
+  effort: high             # solo codex-cli: minimal|low|medium|high|xhigh
   # Herramientas extra que el análisis puede usar sin preguntar (por ejemplo, los scripts de
   # claude-seo). Lo que no esté permitido se deniega y el análisis lo anota como limitación.
   extra_allowed_tools: []

@@ -48,9 +48,9 @@ LOG = logging.getLogger("prospecting")
 
 
 @contextmanager
-def worker_lock(root: Path):
+def worker_lock(root: Path, timeout: float = 0):
     # Una ejecución a la vez. La bandeja puede seguir escribiendo en su propia base de datos.
-    with closing(sqlite3.connect(root / "worker.sqlite3", timeout=0)) as conn:
+    with closing(sqlite3.connect(root / "worker.sqlite3", timeout=timeout)) as conn:
         try:
             conn.execute("BEGIN IMMEDIATE")
         except sqlite3.OperationalError as exc:
@@ -244,23 +244,27 @@ def work_jobs(queue: ReviewQueue, crm: CRM, settings: dict, maximum: int | None 
         try:
             result = autopilot.analyze_lead(queue, crm, job["lead_id"], settings)
         except (ValueError, RuntimeError, OSError) as exc:
-            crm.finish_job(job["id"], False, str(exc))
-            results.append({"status": "failed", "error": str(exc)})
-            continue
-        crm.finish_job(job["id"], result["status"] == "done", result.get("error", ""))
+            result = {"status": "failed", "error": str(exc)}
+        ok = result["status"] == "done"
+        crm.finish_job(job["id"], ok, result.get("error", ""))
         results.append(result)
+        if not ok:
+            LOG.warning("Cola pausada tras el trabajo %s: %s", job["id"], result.get("error", ""))
+            break
     return results
 
 
 def worker_command(args, queue: ReviewQueue, settings: dict) -> int:
     crm = CRM(queue, settings=settings)
     try:
-        with worker_lock(queue.root):
+        with worker_lock(queue.root, timeout=5 if getattr(args, "wait", False) else 0):
             results = work_jobs(queue, crm, settings, args.max)
     except RuntimeError as exc:
         LOG.info("%s Los trabajos en cola los recogerá ese proceso.", exc)
         return 0
     LOG.info("Cola: %s análisis procesados.", len(results))
+    if not results and (paused := crm.paused_analysis()):
+        LOG.info("Cola pausada en el trabajo %s. Elige cómo retomarla en Lotes.", paused)
     return 1 if any(r["status"] == "failed" for r in results) else 0
 
 
@@ -402,15 +406,21 @@ def categories_command(args, queue: ReviewQueue, settings: dict) -> int:
 def analyze_command(args, queue: ReviewQueue, settings: dict) -> int:
     crm = CRM(queue, settings=settings)
     if args.retry:
-        if not queue.forget_analysis(args.retry):
-            raise ValueError("No hay un análisis terminado para esa ficha.")
         args.lead = args.retry
+        job = crm.latest_analysis_job(args.retry)
+        card = queue.card(args.retry)
+        if (job or {}).get("status") != "failed" and (not card or (card["analysis"] or {}).get("status") != "failed"):
+            raise ValueError("No hay un análisis fallido para esa ficha.")
     if args.lead:
         if args.dry_run:
             result = autopilot.analyze_lead(queue, crm, args.lead, settings, dry_run=True)
             print(json.dumps({key: result.get(key) for key in ("slug", "prompt", "command")}, ensure_ascii=False, indent=2))
             return 0
-        crm.enqueue(args.lead, "manual")
+        if args.retry and job and job["status"] == "failed":
+            if not crm.resume_analysis_queue(job["id"], retry=True):
+                raise ValueError("No se puede reintentar esa ficha ahora. Consulta la cola en Lotes.")
+        else:
+            crm.enqueue(args.lead, "manual")
         return worker_command(argparse.Namespace(max=args.limit), queue, settings)
     with worker_lock(queue.root):
         results = autopilot.analyze_hot(queue, settings, args.limit, args.dry_run)
@@ -470,6 +480,7 @@ def main(argv: list[str] | None = None) -> int:
     actions.add_parser("rescore", help="Recalcula la puntuación por reglas de lo ya evaluado (sin red)")
     worker = actions.add_parser("worker", help="Procesa la cola de análisis completos")
     worker.add_argument("--max", type=positive_int, help="Máximo de análisis en esta ejecución")
+    worker.add_argument("--wait", action="store_true", help="Espera hasta cinco segundos al trabajador anterior")
     actions.add_parser("sync", help="Lee las respuestas del buzón (IMAP)")
     reset = actions.add_parser("reset-envio", help="Deshace un envío de prueba: la conversación vuelve a borrador")
     reset.add_argument("slug", help="Slug del prospecto, p. ej. apartamentosdelrey-com")

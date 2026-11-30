@@ -31,7 +31,7 @@ sequence:
   days: [0, 4, 11]
   # Días buenos para enviar (0 = lunes): martes a jueves. Los seguimientos caen en el primero
   # de estos días a partir de su fecha.
-  send_weekdays: [1, 2, 3]
+  send_weekdays: [0, 1, 2, 3]
   # Franja en hora de Ibiza. Fuera de ella, la bandeja avisa (no bloquea).
   send_window: ["09:00", "13:00"]
   timezone: Europe/Madrid
@@ -67,5 +67,5 @@ replies:
 #   anthropic/claude-sonnet-5-5 u openai/<modelo>  por API (necesitan su clave)
 # PROSPECTING_WRITER_PROVIDER/MODEL mandan sobre esto. Vacío: Claude Code con cli_model.
 writer:
-  model: claude-cli/sonnet
+  model: codex-cli/gpt-6.1-terra
   cli_model: sonnet

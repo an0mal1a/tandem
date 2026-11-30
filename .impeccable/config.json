@@ -16,6 +16,15 @@
         "rule": "overused-font",
         "value": "inter",
         "createdAt": "2026-11-28T16:14:24.284Z"
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "templates/review-static/crm.css"
+        ],
+        "createdAt": "2026-11-30T01:22:04.191Z",
+        "reason": "Codex: el borde neutro de 2 px de .prose blockquote marca citas; existe desde dce9bb1f y no es un acento de tarjeta."
       }
     ]
   }

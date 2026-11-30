@@ -29,10 +29,11 @@ import logging
 import os
 import shutil
 import subprocess
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import common
+import sequence
 from discovery import Business
 from llm import CLI_PROVIDERS, EFFORTS, cli_allowed, parse_spec
 
@@ -55,6 +56,82 @@ CODEX_RULES = common.ROOT / ".codex" / "rules" / "passive.rules"
 CODEX_HOOKS = common.ROOT / ".codex" / "hooks.json"
 ANALYSIS_OFF_MESSAGE = ("El análisis completo necesita claude-cli o codex-cli, desactivados en esta "
                         "instalación (TANDEM_ALLOW_CLI=0). Hazlo desde una instalación que los permita.")
+
+
+def saved_steps(slug: str) -> list[tuple[str, tuple[Path, ...]]]:
+    """Resultados en disco que pueden usarse para mostrar avance y recuperar un intento."""
+    base = common.prospect_dir(slug)
+    steps = []
+
+    def add(label: str, *paths: Path) -> None:
+        if all(path.is_file() and path.stat().st_size for path in paths):
+            steps.append((label, paths))
+
+    def read_json(relative: str) -> dict:
+        try:
+            data = json.loads((base / relative).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    try:
+        if read_json("meta.json"):
+            add("Ficha creada", base / "meta.json")
+        fetch_log = read_json("raw/fetch_log.json")
+        if fetch_log.get("fetched_at") and not fetch_log.get("error"):
+            add("Web descargada", base / "raw/fetch_log.json", base / "raw/home.html")
+        if read_json("derived/stack.json"):
+            add("Tecnología analizada", base / "derived/stack.json", base / "derived/text/home.txt")
+        if read_json("derived/triage.json"):
+            add("Puntuación técnica calculada", base / "derived/triage.json")
+        add("Ficha de Google guardada", base / "raw/gbp.md")
+        if read_json("raw/render.json"):
+            add("Capturas listas", base / "raw/render.json", base / "raw/screens/mobile-fold.png",
+                base / "raw/screens/desktop-fold.png")
+        if read_json("derived/renewal.json").get("verdict"):
+            add("Web valorada", base / "derived/renewal.json")
+        add("Informe escrito", base / "analysis.md")
+        if any(path.is_file() and path.stat().st_size for path in (base / "raw/seo").glob("*")):
+            steps.append(("Datos de SEO guardados", (base / "raw/seo",)))
+        draft = sequence.latest_draft(slug)
+        if draft:
+            add("Borrador escrito", draft)
+    except OSError:
+        # Un archivo puede cambiar mientras lo escribe el análisis.
+        pass
+    return steps
+
+
+def analysis_progress(slug: str) -> dict:
+    steps = saved_steps(slug)
+    updated_at = 0.0
+    for _, paths in steps:
+        for path in paths:
+            try:
+                updated_at = max(updated_at, path.stat().st_mtime)
+            except OSError:
+                pass
+    return {"steps": [label for label, _ in steps],
+            "updated_at": datetime.fromtimestamp(updated_at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if updated_at else None}
+
+
+def resume_instructions(slug: str) -> str:
+    steps = saved_steps(slug)
+    if not steps:
+        return ""
+    base = common.prospect_dir(slug)
+    files = "\n".join(f"- {label}: " + ", ".join(path.relative_to(base).as_posix() for path in paths)
+                      for label, paths in steps)
+    return (
+        f"\n\nReintento del análisis de {slug}. En prospects/{slug}/ quedaron estos resultados:\n{files}\n"
+        "Lee primero esos archivos. Al seguir analyze.md y sus skills, da por hechos los pasos cuyos resultados "
+        "guardados sean válidos y reutiliza las pruebas. No repitas descargas, capturas, cálculos ni peticiones "
+        "de SEO cuyos resultados ya sean suficientes. Completa solo los pasos pendientes o con resultados incompletos. "
+        "Si hay analysis.md, continúa desde el informe existente, comprueba sus secciones y no lo des por terminado "
+        "solo porque existe. Verifica la evidencia antes de finalizar. Si procede una secuencia, valida y aprovecha "
+        "el borrador que ya exista o redacta lo que falte."
+    )
 
 
 def gbp_markdown(business: Business, review: dict) -> str:
@@ -249,16 +326,19 @@ def collect(slug: str, output: dict) -> tuple[str, dict]:
     }
     if output.get("is_error"):
         result["error"] = str(output.get("result") or output.get("subtype") or "Error del análisis")[:1000]
+    elif not result["has_analysis"]:
+        result["error"] = "El proceso terminó sin guardar el informe de análisis."
     return ("done" if result["has_analysis"] and not output.get("is_error") else "failed"), result
 
 
 def analyze_one(queue, lead_id: str, business: Business, review: dict, settings: dict, dry_run: bool = False,
-                ai: dict | None = None, contact: dict | None = None) -> dict:
+                ai: dict | None = None, contact: dict | None = None, previous: dict | None = None) -> dict:
     url = review.get("website") or business.url
     slug = common.slugify(url)
     base = common.prospect_dir(slug)
     logs = queue.root / "analyses"
-    if (base / "analysis.md").is_file():
+    resume = bool(previous and previous["slug"] == slug and previous["status"] in ("failed", "running"))
+    if (base / "analysis.md").is_file() and not resume:
         status, result = collect(slug, {})
         result["summary"] = "Ya existía un análisis de este prospecto; no se ha repetido."
         if not dry_run:
@@ -271,6 +351,8 @@ def analyze_one(queue, lead_id: str, business: Business, review: dict, settings:
     provider = engine(settings)[0]
     last_message = logs / f"{lead_id}.last.md"
     cmd, text = command(settings, last_message), prompt(url, gbp, review, ai, contact, provider)
+    if resume:
+        text += resume_instructions(slug)
     if dry_run:
         return {"slug": slug, "status": "dry_run", "command": cmd, "prompt": text}
     if gbp:
@@ -282,6 +364,8 @@ def analyze_one(queue, lead_id: str, business: Business, review: dict, settings:
     timeout = int((settings.get("autopilot") or {}).get("timeout_minutes") or 30) * 60
     LOG.info("Análisis completo de %s (%s) con %s...", business.name, slug, provider)
     try:
+        if provider == "codex-cli":
+            last_message.unlink(missing_ok=True)
         done = subprocess.run(cmd, input=text, capture_output=True, text=True, cwd=common.ROOT, env=env,
                               timeout=timeout, check=False)
         (logs / f"{lead_id}.json").write_text(done.stdout, encoding="utf-8")
@@ -290,13 +374,21 @@ def analyze_one(queue, lead_id: str, business: Business, review: dict, settings:
             output = codex_output(done, last_message)
         else:
             try:
-                output = json.loads(done.stdout or "{}")
+                output = json.loads(done.stdout)
+                if not isinstance(output, dict):
+                    raise ValueError("La salida no es un objeto JSON.")
             except ValueError:
                 output = {"is_error": True, "result": (done.stderr or done.stdout or "Salida no válida")[-1000:]}
             if done.returncode and not output.get("is_error"):
                 output = {**output, "is_error": True, "result": output.get("result") or done.stderr[-1000:]}
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
+        for suffix, data in ((".json", exc.stdout), (".log", exc.stderr)):
+            if isinstance(data, bytes):
+                data = data.decode("utf-8", errors="replace")
+            (logs / f"{lead_id}{suffix}").write_text(data or "", encoding="utf-8")
         output = {"is_error": True, "result": f"El análisis superó {timeout // 60} minutos."}
+    except OSError as exc:
+        output = {"is_error": True, "result": str(exc)}
     status, result = collect(slug, output)
     queue.finish_analysis(lead_id, status, result)
     LOG.info("%s · análisis %s · potencial %s · web %s", business.name,
@@ -327,13 +419,8 @@ def analyze_lead(queue, crm, lead_id: str, settings: dict, dry_run: bool = False
     review = card["review"]
     if not (review.get("website") or business.url) or review.get("status") == "no_website":
         raise ValueError("No tiene web propia que analizar: contacto directo por teléfono o WhatsApp.")
-    # Sin CLI solo se puede recoger un analysis.md que ya exista; antes de olvidar el anterior.
-    if not cli_allowed() and not (common.prospect_dir(common.slugify(review.get("website") or business.url))
-                                  / "analysis.md").is_file():
-        raise RuntimeError(ANALYSIS_OFF_MESSAGE)
-    if not dry_run and card.get("analysis") and card["analysis"]["status"] != "running":
-        queue.forget_analysis(lead_id)
-    result = analyze_one(queue, lead_id, business, review, settings, dry_run, crm.review(lead_id), crm.best_contact(lead_id))
+    result = analyze_one(queue, lead_id, business, review, settings, dry_run, crm.review(lead_id),
+                         crm.best_contact(lead_id), previous=card["analysis"])
     if not dry_run and result["status"] == "done":
         crm.sync_draft(lead_id, result["slug"])
     return result

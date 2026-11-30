@@ -68,6 +68,8 @@ CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT);
 #   messages.html       versión HTML enviada (solo si la firma tiene HTML)
 #   messages.signature  firma de un mensaje libre: '' (sin firma), corta o completa
 COLUMNS = {"messages": {"html": "TEXT", "signature": "TEXT"}}
+ANALYSIS_PAUSE = "analysis_queue_pause"
+ANALYSIS_RETRY = "analysis_queue_retry"
 # threads.draft_file de los primeros emails escritos en la bandeja (a mano o con «Redactar con IA»).
 MANUAL = "bandeja"
 
@@ -148,6 +150,12 @@ class CRM:
                 for column, kind in columns.items():
                     if column not in have:
                         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            # Adopta el último fallo de las colas anteriores a la pausa explícita.
+            conn.execute("""INSERT OR IGNORE INTO sync_state(key, value)
+                            SELECT ?, COALESCE((SELECT CASE WHEN status = 'failed' THEN CAST(id AS TEXT) END
+                                FROM jobs WHERE kind = 'analyze' AND status IN ('running', 'done', 'failed')
+                                ORDER BY COALESCE(finished_at, started_at) DESC, id DESC LIMIT 1), '')""",
+                         (ANALYSIS_PAUSE,))
             conn.commit()
 
     def connect(self) -> sqlite3.Connection:
@@ -242,8 +250,11 @@ class CRM:
 
     def enqueue(self, lead_id: str, origin: str, kind: str = "analyze") -> bool:
         with closing(self.connect()) as conn, conn:
-            busy = conn.execute("SELECT 1 FROM jobs WHERE lead_id = ? AND kind = ? AND status IN ('queued', 'running')",
-                                (lead_id, kind)).fetchone()
+            conn.execute("BEGIN IMMEDIATE")
+            busy = conn.execute("""SELECT 1 FROM jobs WHERE lead_id = ? AND kind = ? AND
+                                   (status IN ('queued', 'running') OR
+                                    id = (SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = ?))""",
+                                (lead_id, kind, ANALYSIS_PAUSE)).fetchone()
             if busy:
                 return False
             conn.execute("INSERT INTO jobs(kind, lead_id, status, origin, created_at) VALUES (?, ?, 'queued', ?, ?)",
@@ -260,16 +271,55 @@ class CRM:
     def next_job(self) -> dict | None:
         with closing(self.connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("SELECT * FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1").fetchone()
+            row = conn.execute("""SELECT * FROM jobs WHERE status = 'queued'
+                                  AND NOT EXISTS (SELECT 1 FROM sync_state WHERE key = ? AND value != '')
+                                  ORDER BY id = (SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = ?) DESC, id
+                                  LIMIT 1""", (ANALYSIS_PAUSE, ANALYSIS_RETRY)).fetchone()
             if not row:
                 return None
-            conn.execute("UPDATE jobs SET status = 'running', started_at = ? WHERE id = ?", (common.now_iso(), row["id"]))
-            return dict(row)
+            now = common.now_iso()
+            conn.execute("UPDATE jobs SET status = 'running', started_at = ? WHERE id = ?", (now, row["id"]))
+            return {**dict(row), "status": "running", "started_at": now}
 
     def finish_job(self, job_id: int, ok: bool, error: str = "") -> None:
         with closing(self.connect()) as conn, conn:
             conn.execute("UPDATE jobs SET status = ?, finished_at = ?, error = ? WHERE id = ?",
                          ("done" if ok else "failed", common.now_iso(), error[:1000], job_id))
+            conn.execute("DELETE FROM sync_state WHERE key = ? AND value = ?", (ANALYSIS_RETRY, str(job_id)))
+            if not ok:
+                conn.execute("INSERT OR REPLACE INTO sync_state VALUES (?, ?)", (ANALYSIS_PAUSE, str(job_id)))
+
+    def paused_analysis(self) -> int | None:
+        value = self.sync_state(ANALYSIS_PAUSE)
+        return int(value) if value else None
+
+    def latest_analysis_job(self, lead_id: str) -> dict | None:
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT * FROM jobs WHERE lead_id = ? AND kind = 'analyze' ORDER BY id DESC LIMIT 1",
+                               (lead_id,)).fetchone()
+        return dict(row) if row else None
+
+    def resume_analysis_queue(self, job_id: int, retry: bool) -> bool:
+        """Reencola el fallo con prioridad o lo deja en el historial y desbloquea la cola."""
+        with closing(self.connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            paused = conn.execute("SELECT value FROM sync_state WHERE key = ?", (ANALYSIS_PAUSE,)).fetchone()[0]
+            if paused != str(job_id) and (paused or not retry):
+                return False
+            if retry:
+                changed = conn.execute("""UPDATE jobs AS j SET status = 'queued', started_at = NULL,
+                                          finished_at = NULL, error = NULL WHERE id = ? AND kind = 'analyze'
+                                          AND status = 'failed' AND NOT EXISTS (
+                                              SELECT 1 FROM jobs AS newer WHERE newer.lead_id = j.lead_id
+                                              AND newer.kind = j.kind AND (newer.id > j.id OR newer.status IN ('queued', 'running')))
+                                          AND NOT EXISTS (SELECT 1 FROM jobs WHERE status = 'running')
+                                          AND NOT EXISTS (SELECT 1 FROM sync_state WHERE key = ?)""",
+                                       (job_id, ANALYSIS_RETRY)).rowcount
+                if not changed:
+                    return False
+                conn.execute("INSERT INTO sync_state VALUES (?, ?)", (ANALYSIS_RETRY, str(job_id)))
+            conn.execute("UPDATE sync_state SET value = '' WHERE key = ?", (ANALYSIS_PAUSE,))
+        return True
 
     def reset_running_jobs(self) -> None:
         """Con el bloqueo del trabajador tomado, un trabajo 'running' es de un proceso que murió."""
@@ -278,8 +328,17 @@ class CRM:
 
     def jobs(self, limit: int = 60) -> list[dict]:
         with closing(self.connect()) as conn:
-            rows = conn.execute("""SELECT j.*, json_extract(l.business, '$.name') AS name FROM jobs j
-                                   LEFT JOIN leads l ON l.id = j.lead_id ORDER BY j.id DESC LIMIT ?""", (limit,)).fetchall()
+            rows = conn.execute("""SELECT j.*, json_extract(l.business, '$.name') AS name, a.slug,
+                                          j.id = (SELECT MAX(last.id) FROM jobs last WHERE last.lead_id = j.lead_id
+                                                  AND last.kind = j.kind) AS latest
+                                   FROM jobs j LEFT JOIN leads l ON l.id = j.lead_id
+                                   LEFT JOIN analyses a ON a.lead_id = j.lead_id
+                                   ORDER BY CASE WHEN j.status = 'running' THEN 0
+                                       WHEN j.id = (SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = ?) THEN 1
+                                       WHEN j.status = 'queued' THEN 2 ELSE 3 END,
+                                       CASE WHEN j.id = (SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = ?) THEN 0 ELSE 1 END,
+                                       CASE WHEN j.status = 'queued' THEN j.id ELSE -j.id END LIMIT ?""",
+                                (ANALYSIS_PAUSE, ANALYSIS_RETRY, limit)).fetchall()
         return [dict(r) for r in rows]
 
     def pending_jobs(self) -> int:
