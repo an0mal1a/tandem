@@ -38,10 +38,13 @@ from markupsafe import Markup
 import common
 import lead_score
 import mailer
+import phones
+import tasks
 import sequence
 import settings_store
+import social
 from autopilot import ANALYSIS_OFF_MESSAGE, analysis_progress
-from crm import CRM, CRMError, MANUAL, OUTCOMES, STAGES, sync_mail
+from crm import CRM, CRMError, MANUAL, OUTCOMES, STAGES, channel_of, manual_label, sync_mail
 from discovery import CategoryCache, load_settings, website_url
 from llm import CLI_PROVIDERS, cli_allowed
 from review_queue import DECISIONS, ReviewQueue
@@ -64,8 +67,18 @@ NAV = (
 )
 ICONS = {"hoy": "sun", "prospectos": "users", "enviar": "send", "seguimientos": "clock",
          "conversaciones": "chat", "enviados": "mail", "lotes": "layers", "ajustes": "sliders"}
+# Indicaciones libres para «Redactar con IA» (caracteres).
+MAX_INSTRUCTIONS = 500
 CSP = ("default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; frame-src 'self'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'none'")
+# La barra de tareas va en un iframe de la propia bandeja.
+TASK_CSP = CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+# Cada cuántos segundos se recarga la barra de tareas mientras hay algo en marcha, y cuánto tiempo
+# siguen a la vista las terminadas (arriba y en el sitio donde se lanzaron).
+TASK_REFRESH = 3
+TASK_SHOWN_TOP = 90
+TASK_SHOWN_HERE = 600
+TASK_KINDS = {"run": "lote", "review": "revisor", "worker": "analisis"}
 # Vista previa del HTML de un email (en un iframe con sandbox): sus imágenes y estilos en línea, sin scripts.
 PREVIEW_CSP = ("default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; font-src https: data:; "
                "base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
@@ -224,8 +237,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                suggester=None, spawner=None, drafter=None, store: settings_store.Store | None = None,
                config_path: Path | None = None) -> Flask:
     """`store` son los archivos que edita Ajustes (por defecto config/ibiza.yaml, o `config_path` si la
-    bandeja se lanzó con --config, y config/outreach.yaml). `drafter(card, ai)` sustituye a la IA en
-    «Redactar con IA» y `suggester` a la de «Sugerir respuesta» (pruebas)."""
+    bandeja se lanzó con --config, y config/outreach.yaml). `drafter(card, ai, channel=, instructions=)`
+    sustituye a la IA en «Redactar con IA» y `suggester` a la de «Sugerir respuesta» (pruebas)."""
     templates = Path(__file__).resolve().parent.parent / "templates"
     app = Flask(__name__, template_folder=str(templates), static_folder=str(templates / "review-static"))
     app.config.update(
@@ -277,15 +290,31 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
     refresh_thresholds()
     log_path = queue.root / "bandeja-procesos.log"
 
-    def spawn(*args: str) -> None:
+    children: list[subprocess.Popen] = []
+
+    def spawn(*args: str, lead_id: str = "", label: str = "") -> None:
+        """Lanza prospecting_bot.py en segundo plano y apunta la tarea para seguirla en la bandeja.
+        Un trabajador de la cola no se apunta si ya hay un proceso con el bloqueo: lo hace ese."""
+        env = os.environ.copy()
+        kind = TASK_KINDS.get(args[0], "")
+        if kind and not (kind == "analisis" and any(t["kind"] in ("analisis", "lote") for t in crm.tasks.active())):
+            origin = url_for("lead", lead_id=lead_id) if lead_id else url_for("lotes")
+            env[tasks.ENV] = str(crm.tasks.create(kind, label, lead_id, origin))
         if spawner:
             spawner(args)
             return
         with log_path.open("a", encoding="utf-8") as log:
-            subprocess.Popen([sys.executable, str(common.ROOT / "tools" / "prospecting_bot.py"),
-                              "--data-dir", str(queue.root.resolve()), "--config", str(store.paths["ibiza"].resolve()), *args],
-                             cwd=common.ROOT, env=os.environ.copy(), stdout=log, stderr=subprocess.STDOUT,
-                             stdin=subprocess.DEVNULL, start_new_session=True)
+            children.append(subprocess.Popen(
+                [sys.executable, str(common.ROOT / "tools" / "prospecting_bot.py"),
+                 "--data-dir", str(queue.root.resolve()), "--config", str(store.paths["ibiza"].resolve()), *args],
+                cwd=common.ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                start_new_session=True))
+
+    def reap() -> None:
+        """Recoge los procesos lanzados que ya terminaron (si no, un proceso muerto parecería vivo)."""
+        for child in list(children):
+            if child.poll() is not None:
+                children.remove(child)
 
     @app.after_request
     def headers(response):
@@ -324,7 +353,10 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 "ai_labels": AI_LABELS, "band_labels": BAND_LABELS, "thresholds": thresholds, "mail_ready": transport is not None,
                 "test_mode": bool(mail_cfg and mail_cfg.test_to), "mail_from": mail_cfg.from_email if mail_cfg else "",
                 "signature_labels": sequence.SIGNATURE_LABELS, "manual_draft": MANUAL, "cli_allowed": cli_allowed(),
-                "fmt": fmt_time, "ago": ago, "angle_text": angle_text, "pct": lambda part, whole: max(0, min(100, round(100 * part / whole))) if whole else 0}
+                "fmt": fmt_time, "ago": ago, "angle_text": angle_text, "phone_kind": phones.kind, "phone_pretty": phones.pretty,
+                "social_pretty": social.pretty, "social_label": social.network_label, "manual_label": manual_label,
+                "manual_channels": sequence.MANUAL_CHANNELS, "channel_labels": sequence.CHANNEL_LABELS,
+                "objective_label": lambda key: str(sequence.objective(crm.cfg, key)[1].get("label") or key), "pct": lambda part, whole: max(0, min(100, round(100 * part / whole))) if whole else 0}
 
     def next_url(default: str) -> str:
         """Vuelve a la página que envió el formulario, solo si es de esta misma bandeja."""
@@ -370,7 +402,84 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         return when.strftime("%d/%m")
 
     def page(name: str, sheet: str, **context):
-        return render_template(name, sheet=sheet, tabs=counts(), **context)
+        reap()
+        return render_template(name, sheet=sheet, tabs=counts(), taskbar=bool(crm.tasks.recent(seconds=TASK_SHOWN_TOP)),
+                               **context)
+
+    # --- tareas en segundo plano -----------------------------------------------------
+
+    def lead_analysis(lead_id: str) -> list[dict]:
+        """El análisis completo de una ficha, como tarea: va por la cola, no por una tarea propia."""
+        jobs = [j for j in crm.jobs(limit=200) if j["lead_id"] == lead_id and j["latest"]]
+        if not jobs:
+            return []
+        job = jobs[0]
+        finished = job["status"] in ("done", "failed")
+        if finished and tasks._age(job["finished_at"]) > TASK_SHOWN_HERE:
+            return []
+        steps = analysis_progress(job["slug"])["steps"] if SLUG_PATTERN.fullmatch(job["slug"] or "") else []
+        queued = [j for j in crm.jobs(limit=200) if j["status"] == "queued"]
+        if job["status"] == "queued":
+            position = next((i for i, j in enumerate(sorted(queued, key=lambda j: j["id"]), 1) if j["id"] == job["id"]), 1)
+            step = "Esperando turno en la cola" + (f" ({position}º)" if len(queued) > 1 else "")
+        elif job["status"] == "running":
+            step = (steps[-1] if steps else "Empezando") + f" · {len(steps)} pasos hechos"
+        else:
+            step = ""
+        active = not finished
+        return [{"id": f"job{job['id']}", "kind": "analisis", "label": "Análisis completo", "lead_id": lead_id,
+                 "origin": url_for("lead", lead_id=lead_id), "status": job["status"], "active": active,
+                 "status_label": tasks.STATUS.get(job["status"], job["status"]), "step": step, "done": None, "total": None,
+                 "percent": None, "elapsed": int(tasks._age(job["started_at"] or job["created_at"]) if active else
+                                                 max(0.0, tasks._age(job["started_at"]) - tasks._age(job["finished_at"]))),
+                 "summary": "Análisis terminado: el informe y el borrador están en la ficha." if job["status"] == "done" else "",
+                 "error": job["error"] or ""}]
+
+    def with_detail(rows: list[dict]) -> list[dict]:
+        """Añade el paso del análisis en curso a la tarea que lo está haciendo (cola o lote)."""
+        running = next((j for j in crm.jobs(limit=20) if j["status"] == "running"), None)
+        steps = analysis_progress(running["slug"])["steps"] if running and SLUG_PATTERN.fullmatch(running["slug"] or "") else []
+        for row in rows:
+            row.setdefault("detail", "")
+            if steps and row["active"] and (row["step"] or "").startswith("Análisis completo"):
+                row["detail"] = f"{steps[-1]} ({len(steps)} pasos hechos)"
+            if not row.get("origin"):
+                row["origin"] = url_for("lead", lead_id=row["lead_id"]) if row.get("lead_id") else url_for("lotes")
+        return rows
+
+    def task_rows(lead_id: str = "", here: bool = False) -> list[dict]:
+        if lead_id:
+            rows = lead_analysis(lead_id) + crm.tasks.recent(lead_id=lead_id, seconds=TASK_SHOWN_HERE, limit=5)
+        elif here:
+            rows = crm.tasks.recent(general=True, seconds=TASK_SHOWN_HERE, limit=5)
+        else:
+            rows = crm.tasks.recent(seconds=TASK_SHOWN_TOP, limit=10)
+        return with_detail(sorted(rows, key=lambda r: not r["active"]))
+
+    @app.get("/tareas/barra")
+    def task_bar():
+        reap()
+        lead_id = request.args.get("lead", "")
+        if lead_id and queue.card(lead_id) is None:
+            abort(404)
+        here = bool(lead_id) or request.args.get("sitio") == "1"
+        rows = task_rows(lead_id, here)
+        active = any(r["active"] for r in rows)
+        response = make_response(render_template("crm/tareas_barra.html", rows=rows, here=here, active=active,
+                                                 refresh=TASK_REFRESH if active else 0))
+        response.headers["Content-Security-Policy"] = TASK_CSP
+        return response
+
+    @app.get("/tareas")
+    def tareas():
+        reap()
+        rows = with_detail(crm.tasks.recent(limit=40))
+        try:
+            lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
+        except OSError:
+            lines = []
+        return page("crm/tareas.html", "lotes", rows=rows, log_lines=lines, log_name=log_path.name,
+                    refresh=TASK_REFRESH * 2 if any(r["active"] for r in rows) else 0)
 
     # --- hojas -------------------------------------------------------------------
 
@@ -475,7 +584,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         return page("crm/lotes.html", "lotes", **analysis_queue_context(), runs=crm.runs(), events=crm.events(limit=40),
                     sync=synced_at, can_sync=bool(mail_cfg and mail_cfg.can_receive), models=models,
                     lot=settings.get("lot") or {}, zones=list(settings.get("zones") or {}), sector_list=sectors,
-                    reviewer=settings.get("reviewer") or {})
+                    reviewer=settings.get("reviewer") or {}, here_live=bool(task_rows(here=True)))
 
     def analysis_queue_context() -> dict:
         jobs = crm.jobs()
@@ -487,7 +596,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
 
     @app.get("/lotes/analisis")
     def analysis_queue():
-        return page("crm/analysis_queue.html", "lotes", **analysis_queue_context())
+        return page("crm/analysis_queue.html", "lotes", **analysis_queue_context(), here_live=bool(task_rows(here=True)))
 
     @app.post("/lotes/analisis")
     def resume_analysis_queue():
@@ -530,8 +639,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         messages = crm.messages(thread["id"]) if thread else []
         for msg in messages:
             if msg["direction"] == "out" and msg["status"] in ("draft", "failed"):
-                msg["hard"], msg["soft"] = crm.lint_problems(msg)
-                msg["preview"] = crm.preview(msg["id"])
+                decorate(msg, thread)
         analysis_html = None
         analysis_draft = None
         if card["analysis"]:
@@ -542,13 +650,31 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 found = sequence.latest_draft(card["analysis"]["slug"])
                 analysis_draft = found.name if found else None
         row = next((r for r in crm.lead_rows() if r["id"] == lead_id), {})
+        context["lead_live"] = bool(task_rows(lead_id))
         return page("crm/lead.html", "prospectos", **context, messages=messages, analysis_html=analysis_html,
                     events=crm.events(lead_id), stage=row.get("stage", ""), row=row, analysis_draft=analysis_draft,
-                    here=request.full_path.rstrip("?"), **composer(thread))
+                    here=request.full_path.rstrip("?"), default_channel=crm.default_channel(lead_id),
+                    profiles=crm.lead_profiles(lead_id), channel_ready=crm.channel_ready(lead_id),
+                    max_instructions=MAX_INSTRUCTIONS, objective_options=objective_options(),
+                    default_objective=sequence.objective(crm.cfg)[0], **composer(thread))
+
+    def objective_options() -> list[tuple[str, str, str]]:
+        """(clave, nombre, para qué) de cada objetivo de config/outreach.yaml."""
+        return [(key, str(item.get("label") or key), " ".join(str(item.get("goal") or "").split()))
+                for key, item in sequence.objectives(crm.cfg).items()]
+
+    def decorate(msg: dict, thread: dict) -> None:
+        """Lint, vista previa y, en WhatsApp y redes, lo que impide abrirlo (el chat se abre fuera de la bandeja)."""
+        msg["hard"], msg["soft"] = crm.lint_problems(msg)
+        msg["preview"] = crm.preview(msg["id"])
+        if msg["kind"] in sequence.MANUAL_CHANNELS:
+            msg["blocked"] = crm.check_manual(msg, thread, msg["preview"]["to"]) + msg["hard"]
+            msg["soft"] = crm.manual_warnings(msg["kind"], msg["preview"]["to"]) + msg["soft"]
 
     def composer(thread: dict | None) -> dict:
-        """Lo que necesita el cuadro «Escribir» de una conversación (ficha e hilo)."""
-        if not thread or thread["status"] == "draft":
+        """Lo que necesita el cuadro «Escribir» de una conversación (ficha e hilo). En WhatsApp y redes no
+        hay: la conversación sigue en el móvil o en la red."""
+        if not thread or thread["status"] == "draft" or channel_of(thread) in sequence.MANUAL_CHANNELS:
             return {"draft": None, "reply": None}
         draft = crm.reply_draft(thread["id"])
         reply = crm.reply_defaults(thread)
@@ -561,31 +687,55 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
 
     @app.post("/lead/<lead_id>/preparar")
     def prepare(lead_id: str):
-        """Primer email sin análisis completo: en blanco («Escribirlo yo») o redactado con IA."""
+        """Primer mensaje sin análisis completo, por email, WhatsApp o redes: en blanco («Escribirlo yo»),
+        redactado con IA (con indicaciones opcionales) o, en WhatsApp, la versión que dejó el análisis.
+
+        Sin canal elegido: el primero de writer.channels con dirección publicada (ver CRM.default_channel).
+        `reemplazar` deja sustituir la secuencia del análisis (sigue en su archivo y se puede recuperar)."""
         check_token()
         if not LEAD_PATTERN.fullmatch(lead_id):
             abort(404)
         card = queue.card(lead_id) or abort(404)
         mode = request.form.get("modo")
-        if mode not in ("manual", "ia"):
+        channel = request.form.get("canal") or crm.default_channel(lead_id)
+        objective = request.form.get("objetivo", "").strip().lower()
+        if mode not in ("manual", "ia", "version_wa") or channel not in sequence.CHANNELS:
             abort(400)
+        if objective and objective not in sequence.objectives(crm.cfg):
+            abort(400)
+        instructions = " ".join(request.form.get("indicaciones", "").split())[:MAX_INSTRUCTIONS]
+        replace = request.form.get("reemplazar") == "1"
         ai = crm.review(lead_id)
         slug = (card.get("analysis") or {}).get("slug") or ""
         angle = (ai or {}).get("hook") or ""
+        what = {"whatsapp": "WhatsApp", "social": "Mensaje por redes"}.get(channel, "Email 1")
         try:
             if mode == "manual":
-                crm.start_draft(lead_id, slug, angle=angle, note="Escrito a mano en la bandeja.")
-                flash("Email 1 en blanco listo: escribe el asunto y el cuerpo. La firma y el pie se añaden al enviar.")
+                crm.start_draft(lead_id, slug, angle=angle, note="Escrito a mano en la bandeja.", channel=channel,
+                                replace=replace, objective=objective)
+                flash(f"{what} en blanco listo. " + ("La línea final se añade sola." if channel in sequence.MANUAL_CHANNELS
+                                                     else "Escribe el asunto y el cuerpo. La firma y el pie se añaden al enviar."))
+            elif mode == "version_wa":
+                thread = crm.current_thread(lead_id)
+                if not thread or not (thread["whatsapp"] or "").strip():
+                    raise CRMError("El análisis no dejó versión WhatsApp.")
+                crm.start_draft(lead_id, slug, body=thread["whatsapp"], note="Versión WhatsApp del análisis.",
+                                angle=thread["angle"] or angle, channel="whatsapp", replace=True,
+                                objective=thread["objective"] or "")
+                flash("Ahora el borrador es el WhatsApp del análisis. Los emails siguen en su archivo.")
             else:
+                options = {"channel": channel, "instructions": instructions, "objective": objective}
                 if drafter:
-                    result = drafter(card, ai)
+                    result = drafter(card, ai, **options)
                 else:
                     import first_email
                     writer = crm.cfg.get("writer") or {}
                     result = first_email.draft(card, ai, crm.cfg, default=str(writer.get("model") or ""),
-                                               cli_model=str(writer.get("cli_model") or "sonnet"))
-                crm.start_draft(lead_id, slug, result["subjects"], result["body"], result.get("note", ""), angle)
-                flash("Borrador redactado con IA. Revísalo entero antes de enviar: el lint marca lo que no puede salir.")
+                                               cli_model=str(writer.get("cli_model") or "sonnet"), **options)
+                note = result.get("note", "") + (f" · Indicaciones: {instructions}" if instructions else "")
+                crm.start_draft(lead_id, slug, result.get("subjects") or [], result["body"], note[:500], angle,
+                                channel=channel, replace=replace, objective=objective)
+                flash(f"{what} redactado con IA. Revísalo entero antes de enviar: el lint marca lo que no puede salir.")
         except CRMError as exc:
             flash(str(exc))
         except Exception as exc:  # el modelo puede fallar: la ficha sigue disponible
@@ -625,7 +775,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             flash(ANALYSIS_OFF_MESSAGE)
         elif crm.enqueue(lead_id, "manual"):
             spawn("worker")
-            flash("Análisis completo en cola. Puedes seguir el progreso desde Lotes.")
+            flash("Análisis completo en cola: aquí debajo ves por dónde va.")
         else:
             flash("Ya estaba en cola o tiene un fallo pendiente de resolver en Lotes.")
         return redirect(url_for("lead", lead_id=lead_id), code=303)
@@ -635,8 +785,9 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         check_token()
         if queue.card(lead_id) is None:
             abort(404)
-        spawn("review", "--lead", lead_id, "--no-enqueue")
-        flash("Revisor IA lanzado. Recarga en unos segundos.")
+        spawn("review", "--lead", lead_id, "--no-enqueue", lead_id=lead_id,
+              label=f"Revisor IA · {queue.card(lead_id)['business'].get('name') or lead_id}")
+        flash("Revisor IA lanzado: aquí debajo ves cómo va.")
         return redirect(url_for("lead", lead_id=lead_id), code=303)
 
     @app.post("/lead/<lead_id>/email")
@@ -650,7 +801,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         crm.save_contacts(lead_id, [{"email": email, "kind": "manual", "source_url": source, "how": "manual"}]
                           + [c for c in crm.contacts(lead_id) if c["email"] != email])
         thread = crm.current_thread(lead_id)
-        if thread and thread["status"] == "draft":
+        if thread and thread["status"] == "draft" and channel_of(thread) == "email":
             for msg in crm.messages(thread["id"]):
                 if msg["step"] == 1 and msg["status"] in ("draft", "failed"):
                     crm.save_draft(msg["id"], email, msg["subject"] or "", msg["body"] or "")
@@ -697,6 +848,22 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             flash(f"No se ha enviado: {exc}")
         return redirect(back_to(msg), code=303)
 
+    @app.post("/mensaje/<int:message_id>/whatsapp")
+    @app.post("/mensaje/<int:message_id>/enviado")
+    def manual_sent(message_id: int):
+        """Pablo ya lo ha enviado desde su móvil (WhatsApp) o desde su cuenta (Instagram, Facebook). Se
+        registra el texto guardado, que es el que llevaba el enlace o el cuadro para copiar (lo que se haya
+        tecleado después sin guardar no salió)."""
+        check_token()
+        msg = crm.message(message_id) or abort(404)
+        try:
+            out = crm.mark_manual_sent(message_id)
+            flash(f"Mensaje por {out['network']} registrado como enviado a {out['shown']}. Cuando contesten, márcalo "
+                  "en la conversación.")
+        except CRMError as exc:
+            flash(f"No se ha registrado: {exc}")
+        return redirect(back_to(msg), code=303)
+
     @app.post("/mensaje/<int:message_id>/saltar")
     def skip_message(message_id: int):
         check_token()
@@ -719,8 +886,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         messages = crm.messages(thread_id)
         for msg in messages:
             if msg["direction"] == "out" and msg["status"] in ("draft", "failed") and msg["step"]:
-                msg["hard"], msg["soft"] = crm.lint_problems(msg)
-                msg["preview"] = crm.preview(msg["id"])
+                decorate(msg, thread)
         return page("crm/hilo.html", "conversaciones", thread=thread, messages=messages, **composer(thread),
                     pending=[m for m in messages if m["direction"] == "out" and m["status"] == "draft" and m["step"]],
                     can_suggest=True, threads=crm.threads(status), status=status)
@@ -775,6 +941,10 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
     def sugerir(thread_id: int):
         check_token()
         thread = crm.thread(thread_id) or abort(404)
+        if channel_of(thread) in sequence.MANUAL_CHANNELS:
+            flash(f"Esta conversación va por {manual_label(channel_of(thread), thread['to_addr'] or '')}: sigue desde "
+                  "allí y marca aquí cómo va.")
+            return redirect(url_for("hilo", thread_id=thread_id), code=303)
         try:
             if suggester:
                 result = suggester(thread, crm.messages(thread_id))

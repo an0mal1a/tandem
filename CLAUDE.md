@@ -24,9 +24,20 @@ Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/
 6. **Bandeja** (`prospecting_bot.py serve`, navegación lateral y lista con panel): Pablo revisa y pulsa
    «Enviar» (SMTP). Envíos, respuestas (IMAP, `sync`), seguimientos, bajas y rebotes quedan
    registrados en `pipeline/review/queue.sqlite3` (`tools/crm.py`). Desde la ficha se puede
-   preparar el email 1 sin análisis (`tools/first_email.py`) y escribir mensajes libres en
-   cualquier conversación (tope de 3 emails al año sin respuesta, LSSI). **Ajustes** edita
-   `config/ibiza.yaml` y `config/outreach.yaml` conservando comentarios (`tools/settings_store.py`).
+   preparar el primer mensaje sin análisis (`tools/first_email.py`), por email o por WhatsApp,
+   con un objetivo (contacto inicial, venta directa... en `config/outreach.yaml`) e indicaciones
+   para la IA, y escribir mensajes libres en cualquier conversación (tope de 3
+   emails al año sin respuesta, LSSI). **Sin email publicado y con móvil** (`tools/phones.py`),
+   el primer contacto es un solo WhatsApp (`playbooks/whatsapp-style.md`): la bandeja abre el
+   chat con el texto («Abrir en WhatsApp»), Pablo lo envía desde su móvil y lo marca como
+   enviado. **Sin email ni móvil y con su Instagram o Facebook enlazado** (`tools/social.py`,
+   solo perfiles que publica el negocio), un solo mensaje por redes
+   (`playbooks/social-style.md`): la bandeja abre el chat y da el texto para pegar. El orden de
+   canales es `writer.channels`. Una baja por un canal bloquea todos los del negocio.
+   **Ajustes** edita `config/ibiza.yaml` y `config/outreach.yaml` conservando
+   comentarios (`tools/settings_store.py`). **Tareas en segundo plano** (lote, revisor IA,
+   análisis: `tools/tasks.py`): su progreso se ve en la barra superior, donde se lanzaron y en
+   `/tareas`.
 
 Lo que vendo no es solo web: también software a medida (ángulos S en `playbooks/sales-angles.md`).
 
@@ -64,7 +75,9 @@ ve anticuada. También compara lo que dice la web con lo que dice su ficha de Go
    herramienta son EE. UU./inglés y dan datos que no sirven.
 6. **Ningún agente ni el bot envían ni programan emails o mensajes.** Solo escriben borradores en
    `outreach/`. Envía únicamente Pablo, con el botón «Enviar» de la bandeja, que comprueba
-   bajas, topes diarios y el lint antes de usar el SMTP y lo registra todo.
+   bajas, topes diarios y el lint antes de usar el SMTP y lo registra todo. Los WhatsApp y los
+   mensajes por Instagram o Facebook no salen nunca de la bandeja ni de una API: Pablo los envía
+   desde su móvil o su cuenta. Nada de leer Instagram o Facebook con programas.
 7. **Hallazgos de seguridad no son un gancho comercial.** Van a la sección 8 del análisis y se
    gestionan con `/disclose` (ver `playbooks/security-disclosure.md`), en un mensaje aparte y
    sin oferta de servicios.
@@ -81,8 +94,10 @@ ve anticuada. También compara lo que dice la web con lo que dice su ficha de Go
     los probados (`[V: ...]` en las notas internas) y contados como hechos que ve su cliente y
     como circunstancia, nunca como culpa: nada de «anticuada», «fea», «deberíais», «perdéis
     clientes», comparaciones con la competencia, jerga, seguridad ni cifras. Una sola pregunta
-    de sí o no (notas, boceto o vídeo). Máximo 3 emails por secuencia (LSSI). Reglas en
-    `playbooks/email-style.md`, `playbooks/sales-angles.md` y `playbooks/reader-profiles.md`.
+    de sí o no (notas, boceto o vídeo). Máximo 3 emails por secuencia (LSSI); por WhatsApp o
+    por redes, un solo mensaje, más corto y cerrado. Reglas en `playbooks/email-style.md`,
+    `playbooks/whatsapp-style.md`, `playbooks/social-style.md`, `playbooks/sales-angles.md` y
+    `playbooks/reader-profiles.md`.
     Antes de entregar: `uv run python tools/lint_email.py <slug>` (la bandeja no deja enviar lo
     que el lint marca como ofensivo).
 
@@ -114,7 +129,9 @@ prospects/<slug>/
 
 `new_prospect.py`, `fetch.py <slug>`, `stack.py <slug>`, `legacy.py <slug>`,
 `firstscreen.py <slug>`, `score.py <slug>`, `assess.py <slug> [--hints]`,
-`check_evidence.py <slug>`, `lint_email.py <slug>`, `pipeline.py list|set|show|due`,
+`check_evidence.py <slug>`, `lint_email.py <slug>`, `phones.py <número>` (móvil o fijo),
+`social.py <enlace>` (perfil de Instagram o Facebook), `tasks.py` (tareas en segundo plano),
+`pipeline.py list|set|show|due`,
 `prospecting_bot.py run|review|rescore|worker|analyze|sync|categories|serve` (piloto
 automático: `lead_score.py` puntúa, `reviewer.py` filtra con IA, `autopilot.py` lanza los
 análisis, `crm.py` lleva hilos y seguimientos, `mailer.py` envía y lee el correo,

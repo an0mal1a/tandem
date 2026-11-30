@@ -23,7 +23,10 @@ Sigue este flujo sin saltarte pasos:
    lanza el agente `outreach-writer` para dejar la secuencia de contacto en
    `prospects/<slug>/outreach/secuencia-<fecha>.md` y comprueba que
    `uv run python tools/lint_email.py <slug>` da OK. Si el contexto trae un email de contacto
-   publicado por el negocio, va en `Para:`.
+   publicado por el negocio, va en `Para:`. Si no hay ningún email publicado y el teléfono de
+   la ficha es un móvil, el agente deja un WhatsApp (`Canal: whatsapp`) en lugar de los emails; si
+   tampoco hay móvil y el negocio enlaza su Instagram o su Facebook, un mensaje por redes
+   (`Canal: instagram`, ver `playbooks/social-style.md`).
 6. **Seguridad.** Si hay hallazgos de severidad alta o media, avísame aparte y sugiere
    `/disclose <slug>`. No los mezcles con el email comercial.
 7. **Respuesta final**, corta: empresa en una línea, potencial, veredicto de web nueva

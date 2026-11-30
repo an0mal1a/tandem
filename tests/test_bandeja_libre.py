@@ -93,8 +93,9 @@ def test_lead_page_prepares_email_with_ai_or_by_hand(setup):
     other = add_plain_lead(queue, manager)
     calls = []
 
-    def drafter(card, ai):
+    def drafter(card, ai, **options):
         calls.append(card["id"])
+        assert options == {"channel": "email", "instructions": "", "objective": ""}
         return {"subjects": ["la carta en pdf", "vuestra carta"], "body": BODY, "note": "IA (prueba): carta en PDF"}
 
     client, token = client_for(queue, drafter=drafter)
@@ -118,7 +119,7 @@ def test_ai_drafter_failure_keeps_the_lead_usable(setup):
     queue, manager, _ = setup
     other = add_plain_lead(queue, manager)
 
-    def broken(card, ai):
+    def broken(card, ai, **_):
         raise RuntimeError("sin cuota")
 
     client, token = client_for(queue, drafter=broken)

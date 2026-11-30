@@ -5,9 +5,10 @@
 <header class="page-head">
   <div>
     <h1>Lotes, cola y correo</h1>
-    <p class="sub">Los procesos se lanzan en segundo plano; el registro queda en <span class="mono">pipeline/review/bandeja-procesos.log</span>. Para que corra solo, mira el cron del README.</p>
+    <p class="sub">Los procesos se lanzan en segundo plano: los ves avanzar aquí y en la barra de arriba (<a href="{{ url_for('tareas') }}">todas las tareas</a>). El registro queda en <span class="mono">pipeline/review/bandeja-procesos.log</span>. Para que corra solo, mira el cron del README.</p>
   </div>
 </header>
+{% if here_live %}<iframe class="task-here" src="{{ url_for('task_bar', sitio=1) }}" title="Cómo va lo que has lanzado"></iframe>{% endif %}
 
 <section class="launchers" aria-label="Lanzar procesos">
   <form method="post" action="{{ url_for('lanzar') }}" class="launcher">

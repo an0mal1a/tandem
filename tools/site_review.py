@@ -24,6 +24,7 @@ import fetch
 import firstscreen
 import legacy
 import screenshot
+import social
 import stack
 from discovery import Business, DataForSEO, GENERIC_BRAND_WORDS, ProviderError, is_directory, website_url, words
 from llm import LLM, LLMError, parse_spec
@@ -120,6 +121,8 @@ def build_scan(html: str, final_url: str, detected: dict, first: dict, year: int
         "phones": (first.get("contact") or {}).get("phones", [])[:2],
         "languages": first.get("languages", {}),
         "social": (first.get("trust") or {}).get("social_networks", []),
+        # Perfiles de Instagram y Facebook enlazados (para el mensaje por redes de la bandeja).
+        "social_links": social.extract(html),
         "placeholder_text": bool((first.get("content_flags") or {}).get("placeholder_text")),
         "words_in_home": (first.get("content_flags") or {}).get("words_in_home", 0),
         "copyright_year": signals.get("copyright_year"),

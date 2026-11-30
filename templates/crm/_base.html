@@ -55,7 +55,9 @@
           {% block crumbs %}<span class="crumb-now" aria-current="page">{{ sheets[sheet] }}</span>{% endblock %}
         </nav>
         <div class="topbar-tools">
-          {% if tabs.jobs %}<a class="live" href="{{ url_for('analysis_queue') }}"><span class="live-dot" aria-hidden="true"></span>{{ tabs.jobs }} en la cola de análisis</a>{% endif %}
+          {% if taskbar %}<iframe class="taskbar-frame" src="{{ url_for('task_bar') }}" title="Tareas en segundo plano"></iframe>
+          {% elif tabs.jobs %}<a class="live" href="{{ url_for('analysis_queue') }}"><span class="live-dot" aria-hidden="true"></span>{{ tabs.jobs }} en la cola de análisis</a>{% endif %}
+          <a class="topbar-link" href="{{ url_for('tareas') }}" title="Tareas en segundo plano">{{ ui.icon('history') }}<span class="visually-hidden">Tareas en segundo plano</span></a>
           <form class="search" role="search" method="get" action="{{ url_for('prospectos') }}">
             {{ ui.icon('search') }}
             <label class="visually-hidden" for="q-top">Buscar un negocio</label>

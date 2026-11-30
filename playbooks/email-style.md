@@ -29,6 +29,21 @@ En la práctica:
    por `/disclose`, en otro mensaje y sin venta.
 7. **Sin cifras que no puedas probar** (porcentajes, euros, «el doble de reservas»).
 
+## Objetivo del mensaje
+
+Cada primer contacto tiene un objetivo («objectives» en `config/outreach.yaml`; por defecto
+`writer.objective`, y en la ficha se elige otro). Va en la cabecera del archivo:
+`Objetivo: contacto`.
+
+- **Contacto inicial** (`contacto`): abrir conversación sin vender todavía. Un hecho probado y
+  algo pequeño y útil (notas, vídeo). Es lo que describe esta guía.
+- **Venta directa** (`venta`): que quede claro quién eres y qué les propones. Te presentas en la
+  primera frase, cuentas lo que has visto, lo que harías tú y ofreces un boceto o una propuesta
+  sin compromiso (50-120 palabras). Hablas de lo que harías, no de lo que está mal en lo suyo.
+
+Se pueden añadir otros en ese archivo. Con cualquier objetivo valen las reglas de no ofender, sin
+seguridad, sin cifras y una sola pregunta.
+
 ## Estructura del email 1 (40-95 palabras sin firma)
 
 1. **Saludo.** «Hola, equipo de Can Xumeu:» o «Hola, Marta:» si consta el nombre.
@@ -41,8 +56,9 @@ En la práctica:
    «He apuntado otras dos cosas que se arreglan rápido. ¿Os las mando?» o «¿Os preparo un
    boceto de cómo quedaría la portada?».
 
-Pablo no se presenta al principio: la firma ya dice quién es. Si hace falta, media frase al
-final («soy de aquí, de Ibiza»). Ni «Me llamo», ni «Espero que estéis bien», ni «Os escribo
+Con el objetivo de contacto inicial, Pablo no se presenta al principio: la firma ya dice quién
+es. Si hace falta, media frase al final («soy de aquí, de Ibiza»). Con venta directa, sí: una
+frase al empezar («Soy Pablo, hago webs y programas a medida en Ibiza»). Ni «Me llamo», ni «Espero que estéis bien», ni «Os escribo
 porque».
 
 La firma, la web y la línea de baja **no se escriben en el cuerpo**: las añade la herramienta
@@ -87,7 +103,10 @@ Que nombre algo suyo, no lo que vendes.
 ## Formato del archivo (lo lee la bandeja)
 
 Plantilla en `templates/email-outreach.md`. Va en
-`prospects/<slug>/outreach/secuencia-AAAA-MM-DD.md`:
+`prospects/<slug>/outreach/secuencia-AAAA-MM-DD.md`. Si el negocio no publica email pero tiene
+un móvil, el archivo lleva `Canal: whatsapp` y solo el WhatsApp: reglas y formato en
+`playbooks/whatsapp-style.md`. Sin email ni móvil y con su Instagram o Facebook enlazado,
+`Canal: instagram` y solo «## Mensaje por redes»: `playbooks/social-style.md`.
 
 ```text
 # Secuencia de contacto: Nombre del negocio
@@ -158,3 +177,45 @@ Cuerpo:
 >
 > Os escribo por última vez sobre esto. Si en algún momento queréis ver las ideas para la
 > web, me escribís y os las paso. Que vaya muy bien la temporada.
+
+## Base: skills `cold-email` y `prospecting`
+
+Estas guías (email, `whatsapp-style.md`, `social-style.md` y `reply-handling.md`) siguen las
+skills `cold-email` y `prospecting` de marketingskills. Se apartan de ellas a propósito donde la
+ley española o el tipo de cliente lo piden.
+
+**Lo que se adopta:**
+
+- Escribir de igual a igual, con «vosotros» por delante de «yo». La personalización sirve para
+  algo: es el hecho probado que lleva al motivo del mensaje.
+- Una sola petición, fácil de contestar (sí o no). Nunca pedir una llamada en el primer mensaje.
+- Asuntos cortos, en minúscula, que parecen de un compañero.
+- Cada seguimiento aporta algo nuevo y el último cierra de verdad. Nada de «solo quería saber».
+- Sin frases de plantilla ni señales de IA (la lista está en `tools/lint_email.py`).
+- Texto plano, sin enlaces en el primer mensaje y sin medir aperturas: se miden respuestas.
+- Pie con de dónde sale la dirección y cómo pedir que no escribas más.
+- Solo contactos que publica el negocio, guardados con su fuente (verificar antes de escribir).
+- **Si responde por un canal, se paran todos. Una baja por un canal bloquea todos** (emails,
+  móvil y perfiles; la bandeja lo hace sola).
+- En redes, primero el perfil y luego el mensaje, y como mucho una interacción sincera antes
+  (`social-style.md`).
+- Respuestas: clasificarlas y contestar rápido, con dos horas concretas para quedar
+  (`reply-handling.md`).
+
+**Lo que se aparta, y por qué:**
+
+- **3 emails como máximo, no 3-5.** La referencia de cumplimiento de la skill no incluye
+  España. Aquí la LSSI (art. 21) pide consentimiento previo también entre empresas, y más de 3
+  al mismo destinatario en un año pasa de infracción leve a grave (art. 38.3.b).
+- **WhatsApp en frío.** La skill desaconseja WhatsApp para el primer contacto. Aquí solo se usa
+  si el negocio publica un móvil y ningún email, con un solo mensaje y sin seguimientos. Si
+  prefieres redes antes que WhatsApp, cambia el orden en `writer.channels`
+  (`[email, social, whatsapp]`).
+- **Sin LinkedIn ni Sales Navigator.** Los clientes son negocios locales de Ibiza: se
+  encuentran en Google y en sus propias redes.
+- **Sin herramientas de envío masivo.** Pablo envía uno a uno desde la bandeja, con topes
+  diarios.
+
+**Pendiente fuera del código** (entregabilidad, según la skill): enviar desde un dominio
+secundario con SPF, DKIM y DMARC, calentar ese buzón 3 o 4 semanas antes de subir el volumen y
+mantener los rebotes por debajo del 2 %.

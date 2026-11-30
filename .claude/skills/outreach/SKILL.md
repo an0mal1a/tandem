@@ -1,6 +1,6 @@
 ---
 name: outreach
-description: Fase 3: decide si procede contactar a un prospecto y cómo (secuencia de email, WhatsApp o aviso de seguridad). Úsala antes de redactar cualquier mensaje de contacto.
+description: Fase 3: decide si procede contactar a un prospecto y cómo (secuencia de email, WhatsApp, mensaje por Instagram o Facebook, o aviso de seguridad). Úsala antes de redactar cualquier mensaje de contacto.
 ---
 
 # Outreach (fase 3)
@@ -36,7 +36,20 @@ probado a frase) y `playbooks/reader-profiles.md` (quién lo lee):
 
 - Email publicado por el negocio en su web o su ficha (lo guarda el piloto con la fuente).
   Nunca direcciones adivinadas ni personales que no publique el negocio.
-- WhatsApp solo si el negocio publica un número de empresa con WhatsApp.
+- **Sin email y con móvil** en su ficha o su web (`uv run python tools/phones.py "<número>"`):
+  un solo WhatsApp (`Canal: whatsapp`), corto, cercano y con una pregunta cerrada. Reglas en
+  `playbooks/whatsapp-style.md`. Nunca a un fijo ni a un número que el negocio no publique.
+- **Sin email ni móvil y con su Instagram o Facebook enlazado** (en su ficha o su web): un solo
+  mensaje por redes (`Canal: instagram`, `Para:` con el perfil). La primera línea habla de ellos;
+  sin enlaces ni hashtags. Reglas en `playbooks/social-style.md`. Solo perfiles que publica el
+  negocio: nunca buscarlos ni leer las redes con programas (condiciones de Meta).
+- El orden de preferencia entre canales es `writer.channels` en `config/outreach.yaml`.
+- WhatsApp y redes no los envía nadie más que Pablo, desde su móvil o su cuenta: la bandeja abre
+  el chat («Abrir en WhatsApp» con el texto puesto; «Abrir en Instagram» y el texto para pegar)
+  y él lo marca como enviado.
+- En la ficha de la bandeja, Pablo puede preparar en cualquier momento otro mensaje por email,
+  WhatsApp o redes, con un objetivo e indicaciones para la IA.
+- **Una baja por cualquier canal bloquea todos los del negocio** (emails, móvil y perfiles).
 
 ## Después
 

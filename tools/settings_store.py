@@ -135,6 +135,13 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
                                "Súbelo solo si asumes ese riesgo."),
             _f("free", "outreach", ("limits", "block_free_email_domains"), "No enviar a Gmail, Hotmail y similares",
                "bool", default=False, help="Desmarcado, solo se avisan como «gratuito»."),
+            _f("wa_cold", "outreach", ("limits", "whatsapp_cold_max_per_year"), "WhatsApp al año a quien no ha respondido",
+               lo=1, hi=3, default=1, help="Por número. La LSSI lo trata como el email comercial y WhatsApp bloquea "
+                                          "los números que se denuncian como spam: uno y sin seguimientos."),
+            _f("social_cold", "outreach", ("limits", "social_cold_max_per_year"),
+               "Mensajes por redes al año a quien no ha respondido", lo=1, hi=3, default=1,
+               help="Por perfil de Instagram o Facebook. Las redes limitan las cuentas que escriben a desconocidos: "
+                    "uno y sin seguimientos."),
         ]),
         ("Secuencia", "Cuándo tocan los seguimientos. Las fechas se calculan al enviar el email 1.", [
             _f("days", "outreach", ("sequence", "days"), "Días desde el email 1", "days", default=[0, 4, 11],
@@ -172,6 +179,11 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
                help="Se usa como firma si las dos de arriba están vacías."),
             _f("footer", "outreach", ("sender", "footer"), "Pie", "footer",
                help="{source} se cambia por «vuestra web», «vuestra ficha de Google»... según dónde salió el email."),
+            _f("wa_footer", "outreach", ("sender", "whatsapp_footer"), "Línea final del WhatsApp", "footer",
+               help="Va debajo de cada WhatsApp: de dónde sale el número ({source}) y cómo pedir que no escribas más."),
+            _f("social_footer", "outreach", ("sender", "social_footer"), "Línea final del mensaje por redes", "footer",
+               help="Va debajo de cada mensaje por Instagram o Facebook: cómo pedir que no escribas más. {source} es "
+                    "la red («Instagram» o «Facebook»)."),
         ]),
     ],
 }
@@ -732,7 +744,7 @@ def parse(field: Field, form) -> tuple[object, list[str]]:
             value.format(source="vuestra web")
         except (KeyError, IndexError, ValueError):
             raise SettingsError("Solo admite {source} entre llaves.") from None
-        notes = [] if re.search(r"\bbaja\b", value, re.I) else [
+        notes = [] if re.search(r"\bbaja\b|no (?:os )?vuelvo a escribir", value, re.I) else [
             "El pie no dice cómo darse de baja (p. ej. «contestad «baja»»): la LSSI lo exige."]
         return value, notes
     if kind == "model":

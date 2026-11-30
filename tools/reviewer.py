@@ -19,6 +19,7 @@ from pathlib import Path
 
 import common
 import lead_score
+import tasks
 from crm import CRM
 from discovery import Business, words
 from llm import LLM, LLMError, cli_allowed
@@ -243,9 +244,11 @@ def run(queue, crm: CRM, settings: dict, llm: LLM | None = None, ids: list[str] 
             return {"lead_id": lead_id, "decision": "error", "summary": str(exc)}
 
     workers = max(1, int(options.get("workers") or 3))
+    tasks.report(f"Revisor IA · {len(pending)} fichas", 0, len(pending))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for result in pool.map(work, pending):
             results.append(result)
+            tasks.report(f"Revisor IA · {result.get('name') or result['lead_id']}", len(results), len(pending))
             if result["decision"] != "error":
                 LOG.info("%s · %s (%s) · %s", result.get("name"), result["decision"], result.get("confidence"),
                          result.get("summary", "")[:140])

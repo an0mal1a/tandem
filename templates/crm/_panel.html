@@ -103,7 +103,7 @@
       {% else %}
       <li class="muted">Ningún email publicado.</li>
       {% endfor %}
-      {% if business.phone %}<li><span class="addr">{{ business.phone }}</span>{{ ui.chip('teléfono', 'slate', False) }}</li>{% endif %}
+      {% if business.phone %}<li><span class="addr">{{ phone_pretty(business.phone) }}</span>{{ ui.chip(phone_kind(business.phone) or 'teléfono', 'emerald' if phone_kind(business.phone) == 'móvil' else 'slate', False) }}</li>{% endif %}
     </ul>
     <p class="fine">{{ business.reviews or 0 }} reseñas en Google{% if business.rating %} · {{ '%.1f'|format(business.rating) }} de 5{% endif %} · {{ 'ficha verificada' if business.claimed else 'ficha sin verificar' }}</p>
   </section>

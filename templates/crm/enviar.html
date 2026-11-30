@@ -5,7 +5,7 @@
 <header class="page-head">
   <div>
     <h1>Para enviar <span class="h-count num">{{ drafts|length }}</span></h1>
-    <p class="sub">Primer email de cada secuencia. Léelo como si fueras el dueño del negocio y envíalo. Los seguimientos se programan solos (martes a jueves) y se paran en cuanto respondan.</p>
+    <p class="sub">Primer mensaje de cada negocio, por email, WhatsApp o redes. Léelo como si fueras el dueño del negocio y envíalo. Los seguimientos del email se programan solos (martes a jueves) y se paran en cuanto respondan; WhatsApp y redes son un solo mensaje que envías tú desde el móvil o tu cuenta.</p>
   </div>
   <div class="actions"><span class="quota-inline num">Hoy {{ tabs.first_today }}/{{ tabs.limits.first }} primeros · {{ tabs.sent_today }}/{{ tabs.limits.total }} en total</span></div>
 </header>
@@ -18,15 +18,15 @@
 <div class="table-wrap">
   <table class="table">
     <thead>
-      <tr><th scope="col" class="col-name">Negocio</th><th scope="col" class="n">Puntos</th><th scope="col">Para</th><th scope="col">Asunto</th><th scope="col"><span class="visually-hidden">Acción</span></th></tr>
+      <tr><th scope="col" class="col-name">Negocio</th><th scope="col" class="n">Puntos</th><th scope="col">Para</th><th scope="col">Asunto o mensaje</th><th scope="col"><span class="visually-hidden">Acción</span></th></tr>
     </thead>
     <tbody>
       {% for d in drafts %}
       <tr{% if d.suppressed %} class="is-void"{% endif %}>
         <td class="col-name"><a class="row-link" href="{{ url_for('lead', lead_id=d.lead_id) }}#secuencia">{{ d.name }}</a><span class="cell-sub">{{ angle_text(d.angle) or 'sin ángulo' }}</span></td>
         <td class="n num">{{ d.priority }}</td>
-        <td class="col-contact">{% if d.suppressed %}{{ ui.chip('Baja', 'rose') }} {% endif %}{% if d.to_addr %}<span class="addr">{{ d.to_addr }}</span>{% else %}{{ ui.chip('Sin email', 'amber') }}{% if d.phone %}<span class="cell-sub">tel. {{ d.phone }}</span>{% endif %}{% endif %}</td>
-        <td><span class="cell-text">{{ d.subject }}</span>{% if d.status == 'failed' %}<span class="cell-sub bad-text">Falló: {{ d.error }}</span>{% endif %}</td>
+        <td class="col-contact">{% if d.suppressed %}{{ ui.chip('Baja', 'rose') }} {% endif %}{% if d.kind == 'whatsapp' %}{{ ui.chip('WhatsApp', 'emerald', False) }} {% if d.to_addr %}<span class="addr">{{ phone_pretty(d.to_addr) }}</span>{% endif %}{% elif d.kind == 'social' %}{{ ui.chip(social_label(d.to_addr or '')|capitalize, 'violet', False) }} {% if d.to_addr %}<span class="addr">{{ social_pretty(d.to_addr) }}</span>{% else %}<span class="cell-sub">falta el perfil</span>{% endif %}{% elif d.to_addr %}<span class="addr">{{ d.to_addr }}</span>{% else %}{{ ui.chip('Sin email', 'amber') }}{% if d.phone %}<span class="cell-sub">tel. {{ d.phone }}</span>{% endif %}{% endif %}</td>
+        <td><span class="cell-text">{% if d.kind in manual_channels %}{{ (d.body or '')|truncate(90) }}{% else %}{{ d.subject }}{% endif %}</span>{% if d.status == 'failed' %}<span class="cell-sub bad-text">Falló: {{ d.error }}</span>{% endif %}</td>
         <td class="act"><a class="btn primary sm" href="{{ url_for('lead', lead_id=d.lead_id) }}#secuencia">Revisar y enviar</a></td>
       </tr>
       {% endfor %}

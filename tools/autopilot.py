@@ -33,7 +33,9 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 import common
+import phones
 import sequence
+import social
 from discovery import Business
 from llm import CLI_PROVIDERS, EFFORTS, cli_allowed, parse_spec
 
@@ -247,7 +249,7 @@ def command(settings: dict, last_message: Path | None = None) -> list[str]:
 
 
 def prompt(url: str, gbp: Path | None, review: dict, ai: dict | None = None, contact: dict | None = None,
-           provider: str = "claude-cli") -> str:
+           provider: str = "claude-cli", phone: str = "", profiles: list[str] | None = None) -> str:
     lead = review.get("lead") or {}
     arguments = url + (f" --gbp {gbp.relative_to(common.ROOT).as_posix()}" if gbp else "")
     target = f"/analyze {arguments}"
@@ -258,6 +260,23 @@ def prompt(url: str, gbp: Path | None, review: dict, ai: dict | None = None, con
     if contact:
         context += (f"Email de contacto publicado por el negocio: {contact['email']} (encontrado en "
                     f"{contact.get('source_url') or 'su web'}). Úsalo en «Para:» de la secuencia si lo confirmas.\n")
+    elif phones.is_mobile(phone):
+        context += (f"El negocio no publica ningún email, pero el teléfono de su ficha es un móvil "
+                    f"({phones.pretty(phone)}). Si procede contactar, deja un WhatsApp («Canal: whatsapp», un solo "
+                    "mensaje, ver playbooks/whatsapp-style.md) en lugar de los emails, salvo que encuentres un "
+                    "email publicado en su web.\n")
+    elif profiles:
+        context += (f"El negocio no publica ningún email ni un móvil, pero enlaza {social.pretty(profiles[0])} "
+                    f"({profiles[0]}). Si procede contactar, deja un mensaje por redes («Canal: "
+                    f"{social.network(profiles[0])}», «Para: {profiles[0]}», un solo mensaje en «## Mensaje por redes», "
+                    "ver playbooks/social-style.md) en lugar de los emails, salvo que encuentres un email publicado en "
+                    "su web.\n")
+    try:
+        key, goal = sequence.objective(sequence.load_outreach())
+        context += (f"Objetivo del primer contacto: «{goal.get('label') or key}». Sigue su «goal» de config/outreach.yaml "
+                    f"(objectives) y pon «Objetivo: {key}» en la cabecera de la secuencia.\n")
+    except (OSError, ValueError):
+        pass
     if provider == "codex-cli":
         return codex_prompt(arguments, lead, context)
     return (
@@ -350,7 +369,10 @@ def analyze_one(queue, lead_id: str, business: Business, review: dict, settings:
         gbp = queue.root / "gbp" / f"{lead_id}.md"
     provider = engine(settings)[0]
     last_message = logs / f"{lead_id}.last.md"
-    cmd, text = command(settings, last_message), prompt(url, gbp, review, ai, contact, provider)
+    profiles = list(dict.fromkeys(p for p in (social.normalize(u) for u in [business.url or ""]
+                                              + list((review.get("scan") or {}).get("social_links") or [])) if p))
+    cmd, text = (command(settings, last_message),
+                 prompt(url, gbp, review, ai, contact, provider, business.phone, profiles))
     if resume:
         text += resume_instructions(slug)
     if dry_run:

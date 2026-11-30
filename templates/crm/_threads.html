@@ -35,6 +35,7 @@
         <span class="thread-snippet">{{ (t.last_body or '')[:110] }}</span>
         <span class="thread-meta">
           {% if t.outcome %}{{ ui.chip(outcomes[t.outcome], outcome_tones.get(t.outcome, 'slate')) }}{% else %}{{ ui.chip(thread_labels.get(t.status, t.status), thread_tones.get(t.status, 'slate')) }}{% endif %}
+          {% if t.channel == 'whatsapp' %}{{ ui.chip('WhatsApp', 'emerald', False) }}{% elif t.channel == 'social' %}{{ ui.chip(social_label(t.to_addr or '')|capitalize, 'violet', False) }}{% endif %}
           <span class="muted num">{{ t.count }} {{ 'mensaje' if t.count == 1 else 'mensajes' }}</span>
         </span>
       </a>

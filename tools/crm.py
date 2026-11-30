@@ -5,11 +5,15 @@ Comparte la base de datos de la cola de prospección (pipeline/review/queue.sqli
     ai_reviews    veredicto del revisor IA por ficha
     contacts      emails publicados por el negocio, con su procedencia (RGPD)
     jobs          cola de análisis completos (los lanza el revisor o el botón de la bandeja)
-    threads       una conversación por negocio y dirección (la secuencia y lo que venga después)
-    messages      cada email: borradores, enviados, recibidos, rebotes y ausencias
-    suppressions  bajas y rebotes: nunca se vuelve a escribir a esas direcciones
+    threads       una conversación por negocio y dirección (la secuencia y lo que venga después);
+                  channel = email, whatsapp o social (WhatsApp y redes los envía Pablo desde su móvil o su
+                  cuenta y los marca aquí)
+    messages      cada email, WhatsApp o mensaje por redes: borradores, enviados, recibidos, rebotes y ausencias
+    suppressions  bajas y rebotes: nunca se vuelve a escribir a esas direcciones (email, móvil o perfil). Una
+                  baja por un canal bloquea todos los del negocio
     events        registro de todo lo que pasa (auditoría)
     runs          lotes del bot (descubrimiento, revisión, sincronización)
+    tasks         procesos en segundo plano y por dónde van (tools/tasks.py)
 """
 from __future__ import annotations
 
@@ -22,8 +26,11 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import common
+import phones
 import sequence
+import social
 from review_queue import ReviewQueue
+from tasks import Tasks
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ai_reviews (
@@ -67,11 +74,16 @@ CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT);
 # Columnas añadidas después: se crean en las bases de datos que ya existían.
 #   messages.html       versión HTML enviada (solo si la firma tiene HTML)
 #   messages.signature  firma de un mensaje libre: '' (sin firma), corta o completa
-COLUMNS = {"messages": {"html": "TEXT", "signature": "TEXT"}}
+#   threads.channel     email (o vacío, las antiguas), whatsapp o social (Instagram o Facebook)
+#   threads.objective   objetivo del primer contacto (clave de «objectives» en config/outreach.yaml)
+COLUMNS = {"messages": {"html": "TEXT", "signature": "TEXT"}, "threads": {"channel": "TEXT", "objective": "TEXT"}}
 ANALYSIS_PAUSE = "analysis_queue_pause"
 ANALYSIS_RETRY = "analysis_queue_retry"
 # threads.draft_file de los primeros emails escritos en la bandeja (a mano o con «Redactar con IA»).
 MANUAL = "bandeja"
+# De dónde sale el número de un WhatsApp (la línea final del mensaje lo dice).
+PHONE_SOURCE = "vuestra ficha de Google"
+CLOSED_OUTCOMES = ("baja", "rebote", "no_interesa", "perdido")
 
 STAGES = {
     "baja": "Baja",
@@ -105,6 +117,28 @@ OUTCOMES = {
 
 class CRMError(RuntimeError):
     pass
+
+
+def channel_of(thread: dict | None) -> str:
+    channel = (thread or {}).get("channel") or ""
+    return channel if channel in sequence.MANUAL_CHANNELS else "email"
+
+
+def manual_label(kind: str, address: str = "") -> str:
+    """«WhatsApp», «Instagram» o «Facebook»: por dónde va un mensaje que envía Pablo a mano."""
+    if kind == "social":
+        label = social.network_label(address)
+        return label if label != "redes" else "redes sociales"
+    return "WhatsApp"
+
+
+def address_for(kind: str, raw: str) -> str:
+    """Dirección normalizada según el canal: móvil (+34...), perfil (https://www.instagram.com/x/) o email."""
+    if kind == "whatsapp":
+        return phones.normalize(raw)
+    if kind == "social":
+        return social.normalize(raw)
+    return (raw or "").strip().lower()
 
 
 def _n(count: int, one: str, many: str) -> str:
@@ -157,6 +191,7 @@ class CRM:
                                 ORDER BY COALESCE(finished_at, started_at) DESC, id DESC LIMIT 1), '')""",
                          (ANALYSIS_PAUSE,))
             conn.commit()
+        self.tasks = Tasks(self.connect)
 
     def connect(self) -> sqlite3.Connection:
         return self.queue.connect()
@@ -239,12 +274,57 @@ class CRM:
     def best_contact(self, lead_id: str) -> dict | None:
         return next((c for c in self.contacts(lead_id) if c["status"] == "ok"), None)
 
+    def lead_phone(self, lead_id: str) -> str:
+        """Teléfono de la ficha de Google, tal cual."""
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT json_extract(business, '$.phone') FROM leads WHERE id = ?", (lead_id,)).fetchone()
+        return str(row[0] or "") if row else ""
+
+    def lead_profiles(self, lead_id: str) -> list[str]:
+        """Perfiles de Instagram y Facebook que el negocio enlaza: desde su ficha de Google y desde su web."""
+        with closing(self.connect()) as conn:
+            row = conn.execute("""SELECT json_extract(business, '$.url'),
+                                         json_extract(assessment, '$.scan.social_links') FROM leads WHERE id = ?""",
+                               (lead_id,)).fetchone()
+        if not row:
+            return []
+        found = [social.normalize(row[0] or "")] + [social.normalize(u) for u in _json(row[1], []) or []]
+        return list(dict.fromkeys(u for u in found if u))
+
+    def lead_addresses(self, lead_id: str) -> list[str]:
+        """Todas las direcciones del negocio en la bandeja: emails, móvil, perfiles y las de sus conversaciones."""
+        found = [c["email"] for c in self.contacts(lead_id)] + [phones.normalize(self.lead_phone(lead_id))]
+        found += self.lead_profiles(lead_id)
+        with closing(self.connect()) as conn:
+            found += [r[0] or "" for r in conn.execute("SELECT to_addr FROM threads WHERE lead_id = ?", (lead_id,))]
+        return list(dict.fromkeys(a.lower() for a in found if a))
+
+    def channel_ready(self, lead_id: str) -> dict[str, bool]:
+        """Qué canales tienen una dirección que el negocio publica."""
+        return {"email": bool(self.best_contact(lead_id)), "whatsapp": phones.is_mobile(self.lead_phone(lead_id)),
+                "social": bool(self.lead_profiles(lead_id))}
+
+    def channel_order(self) -> list[str]:
+        order = [c for c in (self.cfg.get("writer") or {}).get("channels") or [] if c in sequence.CHANNELS]
+        return order + [c for c in ("email", "whatsapp", "social") if c not in order]
+
+    def default_channel(self, lead_id: str) -> str:
+        """El primero de writer.channels (por defecto email, whatsapp, social) para el que el negocio publica
+        una dirección: email, un móvil en su ficha o un perfil de Instagram o Facebook enlazado."""
+        ready = self.channel_ready(lead_id)
+        return next((c for c in self.channel_order() if ready[c]), "email")
+
     def suppressed(self, email: str) -> bool:
         with closing(self.connect()) as conn:
             return conn.execute("SELECT 1 FROM suppressions WHERE email = ?", (email.lower(),)).fetchone() is not None
 
     def suppress(self, conn: sqlite3.Connection, email: str, reason: str) -> None:
         conn.execute("INSERT OR IGNORE INTO suppressions VALUES (?, ?, ?)", (email.lower(), reason, common.now_iso()))
+
+    def suppress_lead(self, conn: sqlite3.Connection, lead_id: str, reason: str = "baja") -> None:
+        """Una baja por un canal es una baja en todos: emails, móvil y perfiles del negocio."""
+        for address in self.lead_addresses(lead_id):
+            self.suppress(conn, address, reason)
 
     # --- cola de análisis ------------------------------------------------------------
 
@@ -414,11 +494,27 @@ class CRM:
         if thread and (thread["status"] != "draft" or (thread["draft_file"] == path.name and (thread["draft_mtime"] or 0) >= mtime)):
             return False
         seq = sequence.parse(path.read_text(encoding="utf-8"))
-        if not seq.steps:
+        if not seq.steps and not seq.whatsapp and not seq.social:
             return False
         contact = self.best_contact(lead_id)
         to = seq.to or (contact["email"] if contact else "")
         source = source_label(contact) if contact and to == contact["email"] else "vuestra web"
+        # Sin email y con móvil (o si el redactor lo pidió con «Canal: whatsapp»), el borrador es el WhatsApp;
+        # con «Canal: instagram» (o sin email ni WhatsApp y con perfil), el mensaje por redes.
+        ficha = phones.normalize(self.lead_phone(lead_id))
+        phone = seq.phone or ficha
+        profile = seq.profile or next(iter(self.lead_profiles(lead_id)), "")
+        channel = "email"
+        if seq.whatsapp and (seq.channel == "whatsapp" or (not seq.steps and not seq.social)
+                             or (not to and phones.is_mobile(phone))):
+            channel = "whatsapp"
+        if seq.social and (seq.channel == "social" or (not seq.steps and channel != "whatsapp")):
+            channel = "social"
+        if channel == "whatsapp":
+            to, source = phone, PHONE_SOURCE if phone == ficha else "vuestra web"
+        elif channel == "social":
+            to, source = profile, social.network_label(profile)
+        objective = sequence.objective(self.cfg, seq.objective)[0]
         max_steps = int((self.cfg.get("sequence") or {}).get("max_steps") or 3)
         now = common.now_iso()
         with closing(self.connect()) as conn, conn:
@@ -426,14 +522,22 @@ class CRM:
                 thread_id = thread["id"]
                 conn.execute("DELETE FROM messages WHERE thread_id = ? AND status IN ('draft', 'failed')", (thread_id,))
                 conn.execute("""UPDATE threads SET slug = ?, to_addr = ?, angle = ?, reader = ?, source_label = ?, whatsapp = ?,
-                                draft_file = ?, draft_mtime = ?, updated_at = ? WHERE id = ?""",
-                             (slug, to, seq.angle, seq.reader, source, seq.whatsapp, path.name, mtime, now, thread_id))
+                                channel = ?, objective = ?, draft_file = ?, draft_mtime = ?, updated_at = ? WHERE id = ?""",
+                             (slug, to, seq.angle, seq.reader, source, seq.whatsapp, channel, objective, path.name, mtime,
+                              now, thread_id))
             else:
                 thread_id = conn.execute("""INSERT INTO threads(lead_id, slug, to_addr, status, angle, reader, source_label,
-                                            whatsapp, draft_file, draft_mtime, created_at, updated_at)
-                                            VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?)""",
-                                         (lead_id, slug, to, seq.angle, seq.reader, source, seq.whatsapp, path.name,
-                                          mtime, now, now)).lastrowid
+                                            whatsapp, channel, objective, draft_file, draft_mtime, created_at, updated_at)
+                                            VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                         (lead_id, slug, to, seq.angle, seq.reader, source, seq.whatsapp, channel, objective,
+                                          path.name, mtime, now, now)).lastrowid
+            if channel in sequence.MANUAL_CHANNELS:
+                conn.execute("""INSERT INTO messages(thread_id, direction, step, kind, status, subject, subjects, body,
+                                to_addr, day_offset, created_at) VALUES (?, 'out', 1, ?, 'draft', '', '[]', ?, ?, 0, ?)""",
+                             (thread_id, channel, seq.whatsapp if channel == "whatsapp" else seq.social, to, now))
+                self.log(conn, "borrador", f"Mensaje por {manual_label(channel, to)} importado de {path.name}.",
+                         lead_id, thread_id)
+                return True
             for step in seq.steps[:max_steps]:
                 conn.execute("""INSERT INTO messages(thread_id, direction, step, kind, status, subject, subjects, body,
                                 to_addr, day_offset, created_at) VALUES (?, 'out', ?, ?, 'draft', ?, ?, ?, ?, ?, ?)""",
@@ -445,38 +549,64 @@ class CRM:
         return True
 
     def start_draft(self, lead_id: str, slug: str = "", subjects: list[str] | None = None, body: str = "",
-                    note: str = "", angle: str = "") -> int:
-        """Primer email preparado en la bandeja, sin pasar por el análisis completo (a mano o con
-        «Redactar con IA»). Sigue el camino de siempre: «Para enviar», lint, firma, pie y topes.
-        Si ya hay uno preparado así, lo sustituye. Devuelve el id del mensaje."""
+                    note: str = "", angle: str = "", channel: str = "email", replace: bool = False,
+                    objective: str = "") -> int:
+        """Primer mensaje preparado en la bandeja, sin pasar por el análisis completo (a mano o con
+        «Redactar con IA»), por email, WhatsApp o redes (Instagram o Facebook). El email sigue el
+        camino de siempre («Para enviar», lint, firma, pie y topes); WhatsApp y redes, el suyo: los
+        envía Pablo y los marca (ver mark_manual_sent).
+
+        Si ya hay uno preparado así, lo sustituye. La secuencia que dejó el análisis solo se sustituye
+        con `replace` (sigue en su archivo: «Usar la secuencia del análisis» la recupera). `objective`
+        es la clave del objetivo (config/outreach.yaml; vacío = el de por defecto). Devuelve el id del
+        mensaje."""
+        if channel not in sequence.CHANNELS:
+            raise CRMError("Canal desconocido.")
+        objective = sequence.objective(self.cfg, objective)[0]
         thread = self.current_thread(lead_id)
         if thread and thread["status"] != "draft":
             raise CRMError("Ya hay una conversación con este negocio: escríbele desde ella.")
-        if thread and thread["draft_file"] != MANUAL:
+        if thread and thread["draft_file"] != MANUAL and not replace:
             raise CRMError("Ya tiene la secuencia que dejó el análisis: revísala en la ficha.")
-        contact = self.best_contact(lead_id)
-        to = (thread["to_addr"] if thread else "") or (contact["email"] if contact else "")
-        source = source_label(contact) if contact and to == contact["email"] else "vuestra web"
-        subjects = [" ".join(s.split()) for s in subjects or [] if s and s.strip()][:3]
+        same = thread["to_addr"] if thread and channel_of(thread) == channel else ""
+        if channel == "whatsapp":
+            ficha = phones.normalize(self.lead_phone(lead_id))
+            to = same or ficha
+            if not to:
+                raise CRMError("La ficha no tiene teléfono: no se puede preparar un WhatsApp.")
+            source = PHONE_SOURCE if to == ficha else "vuestra web"
+            subjects = []
+        elif channel == "social":
+            to = same or next(iter(self.lead_profiles(lead_id)), "")
+            source = social.network_label(to)
+            subjects = []
+        else:
+            contact = self.best_contact(lead_id)
+            to = same or (contact["email"] if contact else "")
+            source = source_label(contact) if contact and to == contact["email"] else "vuestra web"
+            subjects = [" ".join(s.split()) for s in subjects or [] if s and s.strip()][:3]
         body = body.replace("\r\n", "\n").strip()
         now = common.now_iso()
         with closing(self.connect()) as conn, conn:
             if thread:
                 thread_id = thread["id"]
                 conn.execute("DELETE FROM messages WHERE thread_id = ? AND status IN ('draft', 'failed')", (thread_id,))
-                conn.execute("UPDATE threads SET angle = ?, source_label = ?, updated_at = ? WHERE id = ?",
-                             (angle, source, now, thread_id))
+                conn.execute("""UPDATE threads SET angle = ?, source_label = ?, channel = ?, objective = ?, to_addr = ?,
+                                draft_file = ?, draft_mtime = 0, updated_at = ? WHERE id = ?""",
+                             (angle, source, channel, objective, to, MANUAL, now, thread_id))
             else:
                 thread_id = conn.execute("""INSERT INTO threads(lead_id, slug, to_addr, status, angle, reader, source_label,
-                                            draft_file, draft_mtime, created_at, updated_at)
-                                            VALUES (?, ?, ?, 'draft', ?, '', ?, ?, 0, ?, ?)""",
-                                         (lead_id, slug, to, angle, source, MANUAL, now, now)).lastrowid
+                                            channel, objective, draft_file, draft_mtime, created_at, updated_at)
+                                            VALUES (?, ?, ?, 'draft', ?, '', ?, ?, ?, ?, 0, ?, ?)""",
+                                         (lead_id, slug, to, angle, source, channel, objective, MANUAL, now, now)).lastrowid
             message_id = conn.execute("""INSERT INTO messages(thread_id, direction, step, kind, status, subject, subjects, body,
                                          to_addr, day_offset, note, created_at)
-                                         VALUES (?, 'out', 1, 'secuencia', 'draft', ?, ?, ?, ?, 0, ?, ?)""",
-                                      (thread_id, subjects[0] if subjects else "", json.dumps(subjects, ensure_ascii=False),
+                                         VALUES (?, 'out', 1, ?, 'draft', ?, ?, ?, ?, 0, ?, ?)""",
+                                      (thread_id, channel if channel in sequence.MANUAL_CHANNELS else "secuencia",
+                                       subjects[0] if subjects else "", json.dumps(subjects, ensure_ascii=False),
                                        body, to, note or None, now)).lastrowid
-            self.log(conn, "borrador", "Primer email preparado en la bandeja" + (f" ({note[:120]})" if note else "") + ".",
+            what = f"Primer mensaje por {manual_label(channel, to)}" if channel in sequence.MANUAL_CHANNELS else "Primer email"
+            self.log(conn, "borrador", f"{what} preparado en la bandeja" + (f" ({note[:120]})" if note else "") + ".",
                      lead_id, thread_id)
         return message_id
 
@@ -484,12 +614,27 @@ class CRM:
         msg = self.message(message_id)
         if not msg or msg["status"] not in ("draft", "failed"):
             raise CRMError("Ese mensaje ya no es un borrador.")
-        to = to.strip().lower()
+        if msg["kind"] == "whatsapp":
+            number = phones.normalize(to)
+            if to.strip() and not number:
+                raise CRMError("Ese número no parece válido. Escríbelo con el prefijo del país (+34...).")
+            to = number
+        elif msg["kind"] == "social":
+            profile = social.normalize(to)
+            if to.strip() and not profile:
+                raise CRMError("Eso no parece un perfil de Instagram o Facebook. Pega el enlace al perfil "
+                               "(instagram.com/... o facebook.com/...).")
+            to = profile
+        else:
+            to = to.strip().lower()
         with closing(self.connect()) as conn, conn:
             conn.execute("UPDATE messages SET subject = ?, body = ?, to_addr = ? WHERE id = ?",
                          (subject.strip(), body.replace("\r\n", "\n").strip(), to, message_id))
             if msg["step"] == 1 and to:
                 conn.execute("UPDATE threads SET to_addr = ?, updated_at = ? WHERE id = ?", (to, common.now_iso(), msg["thread_id"]))
+                if msg["kind"] == "social":
+                    conn.execute("UPDATE threads SET source_label = ? WHERE id = ?",
+                                 (social.network_label(to), msg["thread_id"]))
                 conn.execute("UPDATE messages SET to_addr = ? WHERE thread_id = ? AND status = 'draft'", (to, msg["thread_id"]))
 
     def skip(self, message_id: int) -> None:
@@ -527,6 +672,8 @@ class CRM:
             problems.append("Falta una dirección de email válida.")
         elif self.suppressed(to):
             problems.append("Esa dirección pidió la baja o rebotó: no se le vuelve a escribir.")
+        elif self.suppressed_lead(thread["lead_id"]):
+            problems.append("Este negocio pidió la baja por otro canal: no se le vuelve a escribir por ninguno.")
         if thread["outcome"] in ("baja", "rebote", "no_interesa", "perdido"):
             problems.append(f"La conversación está cerrada ({OUTCOMES[thread['outcome']].lower()}).")
         if msg["direction"] == "out" and msg["step"] and msg["step"] > 1 and thread["status"] == "replied":
@@ -552,6 +699,72 @@ class CRM:
     def cold_cap(self) -> int:
         return int((self.cfg.get("limits") or {}).get("cold_max_per_year") or 3)
 
+    def whatsapp_cap(self) -> int:
+        return int((self.cfg.get("limits") or {}).get("whatsapp_cold_max_per_year") or 1)
+
+    def manual_cap(self, kind: str) -> int:
+        key = "social_cold_max_per_year" if kind == "social" else "whatsapp_cold_max_per_year"
+        return int((self.cfg.get("limits") or {}).get(key) or 1)
+
+    def check_whatsapp(self, msg: dict, thread: dict, to: str) -> list[str]:
+        return self.check_manual(msg, thread, to)
+
+    def check_manual(self, msg: dict, thread: dict, to: str) -> list[str]:
+        """Motivos que impiden abrir y marcar como enviado un WhatsApp o un mensaje por redes. Lista
+        vacía = se puede."""
+        problems = []
+        kind = msg.get("kind") or "whatsapp"
+        number = address_for(kind, to)
+        if not (msg.get("body") or "").strip():
+            problems.append("El mensaje está vacío.")
+        if not number:
+            problems.append("Falta el enlace a su perfil de Instagram o Facebook." if kind == "social"
+                            else "Falta un número de teléfono válido.")
+        elif self.suppressed(number):
+            problems.append(("Ese perfil" if kind == "social" else "Ese número")
+                            + " pidió que no le escribieras: no se le vuelve a escribir.")
+        elif self.suppressed_lead(thread["lead_id"]):
+            problems.append("Este negocio pidió la baja por otro canal: no se le vuelve a escribir por ninguno.")
+        if thread["outcome"] in CLOSED_OUTCOMES:
+            problems.append(f"La conversación está cerrada ({OUTCOMES[thread['outcome']].lower()}).")
+        first, total = self.sent_today()
+        limits = self.limits()
+        if msg.get("step") == 1 and first >= limits.first:
+            problems.append(f"Tope diario de primeros contactos alcanzado ({limits.first}).")
+        if total >= limits.total:
+            problems.append(f"Tope diario de envíos alcanzado ({limits.total}).")
+        cap = self.manual_cap(kind)
+        if number and not self.has_replied(thread, number):
+            count = self.sent_to(number)
+            if count >= cap:
+                problems.append(f"Ya le has escrito {_n(count, 'vez', 'veces')} por {manual_label(kind, number)} en el "
+                                f"último año y no ha respondido. El tope sin su consentimiento es {cap}; se cambia en "
+                                "Ajustes › Envío.")
+        return problems
+
+    def suppressed_lead(self, lead_id: str) -> bool:
+        """Si alguna dirección del negocio pidió la baja (los rebotes no cuentan: son de esa dirección)."""
+        addresses = self.lead_addresses(lead_id)
+        if not addresses:
+            return False
+        with closing(self.connect()) as conn:
+            marks = ",".join("?" * len(addresses))
+            return conn.execute(f"SELECT 1 FROM suppressions WHERE reason = 'baja' AND email IN ({marks}) LIMIT 1",
+                                addresses).fetchone() is not None
+
+    def manual_warnings(self, kind: str, to: str) -> list[str]:
+        if kind == "social":
+            return [] if social.normalize(to) or not to else ["Eso no parece un perfil de Instagram o Facebook."]
+        return self.whatsapp_warnings(to)
+
+    def whatsapp_warnings(self, to: str) -> list[str]:
+        kind = phones.kind(to)
+        if kind == phones.LANDLINE:
+            return ["Ese número parece un fijo: casi nunca tienen WhatsApp. Compruébalo antes de abrirlo."]
+        if not kind and phones.normalize(to):
+            return ["No sé si ese número es un móvil (prefijo de otro país): compruébalo."]
+        return []
+
     def has_replied(self, thread: dict, to: str = "") -> bool:
         """Si ese negocio ya ha contestado (por email o marcado a mano): entonces ya no es un envío en frío."""
         if (thread.get("outcome") or "") in ("interesado", "no_ahora", "ganado") or thread.get("status") == "replied":
@@ -573,6 +786,16 @@ class CRM:
         if not msg:
             raise CRMError("No existe ese mensaje.")
         thread = self.thread(msg["thread_id"])
+        if msg["kind"] in sequence.MANUAL_CHANNELS:
+            to = msg["to_addr"] or thread["to_addr"] or ""
+            text = sequence.render_manual(msg["kind"], msg["body"] or "", self.cfg, thread["source_label"] or PHONE_SOURCE)
+            if msg["kind"] == "social":
+                link, shown = social.chat_link(to), social.pretty(to)
+            else:
+                link, shown = phones.wa_link(to, text), phones.pretty(to)
+            return {"subject": "", "body": text, "html": "", "to": to, "cold": True, "threaded": False,
+                    "in_reply_to": "", "references": [], "link": link, "phone": shown, "shown": shown,
+                    "network": manual_label(msg["kind"], to), "prefilled": msg["kind"] == "whatsapp"}
         sent = [m for m in self.messages(thread["id"]) if m["status"] in ("sent", "received") and m["message_id"]]
         base = thread["subject"] or next((m["subject"] for m in sent if m["direction"] == "out"), "") or msg["subject"] or ""
         reply_subject = base if base.lower().startswith("re:") else f"Re: {base}"
@@ -604,6 +827,13 @@ class CRM:
     def lint_problems(self, msg: dict) -> tuple[list[str], list[str]]:
         """(errores que bloquean el envío, avisos) del cuerpo según tools/lint_email.py."""
         import lint_email
+        thread = self.thread(msg["thread_id"]) or {}
+        key, goal = sequence.objective(self.cfg, thread.get("objective"))
+        cfg = sequence.with_objective(self.cfg, key)
+        if msg["kind"] in sequence.MANUAL_CHANNELS:
+            result = lint_email.lint_chat(msg["body"] or "", cfg, msg["kind"], intro=bool(goal.get("intro")))
+            hard = result["hard"]
+            return hard, [e for e in result["errors"] if e not in hard] + result["warnings"]
         if msg["kind"] == "respuesta_manual":
             thread = self.thread(msg["thread_id"])
             cold = not self.has_replied(thread, msg["to_addr"] or thread["to_addr"])
@@ -614,7 +844,7 @@ class CRM:
             return hard, []
         subjects = [msg["subject"]] if msg["step"] == 1 and msg["subject"] else []
         result = lint_email.lint_step(msg["body"] or "", subjects, msg["step"] or 1, msg["kind"] == "cierre",
-                                      self.cfg, require_options=False)
+                                      cfg, require_options=False, intro=bool(goal.get("intro")))
         hard = result["hard"]
         soft = [e for e in result["errors"] if e not in hard] + result["warnings"]
         return hard, soft
@@ -624,6 +854,9 @@ class CRM:
         msg = self.message(message_id)
         if not msg or msg["direction"] != "out" or msg["status"] not in ("draft", "failed"):
             raise CRMError("Ese mensaje no está pendiente de envío.")
+        if msg["kind"] in sequence.MANUAL_CHANNELS:
+            raise CRMError(f"Este mensaje va por {manual_label(msg['kind'], msg['to_addr'] or '')}, no por email: "
+                           "envíalo tú desde allí y márcalo como enviado.")
         thread = self.thread(msg["thread_id"])
         out = self.preview(message_id)
         problems = self.check_send(msg, thread, out["to"])
@@ -666,14 +899,49 @@ class CRM:
             self.log(conn, "enviado", f"{label} enviado a {out['to']}: «{out['subject']}».", thread["lead_id"], thread["id"])
         return out
 
+    def mark_whatsapp_sent(self, message_id: int) -> dict:
+        return self.mark_manual_sent(message_id)
+
+    def mark_manual_sent(self, message_id: int) -> dict:
+        """Registra el WhatsApp o el mensaje por redes que Pablo acaba de enviar desde su móvil o su cuenta.
+
+        La bandeja nunca lo envía: abre el chat (con el texto, en WhatsApp) y aquí se apunta, con las
+        mismas comprobaciones que un email (lint, bajas, topes) para que cuente en el historial y en
+        los topes."""
+        msg = self.message(message_id)
+        if (not msg or msg["direction"] != "out" or msg["kind"] not in sequence.MANUAL_CHANNELS
+                or msg["status"] not in ("draft", "failed")):
+            raise CRMError("Ese mensaje no está pendiente.")
+        thread = self.thread(msg["thread_id"])
+        out = self.preview(message_id)
+        problems = self.check_manual(msg, thread, out["to"]) + self.lint_problems(msg)[0]
+        if problems:
+            raise CRMError(" ".join(problems))
+        now = common.now_iso()
+        with closing(self.connect()) as conn, conn:
+            conn.execute("UPDATE messages SET status = 'sent', sent_at = ?, to_addr = ?, body = ?, error = NULL WHERE id = ?",
+                         (now, out["to"], out["body"], message_id))
+            conn.execute("UPDATE messages SET status = 'skipped' WHERE thread_id = ? AND status = 'draft' AND id != ?",
+                         (thread["id"], message_id))
+            conn.execute("UPDATE threads SET status = 'active', to_addr = ?, updated_at = ? WHERE id = ?",
+                         (out["to"], now, thread["id"]))
+            where = "desde tu móvil" if msg["kind"] == "whatsapp" else "desde tu cuenta"
+            self.log(conn, "enviado", f"Mensaje por {out['network']} enviado {where} a {out['shown']}.",
+                     thread["lead_id"], thread["id"])
+        return out
+
     def reset_sent(self, slug: str) -> dict:
         """Deshace un envío de prueba: la conversación vuelve a borrador y se reimporta del fichero de secuencia.
 
         Borra los mensajes enviados y recibidos de esa conversación, sus eventos de envío y las bajas
-        ligadas a su dirección. No toca nada fuera de esa conversación."""
+        ligadas a su dirección (y, si la baja salió de esta conversación, las que bloqueó en los demás
+        canales del negocio). No toca nada más."""
         with closing(self.connect()) as conn:
             row = conn.execute("SELECT id, lead_id, to_addr, status FROM threads WHERE slug = ? ORDER BY id DESC LIMIT 1",
                                (slug,)).fetchone()
+            own_optout = row is not None and conn.execute(
+                "SELECT 1 FROM threads t WHERE t.id = ? AND (t.outcome = 'baja' OR EXISTS (SELECT 1 FROM events e "
+                "WHERE e.thread_id = t.id AND e.kind = 'baja'))", (row["id"],)).fetchone() is not None
         if not row:
             raise CRMError(f"No hay conversación para «{slug}».")
         thread_id, lead_id, to_addr = row["id"], row["lead_id"], row["to_addr"]
@@ -683,7 +951,9 @@ class CRM:
             conn.execute("DELETE FROM messages WHERE thread_id = ?", (thread_id,))
             conn.execute("DELETE FROM events WHERE thread_id = ? AND kind IN ('enviado', 'error_envio', 'respuesta', 'rebote', 'baja')",
                          (thread_id,))
-            bajas = conn.execute("DELETE FROM suppressions WHERE email = ?", ((to_addr or "").lower(),)).rowcount
+            addresses = list(dict.fromkeys([(to_addr or "").lower(), *(self.lead_addresses(lead_id) if own_optout else [])]))
+            marks = ",".join("?" * len(addresses))
+            bajas = conn.execute(f"DELETE FROM suppressions WHERE email IN ({marks})", addresses).rowcount
             conn.execute("UPDATE threads SET status = 'draft', outcome = '', remind_at = NULL, draft_mtime = 0, updated_at = ? WHERE id = ?",
                          (common.now_iso(), thread_id))
             self.log(conn, "reset", f"Envío de prueba deshecho ({sent} enviados, {received} recibidos).", lead_id, thread_id)
@@ -713,6 +983,9 @@ class CRM:
         thread = self.thread(thread_id)
         if not thread:
             raise CRMError("No existe esa conversación.")
+        if channel_of(thread) in sequence.MANUAL_CHANNELS:
+            raise CRMError(f"Esta conversación va por {manual_label(channel_of(thread), thread['to_addr'] or '')}: "
+                           "sigue desde allí y marca aquí cómo va.")
         if signature is not None and signature not in sequence.SIGNATURE_LABELS:
             raise CRMError("Firma desconocida.")
         body = body.replace("\r\n", "\n").strip()
@@ -751,15 +1024,18 @@ class CRM:
         if outcome == "no_ahora" and not remind_at:
             days = int((self.cfg.get("replies") or {}).get("not_now_days") or 90)
             remind_at = (self.today() + timedelta(days=days)).isoformat()
-        closed = outcome in ("baja", "rebote", "no_interesa", "perdido", "ganado")
+        closed = outcome in (*CLOSED_OUTCOMES, "ganado") or (outcome == "sin_respuesta"
+                                                             and channel_of(thread) in sequence.MANUAL_CHANNELS)
         with closing(self.connect()) as conn, conn:
             status = "closed" if closed else ("replied" if thread["status"] == "replied" else thread["status"])
             conn.execute("UPDATE threads SET outcome = ?, remind_at = ?, status = ?, updated_at = ? WHERE id = ?",
                          (outcome, remind_at if outcome == "no_ahora" else None, status, common.now_iso(), thread_id))
             if closed or outcome in ("interesado", "no_ahora"):
                 conn.execute("UPDATE messages SET status = 'skipped' WHERE thread_id = ? AND status = 'draft' AND step > 1", (thread_id,))
-            if outcome == "baja" and thread["to_addr"]:
-                self.suppress(conn, thread["to_addr"], "baja")
+            if outcome == "baja":
+                if thread["to_addr"]:
+                    self.suppress(conn, thread["to_addr"], "baja")
+                self.suppress_lead(conn, thread["lead_id"])
             self.log(conn, "estado", f"Marcado como «{OUTCOMES[outcome] or 'sin estado'}»"
                      + (f", recordar el {remind_at}" if outcome == "no_ahora" else "") + ".", thread["lead_id"], thread_id)
 
@@ -830,6 +1106,7 @@ class CRM:
                 self.suppress(conn, parsed.get("from_email") or thread["to_addr"], "baja")
                 if thread["to_addr"]:
                     self.suppress(conn, thread["to_addr"], "baja")
+                self.suppress_lead(conn, lead)
                 conn.execute("UPDATE messages SET status = 'skipped' WHERE thread_id = ? AND status = 'draft'", (thread_id,))
                 conn.execute("UPDATE threads SET status = 'closed', outcome = 'baja', updated_at = ? WHERE id = ?",
                              (common.now_iso(), thread_id))
@@ -870,6 +1147,7 @@ class CRM:
                        r.decision AS ai, json_extract(r.result, '$.summary') AS ai_summary,
                        json_extract(r.result, '$.hook') AS ai_hook, json_extract(r.result, '$.hook_strength') AS ai_hook_strength,
                        t.id AS t_id, t.status AS t_status, t.outcome AS t_outcome, t.to_addr AS t_to, t.updated_at AS t_updated,
+                       t.channel AS t_channel,
                        (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id AND m.direction = 'out' AND m.status = 'sent') AS t_sent,
                        (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id AND m.direction = 'out' AND m.step IS NOT NULL
                             AND m.status != 'skipped') AS t_steps,
@@ -886,7 +1164,10 @@ class CRM:
         out = []
         for row in rows:
             item = dict(row)
-            item["email"] = item["t_to"] or item["email"] or ""
+            channel = item["t_channel"] if item["t_channel"] in sequence.MANUAL_CHANNELS else "email"
+            item["whatsapp"] = (item["t_to"] or "") if channel == "whatsapp" else ""
+            item["social"] = (item["t_to"] or "") if channel == "social" else ""
+            item["email"] = ("" if channel != "email" else item["t_to"] or "") or item["email"] or ""
             item["stage"] = self.stage(item, suppressed, min_score)
             item["stage_label"] = STAGES[item["stage"]]
             out.append(item)
@@ -895,7 +1176,8 @@ class CRM:
     @staticmethod
     def stage(row: dict, suppressed: set[str], min_score: int) -> str:
         outcome, status = row.get("t_outcome") or "", row.get("t_status") or ""
-        if outcome == "baja" or (row.get("email") and row["email"] in suppressed and outcome != "rebote"):
+        address = row.get("whatsapp") or row.get("social") or row.get("email")
+        if outcome == "baja" or (address and address in suppressed and outcome != "rebote"):
             return "baja"
         if outcome == "ganado":
             return "ganado"
@@ -908,7 +1190,7 @@ class CRM:
         if status == "closed":
             return "cerrado"
         if status == "draft":
-            return "listo" if row.get("email") else "sin_email"
+            return "listo" if address else "sin_email"
         if row.get("job") == "running" or row.get("a_status") == "running":
             return "analizando"
         if row.get("job") == "queued":
@@ -934,10 +1216,10 @@ class CRM:
         return "puntuado"
 
     def outbox(self) -> list[dict]:
-        """Primeros emails listos para revisar y enviar."""
+        """Primeros mensajes (email, WhatsApp o redes) listos para revisar y enviar."""
         with closing(self.connect()) as conn:
             rows = conn.execute("""
-                SELECT m.id, m.subject, m.to_addr, m.status, m.error, t.id AS thread_id, t.lead_id, t.angle, t.reader,
+                SELECT m.id, m.subject, m.to_addr, m.status, m.error, m.kind, m.body, t.id AS thread_id, t.lead_id, t.angle, t.reader,
                        json_extract(l.business, '$.name') AS name, json_extract(l.business, '$.phone') AS phone,
                        l.priority, r.decision AS ai
                 FROM messages m JOIN threads t ON t.id = m.thread_id JOIN leads l ON l.id = t.lead_id
@@ -1057,8 +1339,17 @@ class CRM:
             good = self.today().weekday() in weekdays
             next_day = sequence.next_send_day(self.today(), weekdays)
             when = "hoy es buen día para enviarlos" if good else f"mejor enviarlos el {next_day.strftime('%d/%m')}"
+            chats = sum(1 for d in ready if d["kind"] == "whatsapp")
+            dms = sum(1 for d in ready if d["kind"] == "social")
+            parts = [_n(len(ready) - chats - dms, "primer email listo", "primeros emails listos")] \
+                if len(ready) > chats + dms else []
+            if chats:
+                parts.append(_n(chats, "WhatsApp listo", "WhatsApp listos"))
+            if dms:
+                parts.append(_n(dms, "mensaje por redes listo", "mensajes por redes listos"))
+            text = ", ".join(parts[:-1]) + (" y " if len(parts) > 1 else "") + parts[-1]
             out.append({"level": "media", "kind": "enviar",
-                        "text": _n(len(ready), "primer email listo", "primeros emails listos") + " para revisar y enviar",
+                        "text": text + " para revisar y enviar",
                         "detail": f"{', '.join(d['name'] for d in ready[:4])}{'…' if len(ready) > 4 else ''}. {when.capitalize()}."})
         rows = self.lead_rows()
         doubtful = [r for r in rows if r["stage"] == "dudoso"]
@@ -1068,9 +1359,15 @@ class CRM:
                         "detail": "Decide tú: «Analizar a fondo» o «Descartar».", "stage": "dudoso"})
         no_email = [r for r in rows if r["stage"] == "sin_email"]
         if no_email:
+            mobiles = sum(1 for r in no_email if phones.is_mobile(r["phone"]))
+            profiles = sum(1 for r in no_email if not phones.is_mobile(r["phone"]) and self.lead_profiles(r["id"]))
+            hint = ((f"{_n(mobiles, 'tiene', 'tienen')} móvil: "
+                     + ("prepárale" if mobiles == 1 else "prepárales") + " un WhatsApp desde la ficha. ") if mobiles else "")
+            hint += (f"{_n(profiles, 'tiene', 'tienen')} Instagram o Facebook: puedes escribirle"
+                     + ("s" if profiles > 1 else "") + " por redes. ") if profiles else ""
             out.append({"level": "baja", "kind": "sin_email",
                         "text": _n(len(no_email), "borrador sin email de contacto", "borradores sin email de contacto"),
-                        "detail": "Búscalo a mano o llama: " + ", ".join(
+                        "detail": hint + "Busca el email a mano o llama: " + ", ".join(
                             f"{r['name']}{' (' + r['phone'] + ')' if r['phone'] else ''}" for r in no_email[:3]), "stage": "sin_email"})
         failed = [r for r in rows if r["stage"] == "analisis_fallido"]
         if failed:

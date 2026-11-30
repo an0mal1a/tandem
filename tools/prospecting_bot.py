@@ -36,6 +36,7 @@ import fetch
 import lead_score
 import reviewer as ai_reviewer
 import screenshot
+import tasks
 from discovery import (BudgetReached, CategoryCache, DataForSEO, ProviderError, csv_businesses, load_settings,
                        unknown_categories, words)
 from crm import CRM
@@ -80,9 +81,11 @@ def discover(queue: ReviewQueue, provider: DataForSEO, settings: dict, zones: li
              categories_by_sector: dict[str, list[str]] | None = None) -> int:
     queries = successes = 0
     limit = settings["search"]["listings_per_query"]
+    total = len(zones) * len(sectors)
     for zone in zones:
         coordinates = settings["zones"][zone]
         for sector in sectors:
+            tasks.report(f"Buscando fichas · {zone} · {sector}", queries, total)
             categories = (categories_by_sector or {}).get(sector, settings["sectors"][sector]["categories"])
             if not categories:
                 continue
@@ -145,6 +148,7 @@ def evaluate(queue: ReviewQueue, reviewer: SiteReviewer, provider: DataForSEO | 
             continue
         if counts["reviewed"] >= limit:
             continue
+        tasks.report(f"Revisando webs · {business.name}", counts["reviewed"], limit)
         try:
             review = asdict(reviewer.review(lead_id, business, provider, settings))
         except Exception as exc:  # noqa: BLE001: una ficha rara no debe tumbar el lote entero
@@ -197,6 +201,8 @@ def run_lot(args, queue: ReviewQueue, settings: dict) -> int:
             categories = checked_categories(queue, provider, settings)
             failures = discover(queue, provider, settings, zones, sectors, categories)
         counts = evaluate(queue, reviewer, provider, settings, source, args.limit, args.refresh, crm)
+        tasks.note(f"{counts['reviewed']} webs revisadas: {counts.get('hot', 0)} calientes y "
+                   f"{counts.get('warm', 0)} templadas nuevas.")
         summary = queue.summary(**thresholds(settings))
         LOG.info("Lote: %s webs revisadas, %s fichas fuera de perfil, %s calientes y %s templadas nuevas. "
                  "%s por revisar en la bandeja.", counts["reviewed"], counts["skipped"], counts.get("hot", 0),
@@ -209,6 +215,9 @@ def run_lot(args, queue: ReviewQueue, settings: dict) -> int:
             results = review_stage(queue, crm, settings, client, enqueue=not args.no_analyze)
             summary_out["ai"] = {d: sum(1 for r in results if r["decision"] == d)
                                  for d in ("analizar", "descartar", "dudoso", "error")}
+            if results:
+                tasks.note(f"{counts['reviewed']} webs revisadas, {counts.get('hot', 0)} calientes. Revisor IA: "
+                           f"{summary_out['ai']['analizar']} a analizar, {summary_out['ai']['dudoso']} dudosas.")
         resources.close()
         if not args.no_analyze:
             done = work_jobs(queue, crm, settings)
@@ -240,7 +249,11 @@ def work_jobs(queue: ReviewQueue, crm: CRM, settings: dict, maximum: int | None 
     queue.abandon_running()
     maximum = maximum or int((settings.get("autopilot") or {}).get("max_analyses_per_lot") or 3)
     results = []
+    total = min(maximum, crm.pending_jobs())
     while len(results) < maximum and (job := crm.next_job()):
+        card = queue.card(job["lead_id"]) or {}
+        tasks.report(f"Análisis completo · {(card.get('business') or {}).get('name') or job['lead_id']}", len(results),
+                     max(total, len(results) + 1))
         try:
             result = autopilot.analyze_lead(queue, crm, job["lead_id"], settings)
         except (ValueError, RuntimeError, OSError) as exc:
@@ -261,8 +274,10 @@ def worker_command(args, queue: ReviewQueue, settings: dict) -> int:
             results = work_jobs(queue, crm, settings, args.max)
     except RuntimeError as exc:
         LOG.info("%s Los trabajos en cola los recogerá ese proceso.", exc)
+        tasks.note("Ya había un proceso en marcha: él recoge los análisis en cola.")
         return 0
     LOG.info("Cola: %s análisis procesados.", len(results))
+    tasks.note(f"{len(results)} análisis completos." if results else "No había análisis en cola.")
     if not results and (paused := crm.paused_analysis()):
         LOG.info("Cola pausada en el trabajo %s. Elige cómo retomarla en Lotes.", paused)
     return 1 if any(r["status"] == "failed" for r in results) else 0
@@ -291,6 +306,9 @@ def review_command(args, queue: ReviewQueue, settings: dict) -> int:
                                args.min_score, not (args.no_enqueue or args.calibrar), args.modelo, not args.calibrar)
     if not results:
         LOG.info("No hay fichas pendientes del revisor IA.")
+    decided = {d: sum(1 for r in results if r["decision"] == d) for d in ("analizar", "descartar", "dudoso", "error")}
+    tasks.note(f"{len(results)} fichas: {decided['analizar']} a analizar, {decided['descartar']} descartadas y "
+               f"{decided['dudoso']} dudosas." if results else "No había fichas pendientes del revisor IA.")
     for r in results:
         mark = ""
         if truth:
@@ -439,6 +457,28 @@ def positive_int(raw: str) -> int:
     return value
 
 
+# Comandos largos que se ven en la bandeja mientras trabajan (tools/tasks.py): tipo de tarea y función.
+TASKS = {"run": ("lote", run_lot), "review": ("revisor", review_command), "worker": ("analisis", worker_command),
+         "analyze": ("analisis", analyze_command)}
+
+
+def tracked(args, queue: ReviewQueue, settings: dict) -> int:
+    kind, command = TASKS[args.action]
+    lead = (args.lead[0] if isinstance(args.lead, list) and len(args.lead) == 1 else args.lead) \
+        if getattr(args, "lead", None) else ""
+    label = tasks.KINDS[kind]
+    if lead and (card := queue.card(lead)):
+        label = f"{'Revisor IA' if kind == 'revisor' else 'Análisis completo'} · {card['business'].get('name') or lead}"
+    tasks.begin(tasks.Tasks(queue.connect), kind, label, lead)
+    try:
+        code = command(args, queue, settings)
+    except BaseException as exc:
+        tasks.finish(False, str(exc) or type(exc).__name__)
+        raise
+    tasks.finish(code == 0)
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=common.ROOT / "pipeline" / "review",
@@ -496,18 +536,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         settings = load_settings(args.config)
         queue = ReviewQueue(args.data_dir)
-        if args.action == "run":
-            return run_lot(args, queue, settings)
+        if args.action in TASKS and not getattr(args, "dry_run", False) and not getattr(args, "calibrar", False):
+            return tracked(args, queue, settings)
         if args.action == "categories":
             return categories_command(args, queue, settings)
-        if args.action == "analyze":
-            return analyze_command(args, queue, settings)
-        if args.action == "review":
-            return review_command(args, queue, settings)
         if args.action == "rescore":
             return rescore_command(args, queue, settings)
-        if args.action == "worker":
-            return worker_command(args, queue, settings)
         if args.action == "sync":
             return sync_command(args, queue, settings)
         if args.action == "reset-envio":

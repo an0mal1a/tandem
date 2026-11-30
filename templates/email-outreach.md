@@ -1,6 +1,7 @@
 # Secuencia de contacto: {{empresa}}
 
 Para: {{email publicado por el negocio, o vacío}}
+Objetivo: {{clave de «objectives» en config/outreach.yaml: contacto, venta...}}
 Ángulo: {{el hecho principal en una línea, p. ej. «la carta no se ve en el móvil»}}
 Lector: {{perfil de playbooks/reader-profiles.md}}
 
@@ -33,7 +34,10 @@ Hola:
 {{Despedida de verdad: es el último, puerta abierta, sin presión.}}
 
 ## WhatsApp (opcional)
-{{20-60 palabras, sin enlaces, una pregunta. Solo si el negocio publica un WhatsApp de empresa.}}
+{{Solo si además del email tiene un móvil en su ficha o en su web. 15-50 palabras: hola y quién
+eres en media frase, un hecho o una idea, una pregunta cerrada. Sin enlaces ni línea final (la
+añade la bandeja). Ver playbooks/whatsapp-style.md. Si NO hay email publicado, usa
+templates/whatsapp-outreach.md en lugar de esta plantilla.}}
 
 ---
 ## Notas internas (no se envían)

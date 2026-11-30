@@ -11,7 +11,9 @@
     <header class="thread-head">
       <div>
         <h2 id="hilo-title" class="thread-title">{{ thread.name }}</h2>
-        <p class="sub"><span class="addr">{{ thread.to_addr }}</span>{% if thread.subject %} · {{ thread.subject }}{% endif %}</p>
+        {% set wa = thread.channel == 'whatsapp' %}
+        {% set dm = thread.channel == 'social' %}
+        <p class="sub">{% if wa %}WhatsApp · <span class="addr">{{ phone_pretty(thread.to_addr) }}</span>{% elif dm %}<span class="addr">{{ social_pretty(thread.to_addr) if thread.to_addr else 'Redes (sin perfil)' }}</span>{% else %}<span class="addr">{{ thread.to_addr }}</span>{% if thread.subject %} · {{ thread.subject }}{% endif %}{% endif %}</p>
         <p class="panel-chips">
           {{ ui.chip(thread_labels.get(thread.status, thread.status), thread_tones.get(thread.status, 'slate')) }}
           {% if thread.outcome %}{{ ui.chip(outcomes[thread.outcome], outcome_tones.get(thread.outcome, 'slate')) }}{% endif %}
@@ -19,7 +21,7 @@
       </div>
       <div class="actions">
         <a class="btn" href="{{ url_for('lead', lead_id=thread.lead_id) }}">{{ ui.icon('file') }}Ficha</a>
-        {% if thread.status in ['active', 'paused'] %}
+        {% if thread.status in ['active', 'paused'] and not (wa or dm) %}
         <form method="post" action="{{ url_for('pausa', thread_id=thread.id) }}">
           <input type="hidden" name="token" value="{{ token }}">
           {% if thread.status == 'active' %}<button class="btn" name="pausar" value="1">{{ ui.icon('pause') }}Pausar la secuencia</button>{% else %}<button class="btn" name="pausar" value="0">{{ ui.icon('play') }}Reanudar la secuencia</button>{% endif %}
@@ -27,13 +29,14 @@
         {% endif %}
       </div>
     </header>
-    {% if thread.status in ['active', 'paused'] %}<p class="fine pad">{{ pending|length }} {{ 'email' if pending|length == 1 else 'emails' }} de la secuencia {{ 'pendiente' if pending|length == 1 else 'pendientes' }}. En cuanto respondan, se paran solos.</p>{% endif %}
+    {% if (wa or dm) and thread.status != 'draft' %}<p class="fine pad">Este primer contacto fue por {{ manual_label(thread.channel, thread.to_addr) }} y la conversación sigue allí: aquí solo se apunta cómo va. Sin seguimientos automáticos.</p>
+    {% elif thread.status in ['active', 'paused'] %}<p class="fine pad">{{ pending|length }} {{ 'email' if pending|length == 1 else 'emails' }} de la secuencia {{ 'pendiente' if pending|length == 1 else 'pendientes' }}. En cuanto respondan, se paran solos.</p>{% endif %}
 
     <form method="post" action="{{ url_for('estado', thread_id=thread.id) }}" class="outcomes pad">
       <input type="hidden" name="token" value="{{ token }}">
       <span class="decision-label">Marcar como</span>
       <span class="segmented">
-        {% for key, label in [('interesado', 'Interesado'), ('no_interesa', 'No le interesa'), ('ganado', 'Ganado'), ('perdido', 'Perdido'), ('baja', 'Baja')] %}
+        {% for key, label in [('interesado', 'Interesado'), ('no_interesa', 'No le interesa'), ('ganado', 'Ganado'), ('perdido', 'Perdido'), ('baja', 'Baja')] + ([('sin_respuesta', 'Sin respuesta')] if (wa or dm) else []) %}
         <button name="outcome" value="{{ key }}" aria-pressed="{{ 'true' if thread.outcome == key else 'false' }}">{{ label }}</button>
         {% endfor %}
       </span>
@@ -52,8 +55,10 @@
       {% endfor %}
     </div>
 
+    {% if not (wa or dm) %}
     {% set from_lead = False %}
     {% include "crm/_composer.html" %}
+    {% endif %}
   </section>
 </div>
 {% endblock %}

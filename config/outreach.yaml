@@ -20,6 +20,12 @@ sender:
   # darse de baja (LSSI art. 20-21 y RGPD art. 14). {source} es «vuestra web» o «vuestra ficha
   # de Google» según dónde se encontró el email.
   footer: "Os escribo a esta dirección porque aparece en {source}. Si no queréis más mensajes, contestad «baja» y no vuelvo a escribir."
+  # Línea final de todo WhatsApp comercial (va aparte, debajo del mensaje): de dónde sale el
+  # número y cómo pedir que no se escriba más. {source} es «vuestra ficha de Google» casi siempre.
+  whatsapp_footer: "He visto este número en {source}. Si no os interesa, decídmelo y no vuelvo a escribiros."
+  # Línea final de todo mensaje por Instagram o Facebook. Ya se ve quién escribe (tu perfil), así
+  # que basta con cómo pedir que no escribas más. {source} es «Instagram» o «Facebook».
+  social_footer: "Si no os interesa, decídmelo y no vuelvo a escribiros."
 
 # Secuencia de primer contacto. Días desde el email 1.
 # OJO LEGAL (España): la LSSI art. 21 exige consentimiento previo para comunicaciones
@@ -46,12 +52,22 @@ limits:
   # Emails de Gmail, Hotmail, etc. publicados por el negocio: se avisan como «gratuito».
   # true = no se pueden enviar desde la bandeja.
   block_free_email_domains: false
+  # WhatsApp al año a un mismo número que nunca ha respondido. La LSSI trata el WhatsApp
+  # comercial como el email (art. 21: consentimiento previo) y WhatsApp bloquea los números que
+  # la gente denuncia como spam: por eso un solo mensaje y nada de seguimientos.
+  whatsapp_cold_max_per_year: 1
+  # Mensajes por Instagram o Facebook al año a un mismo perfil que nunca ha respondido. Uno: las
+  # redes limitan las cuentas que escriben a desconocidos y los mensajes acaban en «Solicitudes».
+  social_cold_max_per_year: 1
 
 # Longitud del cuerpo (sin firma ni pie). Lo comprueba tools/lint_email.py.
 words:
   first: [40, 95]
   followup: [18, 75]
-  whatsapp: [20, 60]
+  # WhatsApp: más corto que el email 1 y sin la línea final que añade la bandeja.
+  whatsapp: [15, 50]
+  # Instagram y Facebook: lo más corto (se lee en la vista previa de «Solicitudes de mensajes»).
+  social: [12, 45]
 
 replies:
   # Avisa en «Hoy» si una respuesta lleva más de estas horas sin contestar.
@@ -69,3 +85,37 @@ replies:
 writer:
   model: codex-cli/gpt-6.1-terra
   cli_model: sonnet
+  # Objetivo por defecto del primer contacto (una clave de «objectives»). En la ficha se puede
+  # elegir otro para cada mensaje.
+  objective: contacto
+  # Orden de preferencia de canal para el primer contacto: se propone el primero para el que el
+  # negocio publica una dirección (email; móvil en su ficha; Instagram o Facebook enlazado).
+  # Si prefieres redes antes que WhatsApp para escribir a desconocidos, pon: [email, social, whatsapp].
+  channels: [email, whatsapp, social]
+
+# Objetivos del primer contacto: qué busca quien redacta (la IA de la ficha y el agente
+# outreach-writer). Añade los tuyos con otra clave. Campos:
+#   label  nombre en la bandeja
+#   goal   qué buscas, en una o dos frases: lo lee quien redacta
+#   intro  true = puede presentarse al empezar («Soy Pablo, hago webs...»)
+#   words  longitudes propias (first, followup, whatsapp, social) en lugar de las de «words»
+# Las reglas de no ofender, sin seguridad ni cifras, valen para todos (las comprueba el lint).
+objectives:
+  contacto:
+    label: Contacto inicial
+    goal: >-
+      Conseguir una respuesta y abrir conversación, sin vender todavía. Cuenta un hecho probado
+      de su web o su ficha y ofrece algo pequeño y útil (unas notas, un vídeo corto). No digas
+      que vendes webs ni hables de precios o presupuestos.
+  venta:
+    label: Venta directa
+    goal: >-
+      Que quede claro desde el principio quién eres y qué les propones hacer. Preséntate en una
+      frase, cuenta lo que has visto (un hecho probado), lo que harías tú en concreto y ofrece un
+      boceto o una propuesta sin compromiso. Habla de lo que harías, no de lo que está mal en lo
+      suyo.
+    intro: true
+    words:
+      first: [50, 120]
+      whatsapp: [20, 60]
+      social: [20, 55]

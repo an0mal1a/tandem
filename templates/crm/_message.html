@@ -1,11 +1,11 @@
-{# Un email de la secuencia o de la conversación. Variables: msg, next (opcional). #}
+{# Un email, WhatsApp o mensaje por redes de la secuencia o de la conversación. Variables: msg, next (opcional). #}
 {% import "crm/_ui.html" as ui with context %}
 {% set editable = msg.direction == 'out' and msg.status in ['draft', 'failed'] %}
 <article class="mail {{ msg.direction }} status-{{ msg.status }}{% if editable %} is-editable{% endif %}" id="m{{ msg.id }}">
   <header class="mail-head">
-    <span class="mail-step">{% if msg.direction == 'in' %}{{ ui.icon('inbox') }}{% else %}{{ ui.icon('send') }}{% endif %}{% if msg.step %}Email {{ msg.step }}{% if msg.kind == 'cierre' %} · cierre{% endif %}{% elif msg.direction == 'in' %}{{ {'respuesta': 'Respuesta', 'baja': 'Baja', 'rebote': 'Rebote', 'ausencia': 'Ausencia'}.get(msg.kind, 'Recibido') }}{% else %}Mensaje tuyo{% endif %}</span>
+    <span class="mail-step">{% if msg.kind == 'whatsapp' %}{{ ui.icon('chat') }}WhatsApp{% elif msg.kind == 'social' %}{{ ui.icon('at') }}{{ manual_label('social', msg.to_addr or '')|capitalize }}{% else %}{% if msg.direction == 'in' %}{{ ui.icon('inbox') }}{% else %}{{ ui.icon('send') }}{% endif %}{% if msg.step %}Email {{ msg.step }}{% if msg.kind == 'cierre' %} · cierre{% endif %}{% elif msg.direction == 'in' %}{{ {'respuesta': 'Respuesta', 'baja': 'Baja', 'rebote': 'Rebote', 'ausencia': 'Ausencia'}.get(msg.kind, 'Recibido') }}{% else %}Mensaje tuyo{% endif %}{% endif %}</span>
     <span class="mail-state">
-      {% if msg.status == 'sent' %}{{ ui.chip('Enviado', 'slate') }}<span class="num">{{ fmt(msg.sent_at) }}</span>
+      {% if msg.status == 'sent' %}{{ ui.chip('Enviado desde tu móvil' if msg.kind == 'whatsapp' else ('Enviado desde tu cuenta' if msg.kind == 'social' else 'Enviado'), 'slate') }}<span class="num">{{ fmt(msg.sent_at) }}</span>
       {% elif msg.status == 'received' %}{{ ui.chip('Recibido', 'emerald') }}<span class="num">{{ fmt(msg.received_at) }}</span><span class="addr">{{ msg.from_addr }}</span>
       {% elif msg.status == 'skipped' %}{{ ui.chip('No se enviará', 'slate') }}
       {% elif msg.status == 'failed' %}{{ ui.chip('Falló', 'rose') }}<span class="bad-text">{{ msg.error }}</span>
@@ -14,7 +14,52 @@
       {% else %}{{ ui.chip('Borrador', 'slate') }}{% endif %}
     </span>
   </header>
-  {% if editable %}
+  {% if editable and msg.kind in manual_channels %}
+  {% set wa_msg = msg.kind == 'whatsapp' %}
+  {% set net = msg.preview.network if msg.preview else 'redes' %}
+  {% if msg.note %}<p class="note mail-note">{{ ui.icon('sparkles') }}<span>{{ msg.note }}</span></p>{% endif %}
+  <form method="post" action="{{ url_for('manual_sent', message_id=msg.id) }}" class="mail-form">
+    <input type="hidden" name="token" value="{{ token }}">
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    <div class="mail-fields">
+      {% if wa_msg %}
+      <label class="mail-field"><span>Móvil</span><input type="tel" name="to" value="{{ phone_pretty(msg.to_addr) if msg.to_addr else '' }}" placeholder="+34 6XX XXX XXX" autocomplete="off" required></label>
+      {% else %}
+      <label class="mail-field"><span>Perfil</span><input type="url" name="to" value="{{ msg.to_addr or '' }}" placeholder="https://www.instagram.com/negocio/" autocomplete="off" required></label>
+      {% endif %}
+    </div>
+    <textarea name="body" rows="6" aria-label="{{ 'Mensaje de WhatsApp' if wa_msg else 'Mensaje por ' ~ net }}">{{ msg.body }}</textarea>
+    {% set blocking = (msg.blocked or []) | reject('in', msg.hard or []) | list %}
+    {% if msg.hard or msg.soft or blocking %}
+    <ul class="lint" aria-label="Avisos del lint">
+      {% for e in msg.hard %}<li class="is-hard">{{ ui.icon('alert') }}<span>{{ e }}</span></li>{% endfor %}
+      {% for e in blocking %}<li class="is-hard">{{ ui.icon('alert') }}<span>{{ e }}</span></li>{% endfor %}
+      {% for e in msg.soft %}<li class="is-soft">{{ ui.icon('info') }}<span>{{ e }}</span></li>{% endfor %}
+    </ul>
+    {% endif %}
+    {% if wa_msg %}
+    <details class="disclosure">
+      <summary>{{ ui.icon('chevron', 'disclosure-icon') }}Ver exactamente lo que se envía (con la línea final)</summary>
+      <pre class="mail-body">{{ msg.preview.body if msg.preview else '' }}</pre>
+    </details>
+    {% else %}
+    <label class="copy-box"><span>Texto para pegar en {{ net }} (con la línea final). Haz clic dentro, Ctrl+A y Ctrl+C:</span>
+      <textarea readonly rows="5">{{ msg.preview.body if msg.preview else '' }}</textarea>
+    </label>
+    {% endif %}
+    <p class="fine wa-hint">{% if msg.blocked %}Corrige lo marcado en rojo para poder abrirlo.{% elif wa_msg %}«Abrir en WhatsApp» abre el chat con el texto guardado (si lo cambias, guarda antes). Lo envías tú desde WhatsApp y después pulsas «Ya lo he enviado».{% else %}«Abrir en {{ net }}» abre el chat con su perfil, pero {{ net }} no deja poner el texto por enlace: cópialo de arriba (si lo cambias, guarda antes), pégalo, envíalo desde tu cuenta y pulsa «Ya lo he enviado».{% endif %}</p>
+    <footer class="mail-actions">
+      <button class="btn" formaction="{{ url_for('save_message', message_id=msg.id) }}">Guardar cambios</button>
+      <span class="spacer"></span>
+      {% if msg.blocked %}
+      <button type="button" class="btn primary" disabled>{{ ui.icon('chat') }}Abrir en {{ net }}</button>
+      {% else %}
+      <a class="btn primary" href="{{ msg.preview.link }}" target="_blank" rel="noopener noreferrer">{{ ui.icon('chat') }}Abrir en {{ net }}<span class="visually-hidden"> (se abre en otra pestaña)</span></a>
+      <button class="btn">{{ ui.icon('check') }}Ya lo he enviado</button>
+      {% endif %}
+    </footer>
+  </form>
+  {% elif editable %}
   {% if msg.note and msg.step == 1 %}<p class="note mail-note">{{ ui.icon('sparkles') }}<span>{{ msg.note }}</span></p>{% endif %}
   <form method="post" action="{{ url_for('send_message', message_id=msg.id) }}" class="mail-form">
     <input type="hidden" name="token" value="{{ token }}">

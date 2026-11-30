@@ -1,0 +1,45 @@
+{# Contenido del iframe de tareas: arriba, una línea; en el sitio donde se lanzó (here), una tarjeta.
+   Se recarga sola cada pocos segundos mientras hay algo en marcha y se para al terminar. #}
+{% import "crm/_ui.html" as ui with context %}
+{% import "crm/_tasks.html" as tk %}
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  {% if refresh %}<meta http-equiv="refresh" content="{{ refresh }}">{% endif %}
+  <title>Tareas en segundo plano</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='crm.css') }}">
+</head>
+<body class="taskframe{% if here %} is-here{% endif %}">
+{% set t = rows[0] if rows else none %}
+{% if not t %}
+  <p class="task-empty">{% if here %}No hay nada en marcha.{% endif %}</p>
+{% elif not here %}
+  <a class="taskline is-{{ t.status }}" href="{{ url_for('tareas') }}" target="_top">
+    {{ tk.mark(t) }}
+    <span class="taskline-text"><b>{{ t.label }}</b>{% if t.active %}{% if t.step %} · {{ t.step }}{% endif %}{% elif t.status == 'failed' %} · falló{% else %} · terminada{% endif %}</span>
+    {{ tk.progress(t, ui) }}
+    {% if rows|length > 1 %}<span class="taskline-more num">+{{ rows|length - 1 }}</span>{% endif %}
+  </a>
+{% else %}
+  <div class="taskcard is-{{ t.status }}" role="status">
+    <p class="taskcard-head">
+      {{ tk.mark(t) }}<b>{{ t.label }}</b>{{ ui.chip(t.status_label, tk.tone(t)) }}
+      <span class="spacer"></span>
+      <span class="muted num">{{ tk.took(t.elapsed) }}</span>
+    </p>
+    {% if t.active %}
+    <p class="taskcard-step">{{ t.step or 'Arrancando…' }}{% if t.detail %} <span class="muted">· {{ t.detail }}</span>{% endif %}</p>
+    <p class="taskcard-progress">{{ tk.progress(t, ui) }}</p>
+    {% elif t.status == 'failed' %}
+    <p class="taskcard-step bad-text">{{ t.error or 'Terminó con errores.' }}</p>
+    <p class="taskcard-links"><a href="{{ url_for('tareas') }}" target="_top">Ver el registro</a>{% if t.kind == 'analisis' %} · <a href="{{ url_for('analysis_queue') }}" target="_top">Cola de análisis</a>{% endif %}</p>
+    {% else %}
+    <p class="taskcard-step">{{ t.summary or 'Terminada.' }}</p>
+    <p class="taskcard-links"><a class="btn sm" href="{{ t.origin }}" target="_top">Recargar para ver el resultado</a></p>
+    {% endif %}
+    {% if rows|length > 1 %}<p class="taskcard-more"><a href="{{ url_for('tareas') }}" target="_top">y {{ rows|length - 1 }} más en Tareas</a></p>{% endif %}
+  </div>
+{% endif %}
+</body>
+</html>

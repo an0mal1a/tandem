@@ -22,6 +22,7 @@
     <form method="post" action="{{ url_for('analyze', lead_id=card.id) }}"><input type="hidden" name="token" value="{{ token }}"><button class="btn primary" {% if review.status == 'no_website' %}disabled title="No tiene web propia que analizar"{% elif not cli_allowed %}disabled title="Sin análisis completo en esta instalación (TANDEM_ALLOW_CLI=0)"{% endif %}>{{ ui.icon('play') }}Analizar a fondo</button></form>
   </div>
 </header>
+{% if lead_live %}<iframe class="task-here" src="{{ url_for('task_bar', lead=card.id) }}" title="Cómo va lo que has lanzado para esta ficha"></iframe>{% endif %}
 
 <form method="post" action="{{ url_for('decision', lead_id=card.id) }}" class="decision bar pad">
   <input type="hidden" name="token" value="{{ token }}">
@@ -61,39 +62,90 @@
       </div>
     </section>
 
+    {% set wa = thread and thread.channel == 'whatsapp' %}
+    {% set dm = thread and thread.channel == 'social' %}
+    {% set by_hand = wa or dm %}
+    {% macro prep_form(replace=False, compact=False) %}
+    {% set phone_type = phone_kind(business.phone) %}
+    <form method="post" action="{{ url_for('prepare', lead_id=card.id) }}" class="prep-form">
+      <input type="hidden" name="token" value="{{ token }}">
+      {% if replace %}<input type="hidden" name="reemplazar" value="1">{% endif %}
+      <fieldset class="channel-pick">
+        <legend class="visually-hidden">Canal</legend>
+        <label><input type="radio" name="canal" value="email"{% if default_channel == 'email' %} checked{% endif %}>{{ ui.icon('mail') }}Email</label>
+        <label><input type="radio" name="canal" value="whatsapp"{% if default_channel == 'whatsapp' %} checked{% endif %}{% if not business.phone %} disabled{% endif %}>{{ ui.icon('chat') }}WhatsApp</label>
+        <label><input type="radio" name="canal" value="social"{% if default_channel == 'social' %} checked{% endif %}>{{ ui.icon('at') }}Redes</label>
+      </fieldset>
+      <label class="field"><span>Objetivo</span>
+        <select name="objetivo">
+          {% for key, label, goal in objective_options %}<option value="{{ key }}"{% if key == ((thread.objective if thread else '') or default_objective) %} selected{% endif %} title="{{ goal }}">{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="field grow"><span>Indicaciones para la IA (opcional)</span><input type="text" name="indicaciones" maxlength="{{ max_instructions }}" placeholder="En inglés · habla de las reservas · más directo…"></label>
+      <span class="prep-actions">
+        <button class="btn {{ '' if compact else 'primary' }}" name="modo" value="ia">{{ ui.icon('sparkles') }}Redactar con IA</button>
+        <button class="btn" name="modo" value="manual">{{ ui.icon('pencil') }}Escribirlo yo</button>
+      </span>
+    </form>
+    <p class="fine prep-channel">
+      Se propone {{ {'email': 'email', 'whatsapp': 'WhatsApp', 'social': 'un mensaje por redes'}[default_channel] }}{% if default_channel == 'whatsapp' %}: no publica email y su teléfono es un móvil{% elif default_channel == 'social' %}: no publica email ni móvil, y enlaza {{ social_label(profiles[0]) }}{% elif not channel_ready.email %} (no publica email: ponlo a mano o elige otro canal){% endif %}.
+      {% if phone_type == 'fijo' %}Su teléfono es un fijo: casi nunca tienen WhatsApp.{% elif business.phone and not phone_type %}No sé si su teléfono es un móvil: compruébalo antes de elegir WhatsApp.{% endif %}
+      {% if not profiles %}No enlaza Instagram ni Facebook: para Redes, pega el enlace de su perfil en el mensaje.{% endif %}
+      El email pasa por el lint, la firma, el pie y los topes. WhatsApp y redes los envías tú: la bandeja abre el chat.
+    </p>
+    {% endmacro %}
+
     <section class="card" aria-labelledby="secuencia" id="secuencia">
       <header class="card-head">
-        <h2 id="secuencia">{{ ui.icon('mail') }}Secuencia de emails</h2>
+        <h2 id="secuencia">{% if wa %}{{ ui.icon('chat') }}Mensaje de WhatsApp{% elif dm %}{{ ui.icon('at') }}Mensaje por {{ social_label(thread.to_addr) if social_label(thread.to_addr) != 'redes' else 'redes' }}{% else %}{{ ui.icon('mail') }}Secuencia de emails{% endif %}</h2>
         {% if thread and thread.status != 'draft' %}<a class="card-link" href="{{ url_for('hilo', thread_id=thread.id) }}">Ver conversación{{ ui.icon('chevron') }}</a>{% endif %}
       </header>
       <div class="card-body">
         {% if thread %}
         {% set manual = thread.draft_file == manual_draft %}
         <dl class="facts inline">
+          <div><dt>Objetivo</dt><dd>{{ objective_label(thread.objective) }}</dd></div>
           <div><dt>Ángulo</dt><dd>{{ angle_text(thread.angle) or '—' }}</dd></div>
           {% if not manual %}<div><dt>Lector</dt><dd>{{ thread.reader or '—' }}</dd></div>{% endif %}
           <div><dt>Origen</dt><dd{% if not manual %} class="mono"{% endif %}>{{ 'Preparado en la bandeja' if manual else (thread.draft_file or '—') }}</dd></div>
           {% if thread.outcome %}<div><dt>Estado</dt><dd>{{ outcomes[thread.outcome] }}</dd></div>{% endif %}
         </dl>
-        {% if thread.status == 'draft' and manual %}
+        {% if thread.status == 'draft' %}
         <div class="prep-bar">
+          {% if manual %}
           <form method="post" action="{{ url_for('prepare', lead_id=card.id) }}">
             <input type="hidden" name="token" value="{{ token }}">
+            <input type="hidden" name="canal" value="{{ thread.channel if by_hand else 'email' }}">
+            <input type="hidden" name="objetivo" value="{{ thread.objective or '' }}">
             <button class="btn sm" name="modo" value="ia">{{ ui.icon('sparkles') }}Volver a redactar con IA</button>
           </form>
-          {% if analysis_draft %}
+          {% endif %}
+          {% if not wa and (thread.whatsapp or '').strip() and business.phone %}
+          <form method="post" action="{{ url_for('prepare', lead_id=card.id) }}">
+            <input type="hidden" name="token" value="{{ token }}">
+            <button class="btn sm" name="modo" value="version_wa">{{ ui.icon('chat') }}Usar la versión WhatsApp</button>
+          </form>
+          {% endif %}
+          {% if manual and analysis_draft %}
           <form method="post" action="{{ url_for('import_sequence', lead_id=card.id) }}">
             <input type="hidden" name="token" value="{{ token }}">
             <button class="btn sm">{{ ui.icon('file') }}Usar la secuencia del análisis</button>
           </form>
           <span class="fine">El análisis dejó <span class="mono">{{ analysis_draft }}</span>. Cargarla sustituye este borrador.</span>
-          {% else %}
+          {% elif manual %}
           <span class="fine">Redactar de nuevo sustituye el texto de abajo.</span>
           {% endif %}
         </div>
         {% endif %}
         <div class="mails">{% for msg in messages if not (msg.kind == 'respuesta_manual' and msg.status in ['draft', 'failed']) %}{% include "crm/_message.html" %}{% endfor %}</div>
-        {% if thread.whatsapp %}<details class="disclosure"><summary>{{ ui.icon('chevron', 'disclosure-icon') }}Versión WhatsApp</summary><pre class="mail-body">{{ thread.whatsapp }}</pre></details>{% endif %}
+        {% if not wa and thread.whatsapp %}<details class="disclosure"><summary>{{ ui.icon('chevron', 'disclosure-icon') }}Versión WhatsApp del análisis</summary><pre class="mail-body">{{ thread.whatsapp }}</pre></details>{% endif %}
+        {% if by_hand and thread.status != 'draft' %}<p class="note">{{ ui.icon('info') }}<span>La conversación sigue en {{ manual_label(thread.channel, thread.to_addr) }}. Cuando contesten (o si no lo hacen), márcalo en la conversación para que cuente en el embudo.</span></p>{% endif %}
+        {% if thread.status == 'draft' %}
+        <details class="disclosure prep-more">
+          <summary>{{ ui.icon('chevron', 'disclosure-icon') }}Preparar otro mensaje (email, WhatsApp o redes){% if not manual %}: sustituye la secuencia del análisis, que sigue en su archivo{% endif %}</summary>
+          <div class="prep-more-body">{{ prep_form(replace=not manual, compact=True) }}</div>
+        </details>
+        {% endif %}
         {% else %}
         {% if card.analysis and card.analysis.status == 'done' %}
         <p>El análisis terminó sin secuencia de emails{% if card.analysis.potential %} (potencial {{ card.analysis.potential }}){% endif %}. Motivo, según el análisis:</p>
@@ -107,25 +159,16 @@
         {% endif %}
         <div class="prep">
           <div class="prep-text">
-            <p class="prep-title">{{ ui.icon('pencil') }}Preparar el primer email sin análisis completo</p>
-            <p class="fine">{% if ai and ai.decision == 'descartar' %}El revisor IA lo descartó, pero la decisión es tuya. {% endif %}La IA lo redacta con lo que hay en esta ficha (Google, escaneo y revisor); solo señala lo comprobado. Pasa por el lint, la firma, el pie y los topes de siempre, y nada sale sin tu «Enviar».</p>
+            <p class="prep-title">{{ ui.icon('pencil') }}Preparar el primer mensaje sin análisis completo</p>
+            <p class="fine">{% if ai and ai.decision == 'descartar' %}El revisor IA lo descartó, pero la decisión es tuya. {% endif %}La IA lo redacta con lo que hay en esta ficha (Google, escaneo y revisor) y solo señala lo comprobado. Nada sale sin que tú lo envíes.</p>
           </div>
-          <div class="prep-actions">
-            <form method="post" action="{{ url_for('prepare', lead_id=card.id) }}">
-              <input type="hidden" name="token" value="{{ token }}">
-              <button class="btn primary" name="modo" value="ia">{{ ui.icon('sparkles') }}Redactar con IA</button>
-            </form>
-            <form method="post" action="{{ url_for('prepare', lead_id=card.id) }}">
-              <input type="hidden" name="token" value="{{ token }}">
-              <button class="btn" name="modo" value="manual">{{ ui.icon('pencil') }}Escribirlo yo</button>
-            </form>
-          </div>
+          {{ prep_form() }}
         </div>
         {% endif %}
       </div>
     </section>
 
-    {% if thread and thread.status != 'draft' %}
+    {% if thread and thread.status != 'draft' and not by_hand %}
     <section class="card" aria-label="Escribir un mensaje">
       <div class="card-body composer-wrap">
         {% set from_lead = True %}
@@ -158,7 +201,8 @@
         <div><dt>Categoría</dt><dd>{{ business.category or '—' }}{% if business.category_ids|length > 1 %}<span class="dd-sub">{{ business.category_ids[1:]|join(', ') }}</span>{% endif %}</dd></div>
         <div><dt>Sector del perfil</dt><dd>{{ lead.sector_label or '—' }}{% if lead.tier %} · nivel {{ lead.tier }}{% endif %}</dd></div>
         <div><dt>Google</dt><dd><span class="num">{{ business.reviews or 0 }}</span> reseñas{% if business.rating %} · <span class="num">{{ '%.1f'|format(business.rating) }}</span> de 5{% endif %}<span class="dd-sub">{{ 'Ficha verificada' if business.claimed else 'Ficha sin verificar' }}{% if business.photos %} · {{ business.photos }} fotos{% endif %}</span></dd></div>
-        <div><dt>Teléfono</dt><dd class="addr">{{ business.phone or '—' }}</dd></div>
+        <div><dt>Teléfono</dt><dd><span class="addr">{{ phone_pretty(business.phone) if business.phone else '—' }}</span>{% if business.phone %} {{ ui.chip(phone_kind(business.phone) or 'sin confirmar', 'emerald' if phone_kind(business.phone) == 'móvil' else 'slate', False) }}{% endif %}</dd></div>
+        <div><dt>Redes</dt><dd>{% for url in profiles %}<a class="addr" href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ social_pretty(url) }}<span class="visually-hidden"> (se abre en otra pestaña)</span></a>{% if not loop.last %}<br>{% endif %}{% else %}—{% endfor %}</dd></div>
         <div><dt>Web</dt><dd>{{ verdicts.get(review.status, '—') }}{% if review.website %}<span class="dd-sub mono">{{ review.website }}</span>{% endif %}</dd></div>
       </dl>
     </section>

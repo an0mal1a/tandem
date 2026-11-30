@@ -1,0 +1,43 @@
+{% extends "crm/_base.html" %}
+{% import "crm/_ui.html" as ui with context %}
+{% import "crm/_tasks.html" as tk %}
+{% block title %}Tareas{% endblock %}
+{% block head %}{% if refresh %}<meta http-equiv="refresh" content="{{ refresh }}">{% endif %}{% endblock %}
+{% block crumbs %}<a href="{{ url_for('lotes') }}">Lotes</a>{{ ui.icon('chevron', 'crumb-sep') }}<span class="crumb-now" aria-current="page">Tareas</span>{% endblock %}
+{% block main %}
+<header class="page-head">
+  <div>
+    <h1>Tareas en segundo plano</h1>
+    <p class="sub">Lotes, revisor IA y cola de análisis, lanzados desde aquí o desde el cron.{% if refresh %} Esta vista se actualiza sola mientras haya algo en marcha.{% endif %}</p>
+  </div>
+  <a class="btn" href="{{ url_for('tareas') }}">{{ ui.icon('refresh') }}Actualizar</a>
+</header>
+
+{% if rows %}
+<ul class="tasklist card">
+  {% for t in rows %}
+  <li class="tasklist-row is-{{ t.status }}">
+    <p class="tasklist-head">
+      {{ tk.mark(t) }}<b>{{ t.label }}</b>{{ ui.chip(t.status_label, tk.tone(t)) }}
+      <span class="spacer"></span>
+      <span class="muted num">{{ fmt(t.started_at) }} · {{ tk.took(t.elapsed) }}</span>
+    </p>
+    {% if t.active %}
+    <p class="tasklist-step">{{ t.step or 'Arrancando…' }}{% if t.detail %} <span class="muted">· {{ t.detail }}</span>{% endif %}</p>
+    <p class="taskcard-progress">{{ tk.progress(t, ui) }}</p>
+    {% elif t.error %}<p class="tasklist-step bad-text">{{ t.error }}</p>
+    {% elif t.summary %}<p class="tasklist-step">{{ t.summary }}</p>{% endif %}
+    {% if t.lead_id %}<p class="tasklist-step"><a href="{{ t.origin }}">Abrir la ficha</a></p>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="empty card pad">Todavía no se ha lanzado nada. Los lotes, el revisor y la cola de análisis aparecerán aquí.</p>
+{% endif %}
+
+<details class="disclosure card log-tail">
+  <summary>{{ ui.icon('chevron', 'disclosure-icon') }}Últimas líneas del registro <span class="mono">{{ log_name }}</span></summary>
+  <pre class="mono">{% for line in log_lines %}{{ line }}
+{% else %}El registro está vacío.{% endfor %}</pre>
+</details>
+{% endblock %}

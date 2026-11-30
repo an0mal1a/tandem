@@ -32,8 +32,14 @@ El redactor (agente outreach-writer) deja prospects/<slug>/outreach/secuencia-AA
     ---
     ## Notas internas (no se envían)
 
+Si el negocio no publica email pero tiene un móvil, el borrador lleva «Canal: whatsapp» y solo la
+sección «## WhatsApp» (un mensaje). Ver playbooks/whatsapp-style.md. Para un mensaje directo por
+Instagram o Facebook: «Canal: instagram» (o facebook), «Para:» con el enlace al perfil y la sección
+«## Mensaje por redes». Ver playbooks/social-style.md.
+
 El cuerpo NO lleva firma ni línea de baja: las añade la herramienta al enviar
-(config/outreach.yaml; si la firma tiene versión HTML, el email sale en texto + HTML). También
+(config/outreach.yaml; si la firma tiene versión HTML, el email sale en texto + HTML). En
+WhatsApp tampoco: la bandeja añade la línea de procedencia y de «no vuelvo a escribir». También
 se leen los borradores antiguos (email-*.md, un solo email).
 """
 from __future__ import annotations
@@ -47,11 +53,43 @@ from pathlib import Path
 import yaml
 
 import common
+import phones
+import social
 
 STEP_RX = re.compile(r"^##\s+Email\s+(\d+)\s*[·\-–|]\s*d[ií]a\s+(\d+)(.*)$", re.I)
-HEADER_RX = re.compile(r"^(Para|Ángulo|Angulo|Lector|Canal)\s*:\s*(.+)$", re.I)
+HEADER_RX = re.compile(r"^(Para|Ángulo|Angulo|Lector|Canal|Objetivo)\s*:\s*(.+)$", re.I)
 SIGNOFF_RX = re.compile(r"^\s*(un saludo|saludos|un abrazo|gracias|atentamente)\b", re.I)
 EMAIL_RX = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+CHANNELS = ("email", "whatsapp", "social")
+# Los que envía Pablo a mano desde su móvil o su cuenta: la bandeja abre el chat y él lo marca.
+MANUAL_CHANNELS = ("whatsapp", "social")
+CHANNEL_LABELS = {"email": "Email", "whatsapp": "WhatsApp", "social": "Redes"}
+SOCIAL_RX = re.compile(r"instagram|facebook|redes|red social|messenger|\bdm\b", re.I)
+# Línea final de todo WhatsApp comercial (procedencia del número y cómo pedir que no se escriba
+# más). Se usa si config/outreach.yaml no trae sender.whatsapp_footer.
+WHATSAPP_FOOTER = "He visto este número en {source}. Si no os interesa, decídmelo y no vuelvo a escribiros."
+# Línea final de un mensaje directo por Instagram o Facebook (sender.social_footer). No dice de
+# dónde sale el contacto: le escribes a su propio perfil.
+SOCIAL_FOOTER = "Si no os interesa, decídmelo y no vuelvo a escribiros."
+# Objetivo del primer contacto (lo que busca el redactor). Se usan si config/outreach.yaml no trae
+# «objectives». Cada uno: label, goal (instrucciones para quien redacta), intro (puede presentarse
+# al empezar) y words (longitudes que sustituyen a las generales: first, followup, whatsapp).
+DEFAULT_OBJECTIVES = {
+    "contacto": {
+        "label": "Contacto inicial",
+        "goal": "Conseguir una respuesta y abrir conversación, sin vender todavía. Cuenta un hecho probado de su web "
+                "o su ficha y ofrece algo pequeño y útil (unas notas, un vídeo corto). No digas que vendes webs ni "
+                "hables de precios o presupuestos.",
+    },
+    "venta": {
+        "label": "Venta directa",
+        "goal": "Que quede claro desde el principio quién eres y qué les propones hacer. Preséntate en una frase, "
+                "cuenta lo que has visto (un hecho probado), lo que harías tú en concreto y ofrece un boceto o una "
+                "propuesta sin compromiso. Habla de lo que harías, no de lo que está mal en lo suyo.",
+        "intro": True,
+        "words": {"first": [50, 120], "whatsapp": [20, 60], "social": [20, 55]},
+    },
+}
 
 
 @dataclass
@@ -70,12 +108,46 @@ class Sequence:
     reader: str = ""
     steps: list[Step] = field(default_factory=list)
     whatsapp: str = ""
+    social: str = ""
     notes: str = ""
     legacy: bool = False
+    channel: str = "email"
+    phone: str = ""
+    profile: str = ""
+    objective: str = ""
 
 
 def load_outreach() -> dict:
     return yaml.safe_load((common.CONFIG / "outreach.yaml").read_text(encoding="utf-8")) or {}
+
+
+def objectives(cfg: dict) -> dict[str, dict]:
+    """Objetivos de primer contacto de config/outreach.yaml (o los de serie), por clave."""
+    found = cfg.get("objectives")
+    if isinstance(found, dict):
+        found = {str(k).strip().lower(): v for k, v in found.items() if isinstance(v, dict)}
+    return found or DEFAULT_OBJECTIVES
+
+
+def objective(cfg: dict, key: str | None = "") -> tuple[str, dict]:
+    """(clave, objetivo). Acepta la clave o el nombre («venta» o «Venta directa»); si no existe, el de
+    writer.objective y, si tampoco, el primero."""
+    options = objectives(cfg)
+    wanted = " ".join(str(key or "").split()).lower()
+    for name, item in options.items():
+        if wanted and wanted in (name, str(item.get("label") or "").lower()):
+            return name, item
+    default = str((cfg.get("writer") or {}).get("objective") or "").strip().lower()
+    name = default if default in options else next(iter(options))
+    return name, options[name]
+
+
+def with_objective(cfg: dict, key: str | None = "") -> dict:
+    """cfg con las longitudes del objetivo (words) encima de las generales."""
+    words = objective(cfg, key)[1].get("words") or {}
+    if not words:
+        return cfg
+    return {**cfg, "words": {**(cfg.get("words") or {}), **words}}
 
 
 def _public_part(text: str) -> tuple[str, str]:
@@ -120,16 +192,27 @@ def parse(text: str) -> Sequence:
             continue
         if line.startswith("## "):
             current = None
-            section = "whatsapp" if "whatsapp" in line.lower() else None
+            title = line.lower()
+            section = "whatsapp" if "whatsapp" in title else ("social" if SOCIAL_RX.search(title) else None)
             continue
         if current is None:
             if section == "whatsapp":
                 seq.whatsapp += line + "\n"
+            elif section == "social":
+                seq.social += line + "\n"
             elif header := HEADER_RX.match(line.strip()):
                 key, value = header.group(1).lower(), header.group(2).strip()
                 if key == "para":
                     found = EMAIL_RX.search(value)
                     seq.to = found.group(0).lower() if found else ""
+                    seq.profile = "" if found else social.normalize(value)
+                    seq.phone = "" if found or seq.profile else phones.normalize(value)
+                elif key == "canal":
+                    lowered = value.lower()
+                    seq.channel = ("whatsapp" if "whatsapp" in lowered else
+                                   "social" if SOCIAL_RX.search(lowered) else "email")
+                elif key == "objetivo":
+                    seq.objective = value
                 elif key.startswith("ángulo") or key.startswith("angulo"):
                     seq.angle = value
                 elif key == "lector":
@@ -155,6 +238,9 @@ def parse(text: str) -> Sequence:
                               _subjects(block["subjects"]), block["closing"]))
     seq.steps.sort(key=lambda s: s.number)
     seq.whatsapp = seq.whatsapp.strip()
+    seq.social = seq.social.strip()
+    if not seq.steps and seq.channel == "email":
+        seq.channel = "whatsapp" if seq.whatsapp else ("social" if seq.social else "email")
     return seq
 
 
@@ -237,6 +323,31 @@ def render(body: str, kind: str, cfg: dict, source: str | None = "vuestra web", 
     html = ('<!doctype html><html><head><meta charset="utf-8"></head><body>\n'
             + "\n".join(blocks) + "\n</body></html>\n")
     return text, html
+
+
+def render_whatsapp(body: str, cfg: dict, source: str = "vuestra ficha de Google") -> str:
+    """Lo que se pega en WhatsApp: el mensaje y, aparte, de dónde sale el número y cómo cortar."""
+    footer = str((cfg.get("sender") or {}).get("whatsapp_footer") or WHATSAPP_FOOTER)
+    footer = footer.format(source=source or "vuestra ficha de Google").strip()
+    return "\n\n".join(p for p in (body.strip(), footer) if p)
+
+
+def render_social(body: str, cfg: dict, source: str = "") -> str:
+    """Lo que se pega en el chat de Instagram o Facebook: el mensaje y la línea para cortar.
+    {source} en el pie es la red («Instagram» o «Facebook»)."""
+    footer = str((cfg.get("sender") or {}).get("social_footer") or SOCIAL_FOOTER)
+    try:
+        footer = footer.format(source=source if source in ("Instagram", "Facebook") else "redes").strip()
+    except (KeyError, IndexError, ValueError):
+        footer = footer.strip()
+    return "\n\n".join(p for p in (body.strip(), footer) if p)
+
+
+def render_manual(kind: str, body: str, cfg: dict, source: str = "") -> str:
+    """Texto final de un mensaje que envía Pablo a mano (WhatsApp o redes)."""
+    if kind == "social":
+        return render_social(body, cfg, source)
+    return render_whatsapp(body, cfg, source or "vuestra ficha de Google")
 
 
 def compose(body: str, step: int, cfg: dict, source: str = "vuestra web") -> str:

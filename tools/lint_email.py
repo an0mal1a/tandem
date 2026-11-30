@@ -16,6 +16,13 @@ Errores (se ven en rojo; corrígelos salvo que tengas un buen motivo):
       competencia, cifras inventadas, jerga técnica, frases de IA o de plantilla
     - longitud fuera de config/outreach.yaml, más de una pregunta, asuntos largos o vendedores
 
+El WhatsApp (sección «## WhatsApp», o el único mensaje de un borrador con «Canal: whatsapp») pasa
+las mismas reglas, más corto (words.whatsapp) y con exactamente una pregunta cerrada.
+
+El objetivo («Objetivo:» en la cabecera, ver «objectives» en config/outreach.yaml) puede cambiar
+las longitudes y permitir que Pablo se presente al empezar (venta directa). Lo que ofende o habla
+de seguridad bloquea igual con cualquier objetivo.
+
     uv run python tools/lint_email.py <slug | ruta.md>
 """
 from __future__ import annotations
@@ -67,6 +74,12 @@ EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿]")
 PLACEHOLDER = re.compile(r"\[[^\]\n]{1,60}\]|\{\{[^}]*\}\}|<[A-ZÁÉÍÓÚ][^>]{0,40}>")
 URL = re.compile(r"https?://\S+|www\.\S+|\b[a-z0-9-]+\.(?:com|es|dev|net|org)\b(?:/\S*)?", re.I)
 OPENS_WITH_SELF = re.compile(r"^\s*(?:hola[^\n]*\n+)?\s*(soy pablo|me llamo|mi nombre)", re.I)
+# Primera frase de un mensaje directo que habla de quien escribe o de lo que vende (es lo que se ve
+# en la vista previa de «Solicitudes de mensajes»).
+OPENS_WITH_PITCH = re.compile(r"^\s*¡?(?:(?:hola|buenas)[^\n\w]*)?[^\n.?!]{0,25}?\b(soy pablo|me llamo|mi nombre|os escribo para|"
+                              r"te escribo para|quer[ií]a ofrecer|ofrezco|hago webs|me dedico|somos una?\b)", re.I)
+HASHTAG = re.compile(r"(?<![\w&])#\w+")
+MANUAL_LABELS = {"whatsapp": "WhatsApp", "social": "mensaje por redes"}
 
 
 def find_draft(target: str) -> Path | None:
@@ -90,10 +103,11 @@ def _range(cfg: dict, key: str, default: tuple[int, int]) -> tuple[int, int]:
 
 
 def lint_step(body: str, subjects: list[str], step: int, closing: bool, cfg: dict,
-              require_options: bool = True) -> dict[str, list[str]]:
+              require_options: bool = True, intro: bool = False) -> dict[str, list[str]]:
     """Un email de la secuencia (sin firma ni pie). Devuelve errors, warnings y hard (⊆ errors).
 
-    En el borrador se piden tres asuntos; al enviar solo se mira el elegido (require_options=False)."""
+    En el borrador se piden tres asuntos; al enviar solo se mira el elegido (require_options=False).
+    `intro`: el objetivo deja que Pablo se presente al empezar (venta directa)."""
     errors: list[str] = []
     warnings: list[str] = []
     hard: list[str] = []
@@ -133,7 +147,7 @@ def lint_step(body: str, subjects: list[str], step: int, closing: bool, cfg: dic
         fail(f"Frases de plantilla o de IA: {', '.join(found)}.")
     if re.search(r"contestad «?baja|responde[dm]?e? «?\"?baja", body, re.I):
         warnings.append("La línea de baja la añade la herramienta al enviar: quítala del cuerpo.")
-    if OPENS_WITH_SELF.search(body):
+    if OPENS_WITH_SELF.search(body) and not intro:
         warnings.append("Empieza hablando de ti. Abre con lo que has visto de su negocio.")
     if not re.match(r"\s*(hola|buenas|buenos d[ií]as)", body, re.I):
         warnings.append("No empieza con un saludo («Hola, ...»).")
@@ -204,24 +218,91 @@ def lint_free(body: str, subject: str, cold: bool) -> dict[str, list[str]]:
     return {"hard": hard, "warnings": warnings}
 
 
-def lint_whatsapp(text: str, cfg: dict) -> dict[str, list[str]]:
+def lint_whatsapp(text: str, cfg: dict, first: bool = True, intro: bool = False) -> dict[str, list[str]]:
+    """Un WhatsApp de primer contacto (sin la línea final que añade la bandeja).
+
+    Mismas reglas que el email 1, pero más corto y con exactamente una pregunta, de sí o no. Como
+    no hay firma, avisa si no dice quién escribe. Devuelve errors, warnings y hard (⊆ errors)."""
+    return lint_chat(text, cfg, "whatsapp", first, intro)
+
+
+def lint_social(text: str, cfg: dict, first: bool = True, intro: bool = False) -> dict[str, list[str]]:
+    """Un mensaje directo por Instagram o Facebook (sin la línea final que añade la bandeja).
+
+    Como el WhatsApp, pero la primera frase es lo único que se ve en «Solicitudes de mensajes»:
+    tiene que hablar de ellos, no de ti (salvo con un objetivo con intro). Sin hashtags. No hace
+    falta decir quién escribe: lo dice tu perfil."""
+    return lint_chat(text, cfg, "social", first, intro)
+
+
+def lint_chat(text: str, cfg: dict, channel: str, first: bool = True, intro: bool = False) -> dict[str, list[str]]:
+    social_dm = channel == "social"
     errors: list[str] = []
-    lo, hi = _range(cfg, "whatsapp", (20, 60))
-    count = _words(text)
-    if count > hi or count < lo:
-        errors.append(f"WhatsApp de {count} palabras: entre {lo} y {hi}.")
-    for label, patterns in (("Puede ofender", OFFENSIVE), ("Seguridad o temas legales", SECURITY),
-                            ("Jerga técnica", JARGON), ("Reproche", REPROACH)):
-        found = _hits(patterns, text)
-        if found:
-            errors.append(f"WhatsApp. {label}: {', '.join(found)}.")
-    if PLACEHOLDER.search(text):
-        errors.append("WhatsApp: quedan marcadores sin rellenar.")
+    warnings: list[str] = []
+    hard: list[str] = []
+
+    def fail(message: str, blocking: bool = False) -> None:
+        errors.append(message)
+        if blocking:
+            hard.append(message)
+
+    if not text.strip():
+        fail("El mensaje está vacío.", True)
+        return {"errors": errors, "warnings": warnings, "hard": hard}
+    found = _hits(OFFENSIVE, text)
+    if found:
+        fail(f"Puede ofender: {', '.join(found)}. Describe lo que ve su cliente, sin juzgar.", True)
+    found = _hits(SECURITY, text)
+    if found:
+        fail(f"Habla de seguridad o de temas legales ({', '.join(found)}): eso va por /disclose, nunca en la venta.", True)
+    marks = sorted(set(PLACEHOLDER.findall(text)))
+    if marks:
+        fail(f"Quedan marcadores sin rellenar: {', '.join(marks[:4])}.", True)
     if URL.search(text):
-        errors.append("WhatsApp: sin enlaces en el primer mensaje.")
-    if text.count("?") > 1:
-        errors.append("WhatsApp: una sola pregunta.")
-    return {"errors": errors, "warnings": []}
+        fail("Sin enlaces en el primer mensaje: de un desconocido, un enlace parece spam."
+             if social_dm else "Sin enlaces en el primer WhatsApp: parece spam y WhatsApp lo marca.", first)
+    found = _hits(REPROACH, text)
+    if found:
+        fail(f"Suena a reproche o a afirmación que no puedes probar: {', '.join(found)}.")
+    found = _hits(COMPETITION, text)
+    if found:
+        fail(f"Compara con la competencia ({', '.join(found)}).")
+    if INVENTED_FIGURES.search(text):
+        fail("Cifras de porcentajes, dinero o multiplicadores: no se pueden probar en un primer contacto.")
+    found = _hits(JARGON, text)
+    if found:
+        fail(f"Jerga técnica: {', '.join(found)}. Dilo como lo notaría su cliente.")
+    found = _hits(AI_TELLS, text)
+    if found:
+        fail(f"Frases de plantilla o de IA: {', '.join(found)}.")
+    lo, hi = _range(cfg, channel, (12, 45) if social_dm else (15, 50))
+    count = _words(text)
+    if count > hi:
+        fail(f"{count} palabras, máximo {hi}: " + ("un mensaje directo se lee en la vista previa."
+                                                     if social_dm else "un WhatsApp se lee de un vistazo."))
+    elif count < lo:
+        fail(f"{count} palabras, mínimo {lo}.")
+    questions = text.count("?")
+    if first and questions != 1:
+        fail(f"Tiene que acabar en una sola pregunta cerrada, de sí o no (tiene {questions}).")
+    elif questions > 1:
+        fail(f"{questions} preguntas. Una como mucho.")
+    if len(EMOJI.findall(text)) > 1:
+        warnings.append("Más de un emoji: con uno basta, o ninguno.")
+    if re.search(r"\bbaja\b|no (?:os )?vuelvo a escribir", text, re.I):
+        warnings.append("La línea de «no vuelvo a escribir» la añade la bandeja: quítala del mensaje.")
+    name = str((cfg.get("sender") or {}).get("name") or "").split(" ")[0]
+    if not social_dm and first and name and not re.search(rf"\b{re.escape(name)}\b", text, re.I):
+        warnings.append(f"No dice quién escribe («soy {name}»): en WhatsApp no hay firma.")
+    if social_dm:
+        if HASHTAG.search(text):
+            fail("Sin hashtags: es un mensaje a una persona, no una publicación.")
+        if first and not intro and OPENS_WITH_PITCH.search(text):
+            warnings.append("La primera frase habla de ti o de lo que vendes, y es lo único que se ve antes de "
+                            "abrir la solicitud. Empieza por algo suyo.")
+    if not re.match(r"\s*¡?(hola|buenas|buenos d[ií]as)", text, re.I):
+        warnings.append("No empieza con un saludo («Hola, ...»).")
+    return {"errors": errors, "warnings": warnings, "hard": hard}
 
 
 def lint_text(text: str, cfg: dict | None = None) -> dict[str, list[str]]:
@@ -230,8 +311,29 @@ def lint_text(text: str, cfg: dict | None = None) -> dict[str, list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
     hard: list[str] = []
+    key, goal = sequence.objective(cfg, seq.objective)
+    if seq.objective and key != seq.objective.strip().lower() and seq.objective.strip().lower() != str(goal.get("label") or "").lower():
+        warnings.append(f"Objetivo «{seq.objective}» desconocido: se revisa como «{goal.get('label') or key}».")
+    intro = bool(goal.get("intro"))
+    cfg = sequence.with_objective(cfg, key)
+    if not seq.steps and not seq.whatsapp and not seq.social:
+        return {"errors": ["No hay ningún «## Email 1 · día 0» con «Cuerpo:», ni «## WhatsApp», ni "
+                           "«## Mensaje por redes»."], "warnings": [], "hard": []}
+    for label, text_, check in (("WhatsApp", seq.whatsapp, lint_whatsapp), ("Redes", seq.social, lint_social)):
+        if not text_:
+            continue
+        result = check(text_, cfg, intro=intro)
+        errors += [f"{label}: {e}" for e in result["errors"]]
+        warnings += [f"{label}: {w}" for w in result["warnings"]]
+        hard += [f"{label}: {e}" for e in result["hard"]]
+    if seq.social and not seq.steps and not seq.profile:
+        warnings.append("Falta «Para:» con el enlace a su perfil de Instagram o Facebook (se puede poner en la bandeja).")
     if not seq.steps:
-        return {"errors": ["No hay ningún «## Email 1 · día 0» con «Cuerpo:»."], "warnings": [], "hard": []}
+        if seq.whatsapp and not seq.social and seq.channel != "whatsapp":
+            warnings.append("Solo hay WhatsApp: pon «Canal: whatsapp» en la cabecera.")
+        if "[V:" not in seq.notes:
+            errors.append("Las notas internas no tienen evidencia [V: ...]: cada error que se menciona tiene que estar probado.")
+        return {"errors": errors, "warnings": warnings, "hard": hard}
     max_steps = int((cfg.get("sequence") or {}).get("max_steps") or 3)
     if seq.legacy:
         warnings.append("Borrador con el formato antiguo (un solo email). Rehazlo como secuencia con /email.")
@@ -255,7 +357,7 @@ def lint_text(text: str, cfg: dict | None = None) -> dict[str, list[str]]:
     if not seq.to:
         warnings.append("Falta «Para:» con el email de contacto (se puede poner en la bandeja).")
     for step in seq.steps:
-        result = lint_step(step.body, step.subjects, step.number, step.closing, cfg)
+        result = lint_step(step.body, step.subjects, step.number, step.closing, cfg, intro=intro)
 
         def label(message: str, n: int = step.number) -> str:
             return message if message.startswith("Email") else f"Email {n}: {message}"
@@ -263,8 +365,6 @@ def lint_text(text: str, cfg: dict | None = None) -> dict[str, list[str]]:
         errors += [label(e) for e in result["errors"]]
         warnings += [label(w) for w in result["warnings"]]
         hard += [label(e) for e in result["hard"]]
-    if seq.whatsapp:
-        errors += lint_whatsapp(seq.whatsapp, cfg)["errors"]
     if "[V:" not in seq.notes:
         errors.append("Las notas internas no tienen evidencia [V: ...]: cada error que se menciona tiene que estar probado.")
     return {"errors": errors, "warnings": warnings, "hard": hard}
@@ -285,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
     for w in result["warnings"]:
         print(f"  AVISO: {w}")
     if not result["errors"]:
-        print("  OK: la secuencia se puede enviar." + (" Revisa los avisos." if result["warnings"] else ""))
+        print("  OK: se puede enviar." + (" Revisa los avisos." if result["warnings"] else ""))
     return 1 if result["errors"] else 0
 
 
