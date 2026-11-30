@@ -1,4 +1,39 @@
-# Tándem
+<div align="center">
+
+<a href="#-tándem">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/banner-dark.png">
+    <img alt="Tándem: encuentra clientes, analiza su web con evidencias y te deja el email listo. Envías tú." src="branding/banner-light.png" width="100%">
+  </picture>
+</a>
+
+<br>
+
+**Tu asistente de prospección: encuentra clientes, analiza sus necesidades y te deja el mensaje listo para enviar, siempre bajo tu control.**
+
+<br>
+
+[![Python](https://img.shields.io/badge/python-3.10+-0277b8?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
+[![uv](https://img.shields.io/badge/uv-gestor-0ea5e9?style=flat-square&logo=uv&logoColor=white)](https://docs.astral.sh/uv/)
+[![Claude Code](https://img.shields.io/badge/Claude_Code-proyecto-035a8c?style=flat-square&logo=anthropic&logoColor=white)](https://claude.com/claude-code)
+[![Flask](https://img.shields.io/badge/bandeja-Flask-334155?style=flat-square&logo=flask&logoColor=white)](tools/prospecting_bot.py)
+[![DataForSEO](https://img.shields.io/badge/datos-DataForSEO-0277b8?style=flat-square)](https://dataforseo.com/)
+[![Tests](https://img.shields.io/badge/tests-pytest-0ea5e9?style=flat-square&logo=pytest&logoColor=white)](tests)
+[![Versión](https://img.shields.io/badge/versión-0.2.0-0f172a?style=flat-square)](pyproject.toml)
+
+**[Puesta en marcha](#puesta-en-marcha)** ·
+**[Uso](#uso)** ·
+**[Cómo funciona](#cómo-funciona)** ·
+**[Piloto automático](#piloto-automático-de-la-ficha-de-google-al-email-enviado)** ·
+**[Bandeja](#primer-lote)** ·
+**[Correo](#correo-enviar-y-leer-respuestas)** ·
+**[Legal](#antes-de-usarlo-en-serio-revisa-esto)**
+
+</div>
+
+---
+
+## ✦ Tándem
 
 Proyecto de Claude Code para prospectar empresas: le das una URL y/o su ficha de Google y
 analiza qué es la empresa, si su web necesita renovarse (diseño antiguo, tecnología obsoleta,
@@ -9,7 +44,51 @@ Se apoya en [claude-seo](https://github.com/AgriciDaniel/claude-seo) (que ya ges
 DataForSEO) y añade lo que ese proyecto no hace: embudo por potencial, evidencias, pipeline,
 flujo de seguridad y emails.
 
-## Puesta en marcha 
+<table>
+<tr>
+<td width="33%" valign="top">
+
+### 🔎 Descubre y filtra
+Fichas de Google en Ibiza por sector, descarte gratis de lo que no encaja y escaneo pasivo de
+la web, los emails publicados y capturas.
+
+</td>
+<td width="33%" valign="top">
+
+### 🧾 Analiza con evidencias
+Puntuación explicada de 0 a 100, revisor IA barato y análisis completo donde cada afirmación
+lleva su etiqueta `[V]`, `[D]` o `[N/V]`.
+
+</td>
+<td width="33%" valign="top">
+
+### ✉️ Tú decides y envías
+Secuencia de 3 emails como borrador, lint contra lo ofensivo y bandeja local con botón
+**Enviar**, seguimientos, respuestas, bajas y rebotes.
+
+</td>
+</tr>
+</table>
+
+```mermaid
+flowchart LR
+    A[Descubre<br/><sub>DataForSEO</sub>] --> B[Escanea<br/><sub>gratis, pasivo</sub>]
+    B --> C[Puntúa<br/><sub>0-100 por reglas</sub>]
+    C -->|≥ 85| D[Revisor IA<br/><sub>analizar · dudoso · descartar</sub>]
+    D -->|analizar| E[Análisis completo<br/><sub>/analyze</sub>]
+    E --> F[Bandeja<br/><sub>revisas y pulsas Enviar</sub>]
+    F --> G[(CRM<br/><sub>queue.sqlite3</sub>)]
+    classDef step fill:#e9f6fd,stroke:#0277b8,color:#035a8c
+    classDef you fill:#0277b8,stroke:#035a8c,color:#ffffff
+    class A,B,C,D,E,G step
+    class F you
+```
+
+> [!IMPORTANT]
+> Ningún agente ni el bot envían emails. Solo escriben borradores; envía únicamente la persona,
+> con el botón de la bandeja, que comprueba bajas, topes diarios y el lint antes de usar el SMTP.
+
+## Puesta en marcha
 
 ```bash
 # 1. Dependencias (uv)
@@ -262,6 +341,9 @@ ficha).
 
 ## Antes de usarlo en serio (revisa esto)
 
+> [!WARNING]
+> Lee esta sección antes de enviar emails reales.
+
 - **Subcomandos de claude-seo**: de su README he podido confirmar `/seo audit`, `/seo page`,
   `/seo schema`, `/seo plan` y `/seo dataforseo ...`. Los de SEO local y maps no los he
   verificado. Ejecuta `/seo` para ver la lista real y ajusta
@@ -285,3 +367,26 @@ ficha).
 ```bash
 uv run pytest
 ```
+
+## Estructura
+
+```text
+branding/     logo, favicon, banners y brandboard
+config/       profile.md, scoring.yaml, ibiza.yaml, outreach.yaml
+playbooks/    criterios y conocimiento (SEO, Ibiza, seguridad, estilo de email)
+templates/    informe, emails y bandeja
+tools/        scripts deterministas y el bot
+inbox/        entradas (urls.csv, capturas, textos pegados)
+pipeline/     estado de los prospectos y CRM local (no se suben)
+prospects/    un directorio por empresa con raw/, derived/ y outreach/ (no se sube)
+```
+
+---
+
+<div align="center">
+
+<img src="branding/favicon.svg" width="36" alt="">
+
+<sub>Hecho en Ibiza · Solo observación pasiva de lo público · Evidencia o no existe</sub>
+
+</div>
