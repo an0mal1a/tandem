@@ -2,7 +2,9 @@
 
 Cómo pasar lo que sale del análisis a una frase que el dueño reconoce en un segundo y que no
 le duele leer. Lo usan `outreach-writer`, el revisor IA (`angle`) y `assessment.json`
-(`top_reasons`). **Una idea principal por email**: la segunda va al email 2.
+(`top_reasons`). **Contacto inicial: una idea principal por email** (la segunda va al email 2).
+Con **venta directa** se pueden encadenar hasta 3 problemas reales de esa web (ver «Cada caso es
+distinto»).
 
 Cada ángulo necesita su prueba en `analysis.md` (`[V: ...]`: captura abierta, texto de
 `derived/`, ficha de Google). Sin prueba no hay ángulo.
@@ -25,6 +27,38 @@ Elige el primero que sea cierto y esté probado.
 W1 y W2 son los más fuertes: el dueño los comprueba en un segundo y entiende que la visita
 que le llega de Google se desaprovecha. W7 es el más delicado: úsalo solo comparando con algo
 suyo que esté mejor.
+
+## Cada caso es distinto: hasta 3 problemas (venta directa)
+
+Un negocio rara vez tiene un solo problema. Lo normal es una web difícil de recorrer, con una
+parte del negocio que no se ve y distinta de lo que dice Google. Con el objetivo `venta`, el
+email lo cuenta entero pero ordenado, con los problemas que de verdad tiene ESA web, y la
+solución responde a cada uno. Con `contacto` se mantiene un solo hecho.
+
+1. **Reúne los problemas que sí tiene.** Del análisis (`renewal.json`, `assessment.json`):
+   dimensiones con puntuación 2 o 3, `business_lines` con `visible` distinto de `yes` e
+   `identity_check` con `match` distinto de `yes`. Descarta lo que no esté respaldado. No rellenes
+   con problemas que no hay: con uno solo, el email es más corto.
+2. **Tradúcelos a lo que ve su cliente** (sin las palabras que el lint bloquea):
+
+   | Problema del análisis | Cómo se dice |
+   |-----------------------|--------------|
+   | Una línea de negocio no se reconoce | «la parte de restaurante apenas se nota», «la carta queda escondida» |
+   | La web y Google no coinciden | «en Google aparecéis como X, pero la web habla de Y» |
+   | No es intuitiva (`usability` ≥ 2) | «cuesta orientarse: hay que buscar dónde reservar» |
+   | Transmite menos que el sitio (`visual_design` ≥ 2) | «las fotos de la ficha lucen más que las de la web» |
+   | El móvil (`mobile` ≥ 2) | «en el móvil se ve la web de escritorio en pequeño» |
+   | Sin contacto o reserva claros (`conversion` ≥ 2) | «no hay un botón claro para reservar o llamar» |
+   | Idiomas | «vuestras reseñas son de gente de fuera y la web solo habla español» |
+3. **Elige hasta 3 y ordénalos.** Primero lo más propio del negocio (una línea que no se
+   reconoce, la web distinta de Google), después lo que se nota al navegar y por último lo menor
+   (móvil, idiomas). Encadénalos en una o dos frases con ritmo natural, no en lista.
+4. **La solución es el espejo del diagnóstico**: una cosa por cada problema nombrado, en el mismo
+   orden y ninguna más. Si dijiste «cuesta orientarse» y «el restaurante apenas se nota»:
+   «una web fácil de recorrer, con el restaurante y la reserva a la vista desde la primera
+   pantalla».
+
+En las notas internas se anotan los problemas contados y los descartados, cada uno con su `[V: ...]`.
 
 ## Software a medida
 

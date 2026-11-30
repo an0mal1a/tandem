@@ -168,3 +168,12 @@ def test_step_lint_for_sending_only_checks_the_chosen_subject():
     assert result["errors"] == []
     result = lint_email.lint_step(body, [], 1, False, CFG, require_options=False)
     assert any("asunto" in e for e in result["hard"])
+
+
+def test_warns_when_an_email_names_too_many_problems():
+    many = GOOD.replace(
+        "Pasa mucho con las plantillas que se pensaron para ordenador.",
+        "Cuesta orientarse, la parte de restaurante apenas se nota, en Google aparecéis distinto y la web no está en inglés.")
+    warnings = lint(many)["warnings"]
+    assert any("muchos problemas" in w for w in warnings)
+    assert not any("muchos problemas" in w for w in lint(GOOD)["warnings"])

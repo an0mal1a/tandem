@@ -42,7 +42,10 @@ el dueño, ni quien le hizo la web, ni el empleado que abre info@.
    (`Objetivo: contacto`). Con `intro: true` (venta directa) te presentas en la primera frase y
    dices qué les propones; sin él, no vendes todavía.
 5. **Elige el ángulo** (el primero de `sales-angles.md` que sea cierto y esté probado) y, en
-   email, un **segundo hallazgo** probado para el email 2.
+   email, un **segundo hallazgo** probado para el email 2. Con objetivo `venta` puedes componer
+   hasta 3 problemas reales de ESA web (pasos de «Cada caso es distinto»), ordenados y
+   encadenados en una o dos frases; la solución es el espejo: una cosa por problema, en el
+   mismo orden. No rellenes con problemas que no hay.
 6. **Elige el lector** con las pistas de `reader-profiles.md`.
 7. Para cada frase que vas a escribir, localiza su prueba `[V: ...]` en `analysis.md` o en
    `raw/`/`derived/`. Si no la tiene, no la escribas. Las deducciones `[D]` solo como

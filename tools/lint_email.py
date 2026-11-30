@@ -78,6 +78,16 @@ OPENS_WITH_SELF = re.compile(r"^\s*(?:hola[^\n]*\n+)?\s*(soy pablo|me llamo|mi n
 # en la vista previa de «Solicitudes de mensajes»).
 OPENS_WITH_PITCH = re.compile(r"^\s*¡?(?:(?:hola|buenas)[^\n\w]*)?[^\n.?!]{0,25}?\b(soy pablo|me llamo|mi nombre|os escribo para|"
                               r"te escribo para|quer[ií]a ofrecer|ofrezco|hago webs|me dedico|somos una?\b)", re.I)
+# Problemas que un email puede nombrar (ver playbooks/sales-angles.md). Si salen demasiados, se avisa.
+PROBLEM_FAMILIES = {
+    "antigua": r"hace años|antigu|anticuad|desfasad|de otra época",
+    "orientarse": r"orientar|buscar d[oó]nde|cuesta encontrar|dif[ií]cil de (?:recorrer|usar|navegar)|no es intuitiv",
+    "parte escondida": r"apenas se nota|no se (?:ve|nota|reconoce)|queda escondid|escondid|cuesta darse cuenta",
+    "móvil": r"m[oó]vil",
+    "contacto": r"bot[oó]n claro|no hay (?:un )?bot[oó]n|cómo reservar|d[oó]nde reservar",
+    "google": r"en google",
+    "idiomas": r"ingl[eé]s|alem[aá]n|idiomas?",
+}
 HASHTAG = re.compile(r"(?<![\w&])#\w+")
 MANUAL_LABELS = {"whatsapp": "WhatsApp", "social": "mensaje por redes"}
 
@@ -145,6 +155,9 @@ def lint_step(body: str, subjects: list[str], step: int, closing: bool, cfg: dic
     found = _hits(AI_TELLS, body)
     if found:
         fail(f"Frases de plantilla o de IA: {', '.join(found)}.")
+    named = [name for name, rx in PROBLEM_FAMILIES.items() if re.search(rx, body, re.I)]
+    if step == 1 and len(named) > 4:
+        warnings.append("Parece que nombras muchos problemas (" + ", ".join(named) + "): quédate con los 3 que más duelen.")
     if re.search(r"contestad «?baja|responde[dm]?e? «?\"?baja", body, re.I):
         warnings.append("La línea de baja la añade la herramienta al enviar: quítala del cuerpo.")
     if OPENS_WITH_SELF.search(body) and not intro:

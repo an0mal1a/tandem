@@ -93,7 +93,8 @@ ve anticuada. También compara lo que dice la web con lo que dice su ficha de Go
 11. **El email busca una respuesta y no puede ofender.** Se pueden señalar errores, pero solo
     los probados (`[V: ...]` en las notas internas) y contados como hechos que ve su cliente y
     como circunstancia, nunca como culpa: nada de «anticuada», «fea», «deberíais», «perdéis
-    clientes», comparaciones con la competencia, jerga, seguridad ni cifras. Una sola pregunta
+    clientes», comparaciones con la competencia, jerga, seguridad ni cifras. Con venta directa se pueden encadenar hasta 3 problemas probados
+    de esa web y la solución responde a cada uno. Una sola pregunta
     de sí o no (notas, boceto o vídeo). Máximo 3 emails por secuencia (LSSI); por WhatsApp o
     por redes, un solo mensaje, más corto y cerrado. Reglas en `playbooks/email-style.md`,
     `playbooks/whatsapp-style.md`, `playbooks/social-style.md`, `playbooks/sales-angles.md` y

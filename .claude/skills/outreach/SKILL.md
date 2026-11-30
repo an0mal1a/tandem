@@ -22,6 +22,8 @@ La secuencia la redacta `outreach-writer` y la envía Pablo desde la bandeja
 
 ## Qué debe tener
 
+Con objetivo venta, hasta 3 problemas probados de esa web y una solución espejo (`sales-angles.md`).
+
 Ver `playbooks/email-style.md` (estructura y tono), `playbooks/sales-angles.md` (de hecho
 probado a frase) y `playbooks/reader-profiles.md` (quién lo lee):
 

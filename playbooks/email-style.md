@@ -40,6 +40,8 @@ Cada primer contacto tiene un objetivo («objectives» en `config/outreach.yaml`
 - **Venta directa** (`venta`): que quede claro quién eres y qué les propones. Te presentas en la
   primera frase, cuentas lo que has visto, lo que harías tú y ofreces un boceto o una propuesta
   sin compromiso (50-120 palabras). Hablas de lo que harías, no de lo que está mal en lo suyo.
+  Puedes encadenar hasta 3 problemas probados de esa web y la solución los responde en el mismo
+  orden (ver «Cada caso es distinto» en `playbooks/sales-angles.md`).
 
 Se pueden añadir otros en ese archivo. Con cualquier objetivo valen las reglas de no ofender, sin
 seguridad, sin cifras y una sola pregunta.
