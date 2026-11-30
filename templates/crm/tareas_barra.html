@@ -15,9 +15,9 @@
 {% if not t %}
   <p class="task-empty">{% if here %}No hay nada en marcha.{% endif %}</p>
 {% elif not here %}
-  <a class="taskline is-{{ t.status }}" href="{{ url_for('tareas') }}" target="_top">
+  <a class="taskline is-{{ t.status }}" href="{{ t.origin if t.status == 'paused' else url_for('tareas') }}" target="_top">
     {{ tk.mark(t) }}
-    <span class="taskline-text"><b>{{ t.label }}</b>{% if t.active %}{% if t.step %} · {{ t.step }}{% endif %}{% elif t.status == 'failed' %} · falló{% else %} · terminada{% endif %}</span>
+    <span class="taskline-text"><b>{{ t.label }}</b>{% if t.active %}{% if t.step %} · {{ t.step }}{% endif %}{% elif t.status == 'failed' %} · falló{% elif t.status == 'paused' %} · en pausa{% if t.step %} · {{ t.step }}{% endif %}{% else %} · terminada{% endif %}</span>
     {{ tk.progress(t, ui) }}
     {% if rows|length > 1 %}<span class="taskline-more num">+{{ rows|length - 1 }}</span>{% endif %}
   </a>
@@ -26,11 +26,14 @@
     <p class="taskcard-head">
       {{ tk.mark(t) }}<b>{{ t.label }}</b>{{ ui.chip(t.status_label, tk.tone(t)) }}
       <span class="spacer"></span>
-      <span class="muted num">{{ tk.took(t.elapsed) }}</span>
+      {% if t.elapsed is not none %}<span class="muted num">{{ tk.took(t.elapsed) }}</span>{% endif %}
     </p>
     {% if t.active %}
     <p class="taskcard-step">{{ t.step or 'Arrancando…' }}{% if t.detail %} <span class="muted">· {{ t.detail }}</span>{% endif %}</p>
     <p class="taskcard-progress">{{ tk.progress(t, ui) }}</p>
+    {% elif t.status == 'paused' %}
+    <p class="taskcard-step warn-text wraps">{{ t.summary }}</p>
+    <p class="taskcard-links"><a class="btn sm" href="{{ url_for('analysis_queue') }}#cola" target="_top">Ir a la cola de análisis</a></p>
     {% elif t.status == 'failed' %}
     <p class="taskcard-step bad-text">{{ t.error or 'Terminó con errores.' }}</p>
     <p class="taskcard-links"><a href="{{ url_for('tareas') }}" target="_top">Ver el registro</a>{% if t.kind == 'analisis' %} · <a href="{{ url_for('analysis_queue') }}" target="_top">Cola de análisis</a>{% endif %}</p>

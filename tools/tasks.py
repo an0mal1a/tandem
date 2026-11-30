@@ -30,7 +30,9 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS tasks (
 ENV = "TANDEM_TASK_ID"
 ACTIVE = ("queued", "running")
 KINDS = {"lote": "Lote de prospección", "revisor": "Revisor IA", "analisis": "Cola de análisis"}
-STATUS = {"queued": "Esperando", "running": "En marcha", "done": "Terminada", "failed": "Falló"}
+# paused: terminó sin hacer nada porque la cola de análisis está en pausa tras un fallo (hay que
+# decidir en Lotes si se reintenta o se salta).
+STATUS = {"queued": "Esperando", "running": "En marcha", "done": "Terminada", "failed": "Falló", "paused": "En pausa"}
 # Una tarea creada que no arranca en este tiempo se da por perdida (el proceso no llegó a empezar).
 QUEUED_GRACE = 120
 LOST = "El proceso terminó sin avisar. Mira las últimas líneas del registro en Tareas."
@@ -98,12 +100,12 @@ class Tasks:
                             total = COALESCE(?, total), updated_at = ? WHERE id = ?""",
                          (step[:200] if step else step, done, total, _now(), task_id))
 
-    def end(self, task_id: int, ok: bool = True, summary: str = "", error: str = "") -> None:
+    def end(self, task_id: int, ok: bool = True, summary: str = "", error: str = "", status: str = "") -> None:
         now = _now()
         with closing(self.connect()) as conn, conn:
             conn.execute("""UPDATE tasks SET status = ?, summary = ?, error = ?, finished_at = ?, updated_at = ?
                             WHERE id = ? AND status IN ('queued', 'running')""",
-                         ("done" if ok else "failed", summary[:500], error[:500], now, now, task_id))
+                         (status or ("done" if ok else "failed"), summary[:500], error[:500], now, now, task_id))
 
     def get(self, task_id: int) -> dict | None:
         rows = self._select("WHERE id = ?", (task_id,))
@@ -194,9 +196,14 @@ def report(step: str | None = None, done: int | None = None, total: int | None =
         pass  # la base de datos ocupada no puede parar un lote
 
 
-def note(summary: str) -> None:
+def note(summary: str, append: bool = False) -> None:
     """Resumen que se enseña al terminar («45 webs revisadas, 3 calientes»)."""
-    _current["summary"] = summary
+    _current["summary"] = f"{_current.get('summary') or ''} {summary}".strip() if append else summary
+
+
+def hold() -> None:
+    """La tarea no ha podido hacer nada porque la cola está en pausa: se cierra como «En pausa»."""
+    _current["paused"] = True
 
 
 def finish(ok: bool, error: str = "") -> None:
@@ -207,7 +214,9 @@ def finish(ok: bool, error: str = "") -> None:
         logging.getLogger().removeHandler(handler)
     error = error or ("" if ok else (handler.message if handler else "") or "Terminó con errores.")
     try:
-        _current["tracker"].end(_current["id"], ok, _current.get("summary", ""), error)
+        paused = ok and _current.get("paused")
+        _current["tracker"].end(_current["id"], ok, _current.get("summary", ""), "" if paused else error,
+                                "paused" if paused else "")
     except sqlite3.Error:
         pass
     _current.clear()

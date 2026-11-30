@@ -20,11 +20,12 @@
     <p class="tasklist-head">
       {{ tk.mark(t) }}<b>{{ t.label }}</b>{{ ui.chip(t.status_label, tk.tone(t)) }}
       <span class="spacer"></span>
-      <span class="muted num">{{ fmt(t.started_at) }} · {{ tk.took(t.elapsed) }}</span>
+      <span class="muted num">{% if t.status == 'paused' and t.id == 'pausa' %}desde {{ fmt(t.started_at) }}{% else %}{{ fmt(t.started_at) }} · {{ tk.took(t.elapsed) }}{% endif %}</span>
     </p>
     {% if t.active %}
     <p class="tasklist-step">{{ t.step or 'Arrancando…' }}{% if t.detail %} <span class="muted">· {{ t.detail }}</span>{% endif %}</p>
     <p class="taskcard-progress">{{ tk.progress(t, ui) }}</p>
+    {% elif t.status == 'paused' %}<p class="tasklist-step warn-text wraps">{{ t.summary }} <a href="{{ url_for('analysis_queue') }}#cola">Ir a la cola</a></p>
     {% elif t.error %}<p class="tasklist-step bad-text">{{ t.error }}</p>
     {% elif t.summary %}<p class="tasklist-step">{{ t.summary }}</p>{% endif %}
     {% if t.lead_id %}<p class="tasklist-step"><a href="{{ t.origin }}">Abrir la ficha</a></p>{% endif %}

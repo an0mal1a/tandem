@@ -141,6 +141,13 @@ def address_for(kind: str, raw: str) -> str:
     return (raw or "").strip().lower()
 
 
+def pause_message(pause: dict) -> str:
+    """«La cola está en pausa desde que falló el análisis de X (motivo). En Lotes...»."""
+    reason = f" ({pause['error'][:120].rstrip('.')})" if pause.get("error") else ""
+    return (f"La cola está en pausa desde que falló el análisis de {pause['name']}{reason}. En la cola de análisis, "
+            "elige «Reintentar el fallido y continuar» o «Saltar el fallo y continuar».")
+
+
 def _n(count: int, one: str, many: str) -> str:
     return f"{count} {one if count == 1 else many}"
 
@@ -372,6 +379,22 @@ class CRM:
     def paused_analysis(self) -> int | None:
         value = self.sync_state(ANALYSIS_PAUSE)
         return int(value) if value else None
+
+    def analysis_pause(self) -> dict | None:
+        """Por qué está parada la cola de análisis: el trabajo que falló, su negocio, el error y cuántos
+        esperan. None si no está en pausa."""
+        job_id = self.paused_analysis()
+        if not job_id:
+            return None
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT lead_id, error, finished_at FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        lead_id = row["lead_id"] if row else ""
+        card = self.queue.card(lead_id) if lead_id else None
+        name = ((card or {}).get("business") or {}).get("name") or lead_id or f"el trabajo {job_id}"
+        error = " ".join(((row["error"] if row else "") or "").split())
+        return {"job_id": job_id, "lead_id": lead_id, "name": name, "error": error,
+                "since": (row["finished_at"] if row else "") or "", "pending": self.pending_jobs()}
+
 
     def latest_analysis_job(self, lead_id: str) -> dict | None:
         with closing(self.connect()) as conn:

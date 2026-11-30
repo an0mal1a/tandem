@@ -824,6 +824,7 @@ body.taskframe { min-height: 0; margin: 0; padding: 1px; background: transparent
 .taskline:hover { background: #dcf0fb; }
 .taskline.is-done { border-color: #bfe8cc; background: #e9f8ee; color: #15803d; }
 .taskline.is-failed { border-color: #f6c6d0; background: #fdedf0; color: #b91c3c; }
+.taskline.is-paused { border-color: #f3dfad; background: #fdf5e1; color: #935606; }
 .taskline-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .taskline-text b { font-weight: 650; }
 .taskline .task-meter { flex: none; width: 56px; }
@@ -836,6 +837,7 @@ body.taskframe { min-height: 0; margin: 0; padding: 1px; background: transparent
 .task-mark { flex: none; font-size: 12px; font-weight: 700; line-height: 1; }
 .task-mark.is-ok { color: #15803d; }
 .task-mark.is-bad { color: #b91c3c; }
+.task-mark.is-warn { color: #935606; }
 .task-meter { display: inline-block; min-width: 0; }
 .task-meter.is-busy { position: relative; display: block; height: 6px; border-radius: 99px; background: #e5eaf0;
   overflow: hidden; }
@@ -846,6 +848,10 @@ body.taskframe { min-height: 0; margin: 0; padding: 1px; background: transparent
   border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow-1); overflow: hidden; }
 .taskcard.is-done { border-color: #bfe8cc; }
 .taskcard.is-failed { border-color: #f6c6d0; }
+.taskcard.is-paused { border-color: #f3dfad; }
+/* El motivo de una pausa es largo y es lo que hay que leer: puede ocupar dos líneas. */
+.taskcard-step.wraps, .tasklist-step.wraps { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  white-space: normal; }
 .taskcard-head, .tasklist-head { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; }
 .taskcard-head b, .tasklist-head b { font-weight: 650; }
 .taskcard-step, .tasklist-step { margin: 6px 0 0; overflow: hidden; color: var(--ink-2); font-size: 12.5px;

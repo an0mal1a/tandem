@@ -44,7 +44,7 @@ import sequence
 import settings_store
 import social
 from autopilot import ANALYSIS_OFF_MESSAGE, analysis_progress
-from crm import CRM, CRMError, MANUAL, OUTCOMES, STAGES, channel_of, manual_label, sync_mail
+from crm import CRM, CRMError, MANUAL, OUTCOMES, STAGES, channel_of, manual_label, pause_message, sync_mail
 from discovery import CategoryCache, load_settings, website_url
 from llm import CLI_PROVIDERS, cli_allowed
 from review_queue import DECISIONS, ReviewQueue
@@ -403,8 +403,9 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
 
     def page(name: str, sheet: str, **context):
         reap()
-        return render_template(name, sheet=sheet, tabs=counts(), taskbar=bool(crm.tasks.recent(seconds=TASK_SHOWN_TOP)),
-                               **context)
+        pause = crm.analysis_pause()
+        taskbar = bool(crm.tasks.recent(seconds=TASK_SHOWN_TOP)) or bool(pause and pause["pending"])
+        return render_template(name, sheet=sheet, tabs=counts(), taskbar=taskbar, **context)
 
     # --- tareas en segundo plano -----------------------------------------------------
 
@@ -419,6 +420,13 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             return []
         steps = analysis_progress(job["slug"])["steps"] if SLUG_PATTERN.fullmatch(job["slug"] or "") else []
         queued = [j for j in crm.jobs(limit=200) if j["status"] == "queued"]
+        pause = crm.analysis_pause() if job["status"] == "queued" else None
+        if pause:
+            # Encolado detrás de un fallo sin resolver: no empieza hasta que se reintente o se salte.
+            return [{"id": f"job{job['id']}", "kind": "analisis", "label": "Análisis completo", "lead_id": lead_id,
+                     "origin": url_for("analysis_queue"), "status": "paused", "active": False,
+                     "status_label": tasks.STATUS["paused"], "step": "", "done": None, "total": None, "percent": None,
+                     "elapsed": None, "summary": "En cola, pero no empieza todavía. " + pause_message(pause), "error": ""}]
         if job["status"] == "queued":
             position = next((i for i, j in enumerate(sorted(queued, key=lambda j: j["id"]), 1) if j["id"] == job["id"]), 1)
             step = "Esperando turno en la cola" + (f" ({position}º)" if len(queued) > 1 else "")
@@ -447,14 +455,29 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 row["origin"] = url_for("lead", lead_id=row["lead_id"]) if row.get("lead_id") else url_for("lotes")
         return rows
 
+    def pause_row() -> list[dict]:
+        """La cola de análisis en pausa con trabajos esperando, como una tarea que no se va hasta resolverla."""
+        pause = crm.analysis_pause()
+        if not pause or not pause["pending"]:
+            return []
+        waiting = f"{pause['pending']} esperando"
+        return [{"id": "pausa", "kind": "analisis", "label": "Cola de análisis", "lead_id": "",
+                 "origin": url_for("analysis_queue"), "status": "paused", "active": False,
+                 "status_label": tasks.STATUS["paused"], "step": f"{waiting} · falló {pause['name']}", "done": None,
+                 "total": None, "percent": None, "elapsed": None, "started_at": pause["since"],
+                 "summary": f"{waiting}. " + pause_message(pause), "error": ""}]
+
     def task_rows(lead_id: str = "", here: bool = False) -> list[dict]:
         if lead_id:
             rows = lead_analysis(lead_id) + crm.tasks.recent(lead_id=lead_id, seconds=TASK_SHOWN_HERE, limit=5)
-        elif here:
-            rows = crm.tasks.recent(general=True, seconds=TASK_SHOWN_HERE, limit=5)
         else:
-            rows = crm.tasks.recent(seconds=TASK_SHOWN_TOP, limit=10)
-        return with_detail(sorted(rows, key=lambda r: not r["active"]))
+            recent = crm.tasks.recent(general=True, seconds=TASK_SHOWN_HERE, limit=5) if here else \
+                crm.tasks.recent(seconds=TASK_SHOWN_TOP, limit=10)
+            paused = pause_row()
+            # Mientras la cola siga en pausa, la fila de la pausa sustituye a los avisos de pausa de cada intento.
+            rows = paused + [r for r in recent if not (paused and r["status"] == "paused")]
+        order = {"running": 0, "queued": 0, "paused": 1}
+        return with_detail(sorted(rows, key=lambda r: 0 if r["active"] else order.get(r["status"], 2)))
 
     @app.get("/tareas/barra")
     def task_bar():
@@ -473,7 +496,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
     @app.get("/tareas")
     def tareas():
         reap()
-        rows = with_detail(crm.tasks.recent(limit=40))
+        rows = with_detail(pause_row() + crm.tasks.recent(limit=40))
         try:
             lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
         except OSError:
@@ -774,8 +797,12 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         if not cli_allowed():
             flash(ANALYSIS_OFF_MESSAGE)
         elif crm.enqueue(lead_id, "manual"):
-            spawn("worker")
-            flash("Análisis completo en cola: aquí debajo ves por dónde va.")
+            pause = crm.analysis_pause()
+            if pause:  # el trabajador no haría nada: se explica en vez de lanzarlo
+                flash("Análisis completo en cola, pero no empieza todavía. " + pause_message(pause))
+            else:
+                spawn("worker")
+                flash("Análisis completo en cola: aquí debajo ves por dónde va.")
         else:
             flash("Ya estaba en cola o tiene un fallo pendiente de resolver en Lotes.")
         return redirect(url_for("lead", lead_id=lead_id), code=303)

@@ -92,3 +92,45 @@ def test_inbox_shows_tasks_on_top_and_where_launched(setup, monkeypatch):
     before = len(manager.tasks.recent(limit=50))
     client.post(f"/lead/{lead}/analizar", data={"token": token})
     assert launched[-1] == ("worker",) and len(manager.tasks.recent(limit=50)) == before
+
+
+def test_paused_queue_is_explained_instead_of_finished(setup, monkeypatch):
+    """Un análisis que falla pausa la cola: lo que se encola después espera y hay que decirlo, no «terminada»."""
+    from test_social import add_lead
+    queue, manager, lead = setup
+    manager.enqueue(lead, "manual")
+    job = manager.next_job()
+    manager.finish_job(job["id"], False, "El análisis superó 30 minutos.")
+    other = add_lead(queue, manager)
+    assert manager.enqueue(other, "manual")
+    pause = manager.analysis_pause()
+    assert pause["name"] == "Can Xumeu" and pause["pending"] == 1 and "30 minutos" in pause["error"]
+
+    created = manager.tasks.create("analisis", "", origin="/lotes")
+    monkeypatch.setenv(tasks.ENV, str(created))
+    assert prospecting_bot.main(["--data-dir", str(queue.root), "worker"]) == 0
+    row = manager.tasks.get(created)
+    assert row["status"] == "paused" and row["status_label"] == "En pausa" and not row["active"] and not row["error"]
+    assert "No ha empezado ninguno de los 1 en cola" in row["summary"] and "Can Xumeu" in row["summary"]
+    assert "Saltar el fallo y continuar" in row["summary"]
+    monkeypatch.delenv(tasks.ENV)
+
+    launched = []
+    monkeypatch.setenv("TANDEM_ALLOW_CLI", "1")
+    client, token = client_for(queue, spawner=launched.append)
+    top = client.get("/tareas/barra").data.decode()
+    assert "en pausa" in top and "falló Can Xumeu" in top and "/lotes/analisis" in top and 'http-equiv="refresh"' not in top
+    assert "taskbar-frame" in client.get("/").data.decode()  # la pausa se ve arriba aunque no haya tareas recientes
+    card = client.get(f"/tareas/barra?lead={other}").data.decode()
+    assert "En pausa" in card and "no empieza todavía" in card and "Ir a la cola de análisis" in card
+    here = client.get("/tareas/barra?sitio=1").data.decode()
+    assert here.count("taskcard-head") == 1 and "1 esperando" in here  # la pausa sustituye al aviso del intento
+    assert "1 esperando" in client.get("/tareas").data.decode()
+    # Encolar otro con la cola en pausa no lanza un trabajador que no haría nada: lo explica.
+    third = add_lead(queue, manager, "Can Tercero")
+    response = client.post(f"/lead/{third}/analizar", data={"token": token}, follow_redirects=True)
+    assert "no empieza todavía" in response.data.decode() and launched == []
+    # Al saltar el fallo, la cola sigue y la pausa desaparece.
+    client.post("/lotes/analisis", data={"token": token, "accion": "saltar", "trabajo": job["id"]})
+    assert manager.analysis_pause() is None and launched == [("worker", "--wait")]
+    assert "en pausa" not in client.get("/tareas/barra").data.decode()

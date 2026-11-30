@@ -39,7 +39,7 @@ import screenshot
 import tasks
 from discovery import (BudgetReached, CategoryCache, DataForSEO, ProviderError, csv_businesses, load_settings,
                        unknown_categories, words)
-from crm import CRM
+from crm import CRM, pause_message as crm_pause_message
 from llm import LLM, LLMError, parse_spec
 from mailer import MailConfig, MailError
 from review_queue import ReviewQueue
@@ -223,6 +223,9 @@ def run_lot(args, queue: ReviewQueue, settings: dict) -> int:
             done = work_jobs(queue, crm, settings)
             failures += sum(1 for r in done if r["status"] == "failed")
             summary_out["analyses"] = len(done)
+            if not done and (pause := crm.analysis_pause()) and pause["pending"]:
+                tasks.note(f"Los {pause['pending']} análisis en cola no han empezado. " + crm_pause_message(pause),
+                           append=True)
     crm.finish_run(run_id, summary_out)
     return 1 if failures else 0
 
@@ -262,7 +265,8 @@ def work_jobs(queue: ReviewQueue, crm: CRM, settings: dict, maximum: int | None 
         crm.finish_job(job["id"], ok, result.get("error", ""))
         results.append(result)
         if not ok:
-            LOG.warning("Cola pausada tras el trabajo %s: %s", job["id"], result.get("error", ""))
+            name = (card.get("business") or {}).get("name") or job["lead_id"]
+            LOG.warning("Cola en pausa: falló el análisis de %s. %s", name, result.get("error", ""))
             break
     return results
 
@@ -277,9 +281,14 @@ def worker_command(args, queue: ReviewQueue, settings: dict) -> int:
         tasks.note("Ya había un proceso en marcha: él recoge los análisis en cola.")
         return 0
     LOG.info("Cola: %s análisis procesados.", len(results))
-    tasks.note(f"{len(results)} análisis completos." if results else "No había análisis en cola.")
-    if not results and (paused := crm.paused_analysis()):
-        LOG.info("Cola pausada en el trabajo %s. Elige cómo retomarla en Lotes.", paused)
+    pause = None if results else crm.analysis_pause()
+    if pause and pause["pending"]:
+        # No es que no hubiera nada: hay análisis esperando detrás de un fallo sin resolver.
+        LOG.info("Cola en pausa por el trabajo %s; %s esperando.", pause["job_id"], pause["pending"])
+        tasks.note(f"No ha empezado ninguno de los {pause['pending']} en cola. " + crm_pause_message(pause))
+        tasks.hold()
+    else:
+        tasks.note(f"{len(results)} análisis completos." if results else "No había análisis en cola.")
     return 1 if any(r["status"] == "failed" for r in results) else 0
 
 

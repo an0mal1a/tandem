@@ -1,16 +1,17 @@
 {# Piezas de las tareas en segundo plano (la barra del iframe y la página Tareas). #}
 {% macro took(s) -%}
-{%- set s = s or 0 -%}
+{%- if s is none %}{% set s = 0 %}{% endif -%}
 {%- if s < 60 %}{{ s }} s{% elif s < 3600 %}{{ s // 60 }} min {{ '%02d'|format(s % 60) }} s{% else %}{{ s // 3600 }} h {{ (s % 3600) // 60 }} min{% endif -%}
 {%- endmacro %}
 
 {% macro tone(t) -%}
-{{ {'queued': 'slate', 'running': 'accent', 'done': 'emerald', 'failed': 'rose'}.get(t.status, 'slate') }}
+{{ {'queued': 'slate', 'running': 'accent', 'done': 'emerald', 'failed': 'rose', 'paused': 'amber'}.get(t.status, 'slate') }}
 {%- endmacro %}
 
 {% macro mark(t) -%}
 {%- if t.active %}<span class="spin" aria-hidden="true"></span>
 {%- elif t.status == 'failed' %}<span class="task-mark is-bad" aria-hidden="true">✕</span>
+{%- elif t.status == 'paused' %}<span class="task-mark is-warn" aria-hidden="true">‖</span>
 {%- else %}<span class="task-mark is-ok" aria-hidden="true">✓</span>{% endif -%}
 {%- endmacro %}
 
