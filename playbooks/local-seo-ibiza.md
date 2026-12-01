@@ -45,3 +45,4 @@ Heurísticas de mercado, no datos. Úsalas para orientar y contrástalas con la 
 - Web hecha para temporada anterior (año de copyright antiguo, precios o eventos pasados).
 - Sin aviso legal ni política de cookies visible (riesgo legal para ellos y argumento
   honesto, sin dramatizar).
+
