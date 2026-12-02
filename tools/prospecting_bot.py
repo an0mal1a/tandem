@@ -81,6 +81,7 @@ def discover(queue: ReviewQueue, provider: DataForSEO, settings: dict, zones: li
              categories_by_sector: dict[str, list[str]] | None = None) -> int:
     queries = successes = 0
     limit = settings["search"]["listings_per_query"]
+    exclude = tuple(str(place) for place in settings["search"].get("exclude_places") or [])
     total = len(zones) * len(sectors)
     for zone in zones:
         coordinates = settings["zones"][zone]
@@ -91,7 +92,8 @@ def discover(queue: ReviewQueue, provider: DataForSEO, settings: dict, zones: li
                 continue
             query = f'{zone}/{coordinates}/{sector}/{",".join(categories)}/{limit}'
             try:
-                businesses, offset = provider.discover(zone, coordinates, sector, categories, limit, queue.offset(query))
+                businesses, offset = provider.discover(zone, coordinates, sector, categories, limit, queue.offset(query),
+                                                       exclude)
             except BudgetReached as exc:
                 LOG.warning("%s", exc)
                 return queries - successes
@@ -488,11 +490,86 @@ def tracked(args, queue: ReviewQueue, settings: dict) -> int:
     return code
 
 
+def accounts_command(args, accounts) -> int:
+    """`cuentas`: listar, crear la principal, dar o quitar administración, activar, desactivar y cambiar
+    contraseñas desde la terminal (la contraseña se pide sin eco)."""
+    import getpass
+
+    from accounts import AccountError
+    from cryptography.fernet import Fernet
+
+    what = args.cuentas_action
+    if what == "clave":
+        print(Fernet.generate_key().decode())
+        return 0
+    if what == "lista":
+        for account in accounts.all():
+            marks = ["principal"] if account.owner else []
+            marks += ["administra"] if account.admin and not account.owner else []
+            marks += [] if account.active else ["desactivada"]
+            print(f"{account.email}\t{account.name}\t{', '.join(marks) or '-'}\t{account.created_at[:10]}")
+        return 0
+
+    def ask_password() -> str:
+        first = getpass.getpass("Contraseña nueva: ")
+        if first != getpass.getpass("Repítela: "):
+            raise AccountError("Las dos contraseñas no coinciden.")
+        return first
+
+    try:
+        if what == "principal":
+            account = accounts.create(args.email, args.nombre or args.email.split("@")[0], ask_password(), owner=True,
+                                      accepted_terms=True)
+            print(f"Cuenta principal creada: {account.email}")
+            return 0
+        account = accounts.by_email(args.email)
+        if account is None:
+            raise AccountError(f"No hay ninguna cuenta con el email {args.email}.")
+        if what == "contrasena":
+            accounts.set_password(account.id, ask_password())
+            print("Contraseña cambiada. Sus sesiones abiertas se han cerrado.")
+        elif what in ("activar", "desactivar"):
+            accounts.set_status(account.id, what == "activar")
+            print(f"{account.email}: {'activada' if what == 'activar' else 'desactivada'}.")
+        elif what == "admin":
+            accounts.set_role(account.id, not args.quitar)
+            print(f"{account.email}: {'ya no administra' if args.quitar else 'administra'}.")
+    except AccountError as exc:
+        LOG.error("%s", exc)
+        return 1
+    return 0
+
+
+def use_account(args, accounts) -> None:
+    """`--cuenta EMAIL`: el proceso trabaja con los datos, la configuración y las claves de esa cuenta (para
+    el cron de otras cuentas). Sin análisis completo ni claude-cli/codex-cli si no es la principal."""
+    account = accounts.by_email(args.cuenta)
+    if account is None or not account.active:
+        raise RuntimeError(f"No hay ninguna cuenta activa con el email {args.cuenta}.")
+    if account.owner:
+        return
+    if args.action in ("analyze", "worker"):
+        raise RuntimeError("El análisis completo todavía solo está en la cuenta principal.")
+    place = accounts.workspace(account)
+    args.data_dir, args.config = place.root, place.search
+    if args.action == "run":
+        args.no_analyze = True
+    if args.action == "review":
+        args.no_enqueue = True
+    env = accounts.process_env(account)
+    os.environ.clear()
+    os.environ.update(env)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=common.ROOT / "pipeline" / "review",
                         help="Directorio local de la bandeja y las capturas")
     parser.add_argument("--config", type=Path, help="Configuración alternativa a config/ibiza.yaml")
+    parser.add_argument("--accounts-dir", type=Path, default=common.ROOT / "pipeline" / "cuentas",
+                        help="Cuentas de la bandeja y los datos de cada una")
+    parser.add_argument("--cuenta", metavar="EMAIL",
+                        help="Trabaja con los datos, la configuración y las claves de esta cuenta (cron de otras cuentas)")
     actions = parser.add_subparsers(dest="action", required=True)
     run = actions.add_parser("run", help="Descubre, revisa y guarda un lote")
     run.add_argument("--csv", type=Path, help="Usa un CSV como fuente en lugar de descubrir fichas por API")
@@ -536,13 +613,38 @@ def main(argv: list[str] | None = None) -> int:
     serve = actions.add_parser("serve", help="Abre la bandeja en http://127.0.0.1:8765")
     serve.add_argument("--port", type=positive_int, default=8765, help="Puerto local")
     serve.add_argument("--host", default=os.environ.get("TANDEM_HOST", "127.0.0.1"),
-                       help="Interfaz (0.0.0.0 en contenedor; exige TANDEM_AUTH_USER y TANDEM_AUTH_PASSWORD)")
+                       help="Interfaz (0.0.0.0 en contenedor; define también TANDEM_SECRET_KEY)")
+    accounts_parser = actions.add_parser("cuentas", help="Cuentas de la bandeja: lista, principal, admin, activar...")
+    accounts_actions = accounts_parser.add_subparsers(dest="cuentas_action", required=True)
+    accounts_actions.add_parser("lista", help="Lista las cuentas")
+    owner_parser = accounts_actions.add_parser("principal", help="Crea la cuenta principal (pide la contraseña)")
+    owner_parser.add_argument("email")
+    owner_parser.add_argument("--nombre", default="", help="Tu nombre (por defecto, lo de antes de la @)")
+    for name, help_text in (("activar", "Vuelve a activar una cuenta"), ("desactivar", "Desactiva una cuenta y cierra su sesión"),
+                            ("contrasena", "Cambia la contraseña de una cuenta (pide la nueva)")):
+        accounts_actions.add_parser(name, help=help_text).add_argument("email")
+    admin_parser = accounts_actions.add_parser("admin", help="Da (o quita, con --quitar) la administración")
+    admin_parser.add_argument("email")
+    admin_parser.add_argument("--quitar", action="store_true")
+    accounts_actions.add_parser("clave", help="Genera un valor para TANDEM_DATA_KEY")
     args = parser.parse_args(argv)
     if args.action == "serve" and args.port > 65535:
         parser.error("el puerto debe estar entre 1 y 65535")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     try:
+        if args.cuenta and args.action in ("serve", "cuentas"):
+            raise RuntimeError("La bandeja y «cuentas» son de todas las cuentas: lánzalos sin --cuenta.")
+        if args.action == "cuentas" or args.cuenta or args.action == "serve":
+            from accounts import Accounts
+
+            if args.action == "cuentas" and args.cuentas_action == "clave":
+                return accounts_command(args, None)
+            accounts = Accounts(args.accounts_dir, owner_data=args.data_dir, owner_search=args.config)
+            if args.action == "cuentas":
+                return accounts_command(args, accounts)
+            if args.cuenta:
+                use_account(args, accounts)
         settings = load_settings(args.config)
         queue = ReviewQueue(args.data_dir)
         if args.action in TASKS and not getattr(args, "dry_run", False) and not getattr(args, "calibrar", False):
@@ -557,10 +659,16 @@ def main(argv: list[str] | None = None) -> int:
             return reset_command(args, queue, settings)
         from review_web import create_app
 
-        if args.host not in ("127.0.0.1", "localhost") and not (
-                os.environ.get("TANDEM_AUTH_USER") and os.environ.get("TANDEM_AUTH_PASSWORD")):
-            raise RuntimeError("Para escuchar fuera de localhost define TANDEM_AUTH_USER y TANDEM_AUTH_PASSWORD.")
-        create_app(queue, settings, config_path=args.config).run(host=args.host, port=args.port, debug=False, use_reloader=False)
+        if args.host not in ("127.0.0.1", "localhost") and not os.environ.get("TANDEM_SECRET_KEY"):
+            LOG.warning("Sin TANDEM_SECRET_KEY: cada reinicio cierra todas las sesiones abiertas.")
+        if os.environ.get("TANDEM_AUTH_USER"):
+            LOG.warning("TANDEM_AUTH_USER y TANDEM_AUTH_PASSWORD ya no se usan: la bandeja tiene cuentas.")
+        app = create_app(queue, settings, config_path=args.config, accounts=accounts)
+        if app.config["SETUP_TOKEN"]:
+            where = f"http://{args.host if args.host not in ('0.0.0.0', '::') else '<tu-dominio>'}:{args.port}"
+            LOG.warning("Aún no hay cuenta principal. Créala (enlace de un solo uso, cambia en cada arranque): "
+                        "%s/configurar?clave=%s", where, app.config["SETUP_TOKEN"])
+        app.run(host=args.host, port=args.port, debug=False, use_reloader=False)
         return 0
     except (OSError, ValueError, RuntimeError, sqlite3.Error, MailError, LLMError) as exc:
         LOG.error("%s", exc)

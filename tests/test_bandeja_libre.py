@@ -15,6 +15,7 @@ from llm import Answer
 from review_web import create_app
 from site_review import Review
 from test_crm import OUTREACH, Outbox, first_message, setup  # noqa: F401  (setup es un fixture)
+from web_helpers import signed_in
 
 
 def add_plain_lead(queue, manager):
@@ -33,8 +34,7 @@ def add_plain_lead(queue, manager):
 def client_for(queue, outbox=None, **kwargs):
     app = create_app(queue, load_settings(), transport=outbox or Outbox(), outreach=OUTREACH,
                      spawner=kwargs.pop("spawner", lambda args: None), **kwargs)
-    client = app.test_client()
-    client.get("/")
+    client = signed_in(app)
     with client.session_transaction() as session:
         token = session["token"]
     return client, token

@@ -6,6 +6,7 @@ prospects/*
 !prospects/.gitkeep
 pipeline/index.csv
 pipeline/review/
+pipeline/cuentas/
 inbox/*
 .pytest_cache
 .ruff_cache

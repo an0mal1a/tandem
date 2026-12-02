@@ -1,0 +1,22 @@
+{% extends "crm/_auth.html" %}
+{% block title %}Crear cuenta{% endblock %}
+{% block card %}
+<h1>Crear cuenta</h1>
+{% if closed %}
+<p class="sub">El registro está cerrado. Pide a quien administra Tándem que te abra una cuenta.</p>
+<p class="auth-foot"><a href="{{ url_for('entrar') }}">Volver a entrar</a></p>
+{% else %}
+<p class="sub">Tu cuenta tiene sus propios prospectos, conversaciones y ajustes. Para buscar negocios, usar la IA y enviar, pondrás tus claves de DataForSEO, de Anthropic u OpenAI y tu correo: lo que gasten va a tu cuenta.</p>
+{% if error %}<p class="auth-error" role="alert">{{ ui.icon('alert') }}<span>{{ error }}</span></p>{% endif %}
+<form class="auth-form" method="post" action="{{ url_for('registro') }}">
+  <input type="hidden" name="token" value="{{ token }}">
+  <label class="field"><span>Nombre</span><input type="text" name="name" value="{{ values.name }}" maxlength="80" autocomplete="name" required autofocus></label>
+  <label class="field"><span>Email</span><input type="email" name="email" value="{{ values.email }}" autocomplete="username" required></label>
+  <label class="field"><span>Contraseña (al menos 10 caracteres)</span><input type="password" name="password" autocomplete="new-password" minlength="10" required></label>
+  <label class="field"><span>Repite la contraseña</span><input type="password" name="repite" autocomplete="new-password" minlength="10" required></label>
+  <label class="auth-check"><input type="checkbox" name="acepto" value="1" required><span>Lo que envíe desde mi cuenta lo envío yo y respondo de ello: escribo solo a empresas, con los datos que publican, y cumplo la LSSI y el RGPD (identificarme, decir de dónde saco el contacto y atender las bajas).</span></label>
+  <button class="btn primary">Crear cuenta</button>
+</form>
+<p class="auth-foot">¿Ya tienes cuenta? <a href="{{ url_for('entrar') }}">Entra</a>.</p>
+{% endif %}
+{% endblock %}

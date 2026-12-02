@@ -47,11 +47,11 @@ problemas. Una sola petición por mensaje. Reglas completas en `playbooks/email-
 
 Una de estas, la que mejor encaje con el lector (`playbooks/reader-profiles.md`):
 
-- **Notas**: «He apuntado otras dos cosas que se arreglan rápido. ¿Os las mando?» Por defecto.
 - **Boceto gratis** de la portada (o de la pantalla clave si es software: área de clientes,
-  reserva, parte de trabajo). Para lectores visuales o cambios grandes.
+  reserva, parte de trabajo). Para lectores visuales o cambios grandes. Por defecto.
 - **Vídeo corto** enseñando lo que vi. Solo si está grabado de verdad.
 - Plazo para entregar el boceto: [días]. Si está vacío, no se promete ninguno.
+- **Notas**: «He apuntado otras dos cosas que se arreglan rápido. ¿Os las mando?»
 
 Nunca una reunión en el primer email. Si contestan con interés, entonces sí: dos horarios
 concretos (`playbooks/reply-handling.md`).

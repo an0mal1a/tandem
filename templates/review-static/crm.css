@@ -141,6 +141,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .sender { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); min-width: 0; }
 .sender-addr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sender.is-off { color: #b91c3c; font-weight: 500; }
+.sender.is-off a { color: inherit; }
+.who { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.who form { display: contents; }
+.who-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 6px; margin-left: -6px;
+  border-radius: 7px; color: var(--ink-2); text-decoration: none; font-size: 12.5px; font-weight: 550; }
+.who-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-name .icon { color: #7b8aa0; width: 15px; height: 15px; }
+.who-name:hover { background: rgba(15, 23, 42, .045); color: var(--ink); }
+.who-out { display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 7px; background: none;
+  color: #7b8aa0; cursor: pointer; }
+.who-out:hover { background: rgba(15, 23, 42, .045); color: var(--ink); }
 
 .stage { min-width: 0; display: flex; flex-direction: column; }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 54px; padding: 0 14px 0 6px; }
@@ -214,10 +225,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* --- formularios ------------------------------------------------------------------- */
 
-input[type="text"], input[type="email"], input[type="search"], input[type="date"], input[type="number"], input[type="time"], select, textarea {
+input[type="text"], input[type="email"], input[type="password"], input[type="search"], input[type="date"], input[type="number"], input[type="time"], select, textarea {
   border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink);
   transition: border-color .15s var(--ease), box-shadow .15s var(--ease); }
-input[type="text"], input[type="email"], input[type="search"], input[type="date"], input[type="number"], input[type="time"], select { height: 32px; padding: 0 10px; font-size: 13px; }
+input[type="text"], input[type="email"], input[type="password"], input[type="search"], input[type="date"], input[type="number"], input[type="time"], select { height: 32px; padding: 0 10px; font-size: 13px; }
 select { appearance: none; padding-right: 30px; background: var(--panel) url("chevron.svg") no-repeat right 9px center / 14px; cursor: pointer; }
 input:hover, select:hover, textarea:hover { border-color: #d0d8e2; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(2, 119, 184, .16); }
@@ -747,7 +758,9 @@ details[open] > summary .disclosure-icon { transform: rotate(90deg); }
 .set-label > label, .set-label > span { display: block; padding-top: 6px; font-size: 13px; font-weight: 550; color: var(--ink); }
 .set-label .fine { margin-top: 4px; }
 .set-control { display: grid; gap: 6px; justify-items: start; min-width: 0; }
-.set-control > input[type="text"], .set-control > textarea, .set-control > select, .set-control > .mail-html { width: 100%; max-width: 560px; }
+.set-control > input[type="text"], .set-control > input[type="email"], .set-control > input[type="password"], .set-control > textarea, .set-control > select, .set-control > .mail-html { width: 100%; max-width: 560px; }
+.set-row.is-wide { display: block; }
+.settings > form > .set-group:last-child { border-bottom: 0; }
 .settings textarea, .sector textarea { width: 100%; padding: 8px 10px; font-size: 13px; line-height: 1.5; resize: vertical; }
 .mono-input { font-family: var(--mono); font-size: 12.5px; }
 .settings textarea.mono-input { font-size: 12px; }
@@ -869,3 +882,32 @@ body.taskframe { min-height: 0; margin: 0; padding: 1px; background: transparent
 .log-tail pre { max-height: 380px; margin: 0; padding: 12px 14px; overflow: auto; border-top: 1px solid var(--line-soft);
   font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; }
 @media (max-width: 900px) { .taskbar-frame { width: 220px; } }
+
+/* --- entrar, registrarse y configurar (sin carril) ------------------------------------ */
+
+.auth { min-height: 100vh; display: grid; place-items: center; padding: 32px 16px; }
+.auth-card { width: 100%; max-width: 400px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: var(--shadow-2); padding: 26px 26px 22px; }
+.auth-card .brand { padding: 0 0 18px; }
+.auth-card h1 { font-size: 19px; font-weight: 650; letter-spacing: -.02em; line-height: 1.25; }
+.auth-card .sub { margin-top: 4px; }
+.auth-form { display: grid; gap: 12px; margin-top: 18px; }
+.auth-form input[type="text"], .auth-form input[type="email"], .auth-form input[type="password"] { width: 100%; height: 36px; }
+.auth-form .btn { height: 36px; width: 100%; margin-top: 4px; }
+.auth-check { display: flex; align-items: flex-start; gap: 9px; font-size: 12.5px; color: var(--ink-2); line-height: 1.45; cursor: pointer; }
+.auth-check input { margin-top: 2px; }
+.auth-error { display: flex; align-items: flex-start; gap: 9px; margin-top: 16px; padding: 9px 12px; border-radius: 9px;
+  background: #fdedf0; border: 1px solid #f7c6d0; color: #9f1239; font-size: 13px; font-weight: 500; }
+.auth-error .icon { margin-top: 2px; }
+.auth-card .notice { margin: 16px 0 0; }
+.auth-foot { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line-soft); font-size: 12.5px; color: var(--muted); }
+
+/* --- administración de cuentas ------------------------------------------------------ */
+
+.admin-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.admin-actions form { display: contents; }
+.key-hint { margin-left: 8px; }
+.key-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.key-row { width: 100%; max-width: 560px; }
+.key-row input[type="password"] { flex: 1 1 260px; min-width: 0; }
+.profile-text { width: 100%; min-height: 420px; padding: 10px 12px; font: 13px/1.55 var(--mono); }

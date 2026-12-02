@@ -16,6 +16,7 @@ from discovery import Business, load_settings
 from llm import Answer
 from review_queue import ReviewQueue
 from review_web import create_app
+from web_helpers import signed_in
 from site_review import Review
 
 OUTREACH = {
@@ -368,7 +369,7 @@ def test_without_cli_nothing_is_queued_for_analysis(setup, monkeypatch):
     assert manager.next_job() is None
     spawned = []
     app = create_app(queue, settings, transport=Outbox(), outreach=OUTREACH, spawner=spawned.append)
-    client = app.test_client()
+    client = signed_in(app)
     assert "TANDEM_ALLOW_CLI=0" in client.get(f"/lead/{lead}").data.decode()
     assert "CLI desactivado aquí" in client.get("/lotes").data.decode()
     with client.session_transaction() as session:
@@ -389,7 +390,7 @@ def test_web_send_flow_requires_token_and_records(setup, monkeypatch):
     queue, manager, lead = setup
     outbox = Outbox()
     app = create_app(queue, load_settings(), transport=outbox, outreach=OUTREACH, spawner=lambda args: None)
-    client = app.test_client()
+    client = signed_in(app)
     page = client.get(f"/lead/{lead}")
     assert page.status_code == 200 and "Enviar ahora".encode() in page.data
     assert "default-src 'none'" in page.headers["Content-Security-Policy"]
@@ -413,7 +414,7 @@ def test_web_list_panel_phases_and_safe_redirects(setup, monkeypatch):
     monkeypatch.setenv("PROSPECTING_VISION_PROVIDER", "openai|anthropic")
     monkeypatch.setenv("PROSPECTING_VISION_MODEL", "modelo")
     app = create_app(queue, load_settings(), transport=Outbox(), outreach=OUTREACH, spawner=lambda args: None)
-    client = app.test_client()
+    client = signed_in(app)
     page = client.get(f"/prospectos?todo=1&sel={lead}").data.decode()
     assert 'class="panel"' in page and "Can Xumeu" in page and "Abrir ficha" in page
     assert 'aria-current="true"' in page                       # la fila elegida está marcada

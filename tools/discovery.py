@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import math
 import os
 import re
 import unicodedata
@@ -27,7 +28,6 @@ DIRECTORY_DOMAINS = (
     "rentbyowner.com", "expedia.com", "escapadarural.com",
 )
 PLACE_WORDS = {"ibiza", "eivissa", "baleares", "balears", "sant", "santa", "san"}
-NON_IBIZA = ("formentera", "es pujols", "la savina", "sant francesc xavier", "sant ferran de ses roques")
 GENERIC_BRAND_WORDS = PLACE_WORDS | {
     "clinica", "dental", "centro", "fisioterapia", "charter", "boat", "rental", "rent",
     "villa", "villas", "property", "management", "boats", "excursiones", "medical",
@@ -99,7 +99,12 @@ class Business:
 
 
 def load_settings(path: Path | None = None) -> dict:
-    return yaml.safe_load((path or CONFIG / "ibiza.yaml").read_text(encoding="utf-8"))
+    settings = yaml.safe_load((path or CONFIG / "ibiza.yaml").read_text(encoding="utf-8")) or {}
+    settings.setdefault("zones", {})
+    settings.setdefault("sectors", {})
+    if settings["zones"] is None:
+        settings["zones"] = {}
+    return settings
 
 
 def csv_businesses(path: Path, settings: dict):
@@ -147,11 +152,14 @@ class DataForSEO:
         self.cost = 0.0
 
     @classmethod
-    def connect(cls, max_calls: int) -> DataForSEO:
-        user = os.environ.get("DATAFORSEO_USERNAME") or os.environ.get("DATAFORSEO_LOGIN")
-        password = os.environ.get("DATAFORSEO_PASSWORD")
+    def connect(cls, max_calls: int, env=None) -> DataForSEO:
+        """`env` sustituye a las variables de entorno del proceso (las claves de una cuenta)."""
+        env = os.environ if env is None else env
+        user = env.get("DATAFORSEO_USERNAME") or env.get("DATAFORSEO_LOGIN")
+        password = env.get("DATAFORSEO_PASSWORD")
         if not user or not password:
-            raise ProviderError("Faltan DATAFORSEO_USERNAME y/o DATAFORSEO_PASSWORD. Para probar sin API, usa --csv.")
+            raise ProviderError("Faltan el usuario y la contraseña de DataForSEO (DATAFORSEO_USERNAME y "
+                                "DATAFORSEO_PASSWORD, o Ajustes › Claves y correo). Para probar sin API, usa --csv.")
         client = httpx.Client(base_url="https://api.dataforseo.com/v3/", auth=(user, password), timeout=35)
         return cls(client, max_calls)
 
@@ -190,20 +198,24 @@ class DataForSEO:
         return self._status(data)
 
     def discover(self, town: str, coordinates: str, sector: str, categories: list[str],
-                 limit: int, offset: int) -> tuple[list[Business], int]:
+                 limit: int, offset: int, exclude: tuple[str, ...] | list[str] = ()) -> tuple[list[Business], int]:
+        """Una página de fichas de la zona. Se quedan fuera las que caen lejos del círculo de la zona
+        y las de los lugares de `exclude` (search.exclude_places)."""
         results = self._request("business_data/business_listings/search/live", {
             "categories": categories, "location_coordinate": coordinates, "limit": limit,
             "offset": offset, "order_by": ["rating.votes_count,desc"],
         })
         result = results[0] if results else {}
         items = result.get("items") or []
-        businesses = [business for item in items if (business := from_listing(item, town, sector))]
+        area = zone_area(coordinates)
+        businesses = [business for item in items if (business := from_listing(item, town, sector, area, exclude))]
         total = result.get("total_count")
         more = len(items) == limit and (total is None or offset + len(items) < total)
         return businesses, offset + len(items) if more else 0
 
     def search_websites(self, business: Business, settings: dict) -> list[dict]:
-        term = f'{business.name} {business.town} Ibiza'
+        """`settings` es la sección search de la configuración (search.region se añade a la búsqueda)."""
+        term = " ".join(part for part in (business.name, business.town, str(settings.get("region") or "")) if part)
         results = self._request("serp/google/organic/live/advanced", {
             "keyword": term[:250], "location_code": settings["location_code"],
             "language_code": settings["language_code"], "depth": 10,
@@ -230,7 +242,27 @@ def summarize_hours(timetable: dict) -> str:
     return "; ".join(days)
 
 
-def from_listing(item: dict, fallback_town: str, sector: str) -> Business | None:
+def zone_area(coordinates: str) -> tuple[float, float, float] | None:
+    """«38.98,1.43,24» -> (latitud, longitud, radio en km). None si no se entiende."""
+    try:
+        lat, lon, radius = (float(part) for part in str(coordinates).split(","))
+    except ValueError:
+        return None
+    return lat, lon, radius
+
+
+def distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Distancia entre dos puntos sobre la Tierra (fórmula del semiverseno)."""
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dlat, dlon = p2 - p1, math.radians(lon2 - lon1)
+    h = math.sin(dlat / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dlon / 2) ** 2
+    return 2 * 6371.0 * math.asin(math.sqrt(h))
+
+
+def from_listing(item: dict, fallback_town: str, sector: str, area: tuple[float, float, float] | None = None,
+                 exclude: tuple[str, ...] | list[str] = ()) -> Business | None:
+    """La ficha como Business, o None si no sirve: cerrada para siempre, fuera de España, en un lugar
+    de `exclude` o a más de un 10 % del radio de la zona (`area`)."""
     name = (item.get("title") or "").strip()
     address = item.get("address") or ""
     info = item.get("address_info") or {}
@@ -240,10 +272,11 @@ def from_listing(item: dict, fallback_town: str, sector: str) -> Business | None
     country = (info.get("country_code") or "ES").upper()
     if not name or status == "closed_forever" or country != "ES":
         return None
-    if any(place in words(f"{address} {info.get('city') or ''}") for place in NON_IBIZA):
+    where = words(f"{address} {info.get('city') or ''}")
+    if any(words(place) and words(place) in where for place in exclude):
         return None
     lat, lon = item.get("latitude"), item.get("longitude")
-    if lat is not None and lon is not None and not (38.83 <= lat <= 39.13 and 1.17 <= lon <= 1.67):
+    if area and lat is not None and lon is not None and distance_km(area[0], area[1], lat, lon) > area[2] * 1.1:
         return None
     place_id = item.get("place_id") or ""
     cid = str(item.get("cid") or "")

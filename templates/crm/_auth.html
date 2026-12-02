@@ -1,0 +1,29 @@
+{# Páginas sin sesión: entrar, registrarse y crear la cuenta principal. #}
+{% import "crm/_ui.html" as ui with context %}
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>{% block title %}{% endblock %} · Tándem</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="icon" href="{{ url_for('static', filename='favicon.png') }}" type="image/png" sizes="177x177">
+  <link rel="stylesheet" href="{{ url_for('static', filename='crm.css') }}">
+</head>
+<body>
+  {% include "crm/_icons.html" %}
+  <main class="auth">
+    <div class="auth-card">
+      <span class="brand">
+        <svg class="brand-glyph" aria-hidden="true" focusable="false"><use href="#i-brand"/></svg>
+        <span class="brand-name">Tándem<small>Prospección</small></span>
+      </span>
+      {% block card %}{% endblock %}
+      {% for message in get_flashed_messages() %}
+      <p class="notice" role="status">{{ ui.icon('info') }}<span>{{ message }}</span></p>
+      {% endfor %}
+    </div>
+  </main>
+</body>
+</html>

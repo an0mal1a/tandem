@@ -3,6 +3,8 @@
 
 sender:
   name: Pablo Diez
+  # Qué haces, en media frase: con ello se presenta la IA al redactar («Soy Pablo, ...»).
+  intro: hago webs y programas a medida en Ibiza
   # Firma que la herramienta añade al enviar. El redactor NO la escribe en el cuerpo.
   signature: |
     Pablo Diez

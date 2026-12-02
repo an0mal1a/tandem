@@ -11,6 +11,7 @@ dependencies = [
     "markdown-it-py>=3.0",
     "dnspython>=2.6",
     "ruamel-yaml>=0.18",
+    "cryptography>=43",
 ]
 
 [project.optional-dependencies]

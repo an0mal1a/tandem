@@ -339,6 +339,33 @@ Otros subcomandos: `review` (pasa el revisor IA a lo ya puntuado; `--lead ID` pa
 `rescore` (recalcula la puntuación sin red), `analyze --lead ID` (análisis completo de una
 ficha).
 
+### Cuentas
+
+La bandeja pide entrar con email y contraseña, y cada cuenta solo ve lo suyo: sus prospectos,
+conversaciones, capturas, zonas, sectores, lotes, firma, perfil, claves y correo.
+
+- **Cuenta principal** (la tuya). Usa lo de siempre: `pipeline/review/`, `config/` y las
+  variables de entorno. Es la única con análisis completo y con claude-cli o codex-cli, y
+  administra las demás en «Cuentas». Se crea con el enlace de un solo uso que la bandeja escribe
+  en su registro al arrancar (`/configurar?clave=...`) o con
+  `uv run python tools/prospecting_bot.py cuentas principal tu@email`.
+- **Las demás cuentas** se registran solas en `/registro` (con `TANDEM_REGISTRO=cerrado`, no).
+  Empiezan con la configuración neutra de [config/cuenta/](config/cuenta/) (sin zonas) y ponen en
+  Ajustes › Claves y correo su DataForSEO, su clave de Anthropic u OpenAI y su SMTP/IMAP, que se
+  guardan cifrados. Lo que gastan lo pagan ellas; nunca usan tus claves ni tu sesión de Claude
+  Code o Codex. Por ahora tienen lotes, revisor IA y «Redactar con IA», pero no el análisis
+  completo. Sus datos van en `pipeline/cuentas/<id>/`.
+- **Claves**: se cifran con `TANDEM_DATA_KEY` o, si no la defines, con
+  `pipeline/cuentas/.clave-datos`. Haz copia de esa clave junto con los datos: sin ella las
+  claves guardadas no se pueden leer (habría que volver a ponerlas).
+- **Desde la terminal**: `cuentas lista`, `cuentas admin EMAIL [--quitar]`,
+  `cuentas desactivar|activar EMAIL`, `cuentas contrasena EMAIL` y `cuentas clave`. Para el cron
+  de otra cuenta, `--cuenta EMAIL` antes del subcomando (`--cuenta ana@x.es run`): usa sus datos,
+  su configuración y sus claves.
+- **En producción** (HTTPS detrás de Coolify o Traefik): `TANDEM_SECRET_KEY`,
+  `TANDEM_SECURE_COOKIE=1`, `TANDEM_PROXY=1` y `TANDEM_TRUSTED_HOSTS`. Ver
+  [.env.example](.env.example).
+
 ## Antes de usarlo en serio (revisa esto)
 
 > [!WARNING]
@@ -361,6 +388,10 @@ ficha).
 - **Datos personales (RGPD)**: se guardan solo emails publicados por el propio negocio, con la
   página y la fecha en que se encontraron (art. 14). Si alguien pregunta de dónde sacaste su
   email, la ficha lo dice.
+- **Registro abierto**: si otras personas usan tu instalación, tú guardas sus datos y los de sus
+  prospectos por cuenta de ellas (encargado del tratamiento). Antes de abrirlo a desconocidos,
+  publica unas condiciones y una política de privacidad, y valida con alguien de confianza el
+  texto que aceptan al registrarse. Hoy no se verifica el email de registro.
 
 ## Tests
 

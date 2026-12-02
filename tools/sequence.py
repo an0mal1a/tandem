@@ -118,7 +118,17 @@ class Sequence:
 
 
 def load_outreach() -> dict:
-    return yaml.safe_load((common.CONFIG / "outreach.yaml").read_text(encoding="utf-8")) or {}
+    return yaml.safe_load(common.config_file("outreach.yaml").read_text(encoding="utf-8")) or {}
+
+
+DEFAULT_INTRO = "hago webs y programas a medida"
+
+
+def identity(cfg: dict) -> tuple[str, str]:
+    """(nombre de pila, qué hace) de quien escribe, para presentarse: sender.name y sender.intro."""
+    sender = cfg.get("sender") or {}
+    name = str(sender.get("name") or "").strip().split(" ")[0] or "yo"
+    return name, " ".join(str(sender.get("intro") or DEFAULT_INTRO).split())
 
 
 def objectives(cfg: dict) -> dict[str, dict]:

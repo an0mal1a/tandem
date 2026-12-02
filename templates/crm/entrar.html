@@ -1,0 +1,21 @@
+{% extends "crm/_auth.html" %}
+{% block title %}Entrar{% endblock %}
+{% block card %}
+<h1>Entrar</h1>
+{% if owner_missing %}
+<p class="sub">Todavía no hay cuenta principal. Ábrela con el enlace de configuración que la bandeja escribe en su registro al arrancar, o con <span class="mono">prospecting_bot.py cuentas principal</span>.</p>
+{% else %}
+<p class="sub">Con el email y la contraseña de tu cuenta.</p>
+{% endif %}
+{% if error %}<p class="auth-error" role="alert">{{ ui.icon('alert') }}<span>{{ error }}</span></p>{% endif %}
+<form class="auth-form" method="post" action="{{ url_for('entrar') }}">
+  <input type="hidden" name="token" value="{{ token }}">
+  <input type="hidden" name="next" value="{{ next }}">
+  <label class="field"><span>Email</span><input type="email" name="email" value="{{ email }}" autocomplete="username" required autofocus></label>
+  <label class="field"><span>Contraseña</span><input type="password" name="password" autocomplete="current-password" required></label>
+  <button class="btn primary">Entrar</button>
+</form>
+{% if signup_open %}
+<p class="auth-foot">¿No tienes cuenta? <a href="{{ url_for('registro') }}">Crea una</a>.</p>
+{% endif %}
+{% endblock %}

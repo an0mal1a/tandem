@@ -1,0 +1,140 @@
+# Configuración inicial de una cuenta nueva: a quién buscar, cómo puntuarlo y cuándo revisarlo.
+# Cada cuenta la cambia en Ajustes (Lotes y revisor, Sectores). Este archivo es solo la plantilla.
+#
+# Las categorías son las de Google tal como las usa DataForSEO (snake_case).
+
+# Zonas de búsqueda: "latitud,longitud,radio_km". Una cuenta nueva no tiene ninguna: se añaden en
+# Ajustes › Lotes y revisor. Lo que cae fuera del radio de la zona se descarta al leer la ficha.
+zones: {}
+
+# Nivel de encaje de cada sector: A encaja de lleno, B encaja, C solo si hay mucha actividad.
+# - categories: categorías de Google que se buscan (máximo 10 por sector).
+# - offer: qué le venderías (web, software o ambos).
+# - pitch: la propuesta concreta. Sale en la bandeja y la lee el revisor IA.
+# - reviews_full: reseñas con las que la actividad puntúa al máximo.
+sectors:
+  agencias:
+    label: Agencias de marketing y comunicación
+    tier: A
+    categories: [marketing_agency, advertising_agency, public_relations_firm, internet_marketing_service,
+                 marketing_consultant, video_production_service, graphic_designer]
+    offer: [software, web]
+    reviews_full: 15
+    pitch: Herramientas internas a medida (informes, paneles, automatizaciones) y apoyo técnico para sus clientes.
+  consultoras:
+    label: Consultoras y servicios a empresas
+    tier: A
+    categories: [consultant, business_management_consultant, financial_consultant, employment_agency,
+                 training_center, coworking_space]
+    offer: [software, web]
+    reviews_full: 15
+    pitch: Portal de clientes, automatización de procesos repetitivos y una web que explique qué hacen y para quién.
+  inmobiliarias:
+    label: Inmobiliarias
+    tier: A
+    categories: [real_estate_agency, real_estate_agents, real_estate_consultant, real_estate_developer,
+                 real_estate_rental_agency]
+    offer: [web, software]
+    reviews_full: 40
+    pitch: Web con fichas de inmuebles que convierten, captación de propietarios y avisos automáticos de cada contacto.
+  construccion:
+    label: Construcción y reformas
+    tier: A
+    categories: [construction_company, general_contractor, home_builder, renovation_contractor,
+                 roofing_contractor, electrician, plumber, solar_energy_company]
+    offer: [web, software]
+    reviews_full: 25
+    pitch: Web de proyectos que genera confianza y un área de cliente con presupuestos y avance de obra.
+  salud:
+    label: Clínicas privadas
+    tier: A
+    categories: [dental_clinic, dentist, physiotherapist, medical_clinic, dermatologist, psychologist]
+    offer: [web, software]
+    reviews_full: 80
+    pitch: Cita online y tratamientos explicados para que el paciente sepa a qué va.
+  legal_fiscal:
+    label: Abogados, asesorías y seguros
+    tier: B
+    categories: [lawyer, law_firm, accounting_firm, accountant, tax_consultant, insurance_agency]
+    offer: [software, web]
+    reviews_full: 20
+    pitch: Portal de clientes para documentos y trámites y una web que explique cada servicio.
+  escuelas:
+    label: Escuelas y academias
+    tier: B
+    categories: [language_school, driving_school, music_school, dance_school, fitness_center, personal_trainer]
+    offer: [web, software]
+    reviews_full: 40
+    pitch: Matrícula y pago online, calendario de clases y avisos automáticos a alumnos.
+  alojamiento:
+    label: Hoteles pequeños y alojamientos rurales
+    tier: B
+    categories: [hotel, farmstay, bed_and_breakfast, guest_house, hostel, inn]
+    offer: [web, software]
+    reviews_full: 80
+    pitch: Reservas directas que compitan con los portales y una web a la altura de la experiencia.
+
+# Puntos por nivel de sector (sobre 35).
+tiers: {A: 35, B: 24, C: 12}
+
+# Categorías principales que descartan una ficha aunque salga en una búsqueda. Admite comodines.
+exclude_categories:
+  - restaurant
+  - "*_restaurant"
+  - bar
+  - "*_bar"
+  - cafe
+  - supermarket
+  - grocery_store
+  - gas_station
+  - atm
+  - bank
+  - pharmacy
+  - church
+  - city_government_office
+  - local_government_office
+  - website_designer
+  - software_company
+  - web_hosting_company
+
+# Categorías que indican que el negocio hace webs o software él mismo (competencia). Resta 15
+# puntos de sector y se avisa al revisor IA.
+competitor_categories:
+  - website_designer
+  - software_company
+  - web_hosting_company
+  - computer_consultant
+  - "*_software_*"
+
+# Puntuación del prospecto (0-100) = sector (35) + actividad (25) + hueco digital (30) + contacto (10).
+scoring:
+  hot: 80
+  warm: 60
+  chain_min_listings: 3
+
+# Valoración visual de las capturas durante el escaneo (opcional), como «proveedor/modelo»:
+# anthropic/claude-haiku-5-5 u openai/<modelo>, con tu clave de Ajustes › Claves y correo.
+vision:
+  model: ""
+
+# Revisor IA: decide qué negocios merecen tu tiempo. Vacío = Anthropic si has puesto su clave
+# (claude-haiku-5-5); si no, OpenAI (pon el modelo).
+reviewer:
+  model: ""
+  min_score: 70
+  max_per_lot: 20
+  workers: 2
+  auto_analyze: false
+  max_auto_analyses_per_day: 0
+
+lot:
+  limit: 20
+  max_api_calls: 15
+
+search:
+  listings_per_query: 100
+  # España y español (los valores por defecto de DataForSEO son de EE. UU.).
+  location_code: 2724
+  language_code: es
+  # Lugar que se añade al buscar la web de un negocio (vacío = solo su población).
+  region: ""

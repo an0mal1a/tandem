@@ -1,0 +1,73 @@
+# Contacto y envío de una cuenta nueva. Se cambia en Ajustes (Envío, Firma). Las credenciales
+# SMTP/IMAP van en Ajustes › Claves y correo, nunca aquí.
+
+sender:
+  # Al crear la cuenta se rellenan con tu nombre.
+  name: ""
+  # Qué haces, en media frase: con ello se presenta la IA al redactar («Soy Ana, ...»).
+  intro: hago webs y programas a medida
+  signature: ""
+  short_signature: ""
+  signature_html: ""
+  short_signature_html: ""
+  # Pie de TODOS los mensajes comerciales: quién escribe, de dónde sale la dirección y cómo
+  # darse de baja (LSSI art. 20-21 y RGPD art. 14). {source} es «vuestra web» o «vuestra ficha
+  # de Google» según dónde se encontró el email.
+  footer: "Os escribo a esta dirección porque aparece en {source}. Si no queréis más mensajes, contestad «baja» y no vuelvo a escribir."
+  whatsapp_footer: "He visto este número en {source}. Si no os interesa, decídmelo y no vuelvo a escribiros."
+  social_footer: "Si no os interesa, decídmelo y no vuelvo a escribiros."
+
+# Secuencia de primer contacto. Días desde el email 1. La LSSI (art. 21 y 38.3.b) hace grave
+# mandar más de 3 emails comerciales al año a quien no ha dado su consentimiento.
+sequence:
+  max_steps: 3
+  days: [0, 4, 11]
+  send_weekdays: [1, 2, 3]
+  send_window: ["09:00", "13:00"]
+  timezone: Europe/Madrid
+
+limits:
+  daily_first_touch: 10
+  daily_total: 20
+  cold_max_per_year: 3
+  block_free_email_domains: false
+  whatsapp_cold_max_per_year: 1
+  social_cold_max_per_year: 1
+
+words:
+  first: [40, 95]
+  followup: [18, 75]
+  whatsapp: [15, 50]
+  social: [12, 45]
+
+replies:
+  answer_within_hours: 4
+  not_now_days: 90
+  out_of_office_days: 7
+
+# Modelo para «Redactar con IA» y «Sugerir respuesta», como «proveedor/modelo». Vacío = Anthropic
+# si has puesto su clave (claude-sonnet-5-5); si no, OpenAI (pon el modelo).
+writer:
+  model: ""
+  objective: contacto
+  channels: [email, whatsapp, social]
+
+objectives:
+  contacto:
+    label: Contacto inicial
+    goal: >-
+      Conseguir una respuesta y abrir conversación, sin vender todavía. Cuenta un hecho probado
+      de su web o su ficha y ofrece algo pequeño y útil (unas notas, un vídeo corto). No digas
+      que vendes webs ni hables de precios o presupuestos.
+  venta:
+    label: Venta directa
+    goal: >-
+      Que quede claro desde el principio quién eres y qué les propones hacer. Preséntate en una
+      frase, cuenta lo que has visto (un hecho probado), lo que harías tú en concreto y ofrece un
+      boceto o una propuesta sin compromiso. Habla de lo que harías, no de lo que está mal en lo
+      suyo.
+    intro: true
+    words:
+      first: [50, 120]
+      whatsapp: [20, 60]
+      social: [20, 55]

@@ -5,7 +5,7 @@
 <header class="page-head">
   <div>
     <h1>Lotes, cola y correo</h1>
-    <p class="sub">Los procesos se lanzan en segundo plano: los ves avanzar aquí y en la barra de arriba (<a href="{{ url_for('tareas') }}">todas las tareas</a>). El registro queda en <span class="mono">pipeline/review/bandeja-procesos.log</span>. Para que corra solo, mira el cron del README.</p>
+    <p class="sub">Los procesos se lanzan en segundo plano: los ves avanzar aquí y en la barra de arriba (<a href="{{ url_for('tareas') }}">todas las tareas</a>). {% if owner %}El registro queda en <span class="mono">pipeline/review/bandeja-procesos.log</span>. Para que corra solo, mira el cron del README.{% endif %}</p>
   </div>
 </header>
 {% if here_live %}<iframe class="task-here" src="{{ url_for('task_bar', sitio=1) }}" title="Cómo va lo que has lanzado"></iframe>{% endif %}
@@ -20,23 +20,25 @@
   <form method="post" action="{{ url_for('lanzar') }}" class="launcher">
     <input type="hidden" name="token" value="{{ token }}">
     <p class="launcher-title">{{ ui.icon('sparkles') }}Revisor IA</p>
-    <p class="launcher-text">Pasa el revisor a lo pendiente que llega a {{ thresholds.review }} puntos y encola lo aprobado.</p>
+    <p class="launcher-text">Pasa el revisor a lo pendiente que llega a {{ thresholds.review }} puntos{{ ' y encola lo aprobado' if owner }}.</p>
     <button class="btn sm" name="tipo" value="revisor">Pasar el revisor</button>
   </form>
+  {% if owner %}
   <div class="launcher">
     <p class="launcher-title">{{ ui.icon('play') }}Cola de análisis</p>
     <p class="launcher-text">Sigue el progreso de los análisis y reanuda la cola si se detiene.</p>
     <a class="btn sm" href="{{ url_for('analysis_queue') }}">Ver la cola</a>
   </div>
+  {% endif %}
   <form method="post" action="{{ url_for('sincronizar') }}" class="launcher">
     <input type="hidden" name="token" value="{{ token }}">
     <p class="launcher-title">{{ ui.icon('refresh') }}Leer el correo</p>
-    <p class="launcher-text">{% if can_sync %}Trae respuestas, bajas y rebotes por IMAP.{% if sync %} Última lectura: <span class="num">{{ fmt(sync) }}</span>.{% endif %}{% else %}Configura PROSPECTING_IMAP_* para leer las respuestas.{% endif %}</p>
+    <p class="launcher-text">{% if can_sync %}Trae respuestas, bajas y rebotes por IMAP.{% if sync %} Última lectura: <span class="num">{{ fmt(sync) }}</span>.{% endif %}{% elif owner %}Configura PROSPECTING_IMAP_* para leer las respuestas.{% else %}Configura el IMAP en <a href="{{ url_for('ajustes_seccion', section='claves') }}">Ajustes › Claves y correo</a> para leer las respuestas.{% endif %}</p>
     <button class="btn sm" {% if not can_sync %}disabled{% endif %}>Leer respuestas</button>
   </form>
 </section>
 
-{% include "crm/_analysis_queue.html" %}
+{% if owner %}{% include "crm/_analysis_queue.html" %}{% endif %}
 
 <details class="card disclosure-card" id="a-medida">
   <summary class="card-head"><h2>{{ ui.icon('sliders') }}Lanzar a medida</h2><span class="card-meta disclosure-meta">{{ ui.icon('chevron', 'disclosure-icon') }}Solo para esta vez; lo de siempre está en Ajustes</span></summary>
@@ -61,7 +63,7 @@
         <legend>Pasos</legend>
         <label class="choice"><input type="checkbox" name="capturas" value="1" checked>Capturas y valoración visual</label>
         <label class="choice"><input type="checkbox" name="revisor" value="1" checked>Revisor IA</label>
-        <label class="choice"><input type="checkbox" name="analisis" value="1" checked>Análisis completo de lo aprobado</label>
+        {% if owner %}<label class="choice"><input type="checkbox" name="analisis" value="1" checked>Análisis completo de lo aprobado</label>{% endif %}
         <label class="choice"><input type="checkbox" name="refrescar" value="1">Volver a evaluar fichas pendientes</label>
       </fieldset>
       <button class="btn primary sm">{{ ui.icon('search') }}Lanzar este lote</button>
@@ -77,7 +79,7 @@
       </div>
       <fieldset class="choice-set">
         <legend>Opciones</legend>
-        <label class="choice"><input type="checkbox" name="encolar" value="1" checked>Encolar el análisis de lo que apruebe</label>
+        {% if owner %}<label class="choice"><input type="checkbox" name="encolar" value="1" checked>Encolar el análisis de lo que apruebe</label>{% endif %}
         <label class="choice"><input type="checkbox" name="rehacer" value="1">Volver a revisar lo ya revisado</label>
       </fieldset>
       <button class="btn sm">{{ ui.icon('sparkles') }}Pasar el revisor</button>
@@ -86,7 +88,7 @@
 </details>
 
 <section class="card" aria-labelledby="modelos">
-  <header class="card-head"><h2 id="modelos">{{ ui.icon('cpu') }}Modelos</h2><span class="card-meta">Se cambian en <a href="{{ url_for('ajustes_seccion', section='lotes') }}">Ajustes</a>; las variables de entorno PROSPECTING_&lt;PAPEL&gt;_* mandan sobre ellos</span></header>
+  <header class="card-head"><h2 id="modelos">{{ ui.icon('cpu') }}Modelos</h2><span class="card-meta">Se cambian en <a href="{{ url_for('ajustes_seccion', section='lotes') }}">Ajustes</a>{% if owner %}; las variables de entorno PROSPECTING_&lt;PAPEL&gt;_* mandan sobre ellos{% else %}; usan tus claves de <a href="{{ url_for('ajustes_seccion', section='claves') }}">Claves y correo</a>{% endif %}</span></header>
   <table class="table flush">
     <thead><tr><th scope="col" class="col-name">Papel</th><th scope="col">Proveedor y modelo</th><th scope="col">Razonamiento</th><th scope="col">Se configura en</th></tr></thead>
     <tbody>

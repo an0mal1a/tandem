@@ -37,7 +37,11 @@ Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/
    **Ajustes** edita `config/ibiza.yaml` y `config/outreach.yaml` conservando
    comentarios (`tools/settings_store.py`). **Tareas en segundo plano** (lote, revisor IA,
    análisis: `tools/tasks.py`): su progreso se ve en la barra superior, donde se lanzaron y en
-   `/tareas`.
+   `/tareas`. **Cuentas** (`tools/accounts.py`): hay que entrar; cada cuenta ve solo lo suyo. La
+   principal (Pablo) usa `pipeline/review/`, `config/` y el entorno, y es la única con análisis
+   completo y claude-cli/codex-cli. Las demás se registran, viven en `pipeline/cuentas/<id>/`
+   (configuración inicial en `config/cuenta/`) y ponen sus claves y su correo, cifrados, en
+   Ajustes › Claves y correo. Nunca les llegan las claves ni la sesión de la principal.
 
 Lo que vendo no es solo web: también software a medida (ángulos S en `playbooks/sales-angles.md`).
 

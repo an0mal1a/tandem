@@ -1,0 +1,16 @@
+{% extends "crm/_auth.html" %}
+{% block title %}Cuenta principal{% endblock %}
+{% block card %}
+<h1>Cuenta principal</h1>
+<p class="sub">Es la tuya: usa los datos de siempre (pipeline/review/, config/ y las variables de entorno), tiene el análisis completo y administra las demás cuentas. Este enlace sirve una sola vez.</p>
+{% if error %}<p class="auth-error" role="alert">{{ ui.icon('alert') }}<span>{{ error }}</span></p>{% endif %}
+<form class="auth-form" method="post" action="{{ url_for('configurar') }}">
+  <input type="hidden" name="token" value="{{ token }}">
+  <input type="hidden" name="clave" value="{{ clave }}">
+  <label class="field"><span>Nombre</span><input type="text" name="name" value="{{ values.name }}" maxlength="80" autocomplete="name" required autofocus></label>
+  <label class="field"><span>Email</span><input type="email" name="email" value="{{ values.email }}" autocomplete="username" required></label>
+  <label class="field"><span>Contraseña (al menos 10 caracteres)</span><input type="password" name="password" autocomplete="new-password" minlength="10" required></label>
+  <label class="field"><span>Repite la contraseña</span><input type="password" name="repite" autocomplete="new-password" minlength="10" required></label>
+  <button class="btn primary">Crear la cuenta principal</button>
+</form>
+{% endblock %}

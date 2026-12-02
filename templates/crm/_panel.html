@@ -36,7 +36,7 @@
     {% elif review.status == 'no_website' %}
     <p>No tiene web propia que analizar a fondo. Decide con lo que hay.</p>
     {% elif not cli_allowed %}
-    <p class="muted">Sin análisis completo en esta instalación: prepara el email sin análisis.</p>
+    <p class="muted">{{ 'Sin análisis completo en esta instalación' if owner else 'El análisis completo todavía solo está en la cuenta principal' }}: prepara el email sin análisis.</p>
     {% else %}
     <form method="post" action="{{ url_for('analyze', lead_id=card.id) }}">
       <input type="hidden" name="token" value="{{ token }}">

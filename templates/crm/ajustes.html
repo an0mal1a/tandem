@@ -50,7 +50,11 @@
 <header class="page-head">
   <div>
     <h1>Ajustes</h1>
+    {% if files %}
     <p class="sub">Se guardan en <span class="mono">{{ files.ibiza }}</span> y <span class="mono">{{ files.outreach }}</span> sin perder sus comentarios. La bandeja los usa al momento; el bot y el cron, desde su próxima ejecución.</p>
+    {% else %}
+    <p class="sub">Son solo de tu cuenta. La bandeja los usa al momento; los lotes, desde el siguiente.</p>
+    {% endif %}
   </div>
 </header>
 
@@ -58,12 +62,95 @@
   {% for key, (title, _) in sections.items() %}<a href="{{ url_for('ajustes_seccion', section=key) }}"{% if key == section %} aria-current="page"{% endif %}>{{ title }}</a>{% endfor %}
 </nav>
 
+{% if section == 'cuenta' %}
+<div class="settings">
+  <p class="set-intro">{{ sections[section][1] }}</p>
+  <form method="post" action="{{ url_for('ajustes_guardar', section='cuenta') }}" novalidate>
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="accion" value="datos">
+    <section class="set-group" aria-labelledby="g-datos">
+      <header class="set-head"><h2 id="g-datos">Tus datos</h2><p class="fine">{% if owner %}Cuenta principal{% elif account.admin %}Administras Tándem{% else %}Cuenta{% endif %} desde el {{ fmt(account.created_at) }}.</p></header>
+      <div class="set-row">
+        <div class="set-label"><label for="f-nombre">Nombre</label><p class="fine">Lo ves tú y quien administra. La firma de los emails va aparte, en Firma.</p></div>
+        <div class="set-control"><input id="f-nombre" type="text" name="nombre" value="{{ fv('nombre', account.name) }}" maxlength="80" autocomplete="name" required></div>
+      </div>
+      <div class="set-row{% if errors.get('datos') %} has-error{% endif %}">
+        <div class="set-label"><label for="f-email">Email de acceso</label><p class="fine">Con el que entras. No es el remitente de tus envíos.</p></div>
+        <div class="set-control"><input id="f-email" type="email" name="email" value="{{ fv('email', account.email) }}" autocomplete="email" required>{{ error('datos') }}</div>
+      </div>
+      <footer class="set-actions"><span class="spacer"></span><button class="btn primary">{{ ui.icon('check') }}Guardar datos</button></footer>
+    </section>
+  </form>
+  <form method="post" action="{{ url_for('ajustes_guardar', section='cuenta') }}" novalidate>
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="accion" value="clave">
+    <section class="set-group" aria-labelledby="g-clave">
+      <header class="set-head"><h2 id="g-clave">Contraseña</h2><p class="fine">Al cambiarla se cierran tus otras sesiones abiertas.</p></header>
+      <div class="set-row">
+        <div class="set-label"><label for="f-actual">Contraseña actual</label></div>
+        <div class="set-control"><input id="f-actual" type="password" name="actual" autocomplete="current-password" required></div>
+      </div>
+      <div class="set-row">
+        <div class="set-label"><label for="f-nueva">Nueva</label><p class="fine">Al menos 10 caracteres.</p></div>
+        <div class="set-control"><input id="f-nueva" type="password" name="nueva" autocomplete="new-password" minlength="10" required></div>
+      </div>
+      <div class="set-row{% if errors.get('clave') %} has-error{% endif %}">
+        <div class="set-label"><label for="f-repite">Repítela</label></div>
+        <div class="set-control"><input id="f-repite" type="password" name="repite" autocomplete="new-password" minlength="10" required>{{ error('clave') }}</div>
+      </div>
+      <footer class="set-actions"><span class="spacer"></span><button class="btn primary">{{ ui.icon('key') }}Cambiar contraseña</button></footer>
+    </section>
+  </form>
+</div>
+{% else %}
 <form method="post" action="{{ url_for('ajustes_guardar', section=section) }}" class="settings" novalidate>
   <input type="hidden" name="token" value="{{ token }}">
   <p class="set-intro">{{ sections[section][1] }}</p>
   {% if errors.get('_') %}<p class="set-error is-top">{{ ui.icon('alert') }}{{ errors['_'] }}</p>{% endif %}
 
-  {% if section == 'sectores' %}
+  {% if section == 'perfil' %}
+  <section class="set-group" aria-labelledby="g-perfil">
+    <header class="set-head"><h2 id="g-perfil">Quién eres y qué vendes</h2><p class="fine">En Markdown. Servicios, para quién trabajas, precios orientativos si los das y lo que no haces. La IA solo cuenta lo que esté aquí.{% if files %} Se guarda en <span class="mono">config/{{ profile_file }}</span>.{% endif %}</p></header>
+    <div class="set-row is-wide{% if errors.get('perfil') %} has-error{% endif %}">
+      <label class="visually-hidden" for="f-perfil">Perfil</label>
+      <textarea id="f-perfil" name="perfil" class="profile-text" maxlength="{{ max_profile }}" spellcheck="true">{{ profile_text }}</textarea>
+      {{ error('perfil') }}
+    </div>
+  </section>
+
+  {% elif section == 'claves' %}
+  {% for title, help, rows in key_groups %}
+  <section class="set-group" aria-labelledby="k-{{ loop.index }}">
+    <header class="set-head"><h2 id="k-{{ loop.index }}">{{ title }}</h2>{% if help %}<p class="fine">{{ help }}</p>{% endif %}</header>
+    {% for r in rows %}
+    {% set err = errors.get(r.name) %}
+    <div class="set-row{% if err %} has-error{% endif %}">
+      <div class="set-label">
+        <label for="k-{{ r.name }}">{{ r.label }}</label>
+        {% if owner %}<p class="fine mono">{{ r.variable }}</p>{% elif r.help %}<p class="fine" id="kh-{{ r.name }}">{{ r.help }}</p>{% endif %}
+      </div>
+      <div class="set-control">
+        {% if owner %}
+        {{ ui.chip('Puesta en el entorno' if r.set else 'Sin poner', 'emerald' if r.set else 'slate') }}
+        {% elif r.kind == 'secret' %}
+        <div class="key-row">
+          <input id="k-{{ r.name }}" type="password" name="{{ r.name }}" value="" autocomplete="off" spellcheck="false" class="mono-input" placeholder="{{ 'Guardada: ' ~ r.hint ~ ' (vacío = no cambiarla)' if r.set else 'Sin poner' }}"{% if r.help %} aria-describedby="kh-{{ r.name }}"{% endif %}>
+          {% if r.set %}<label class="check"><input type="checkbox" name="quitar_{{ r.name }}" value="1">Quitar</label>{% endif %}
+        </div>
+        {% elif r.kind == 'choice' %}
+        <select id="k-{{ r.name }}" name="{{ r.name }}">{% for key, label in security_choices %}<option value="{{ key }}"{% if key == (r.value or 'ssl') %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+        {% else %}
+        <input id="k-{{ r.name }}" type="text" name="{{ r.name }}" value="{{ r.value }}" autocomplete="off" spellcheck="false"{% if r.name == 'smtp_port' %} inputmode="numeric" placeholder="{{ smtp_ports|join(', ') }}"{% endif %}{% if r.help %} aria-describedby="kh-{{ r.name }}"{% endif %}>
+        {% endif %}
+        {% if err %}<span class="set-error">{{ ui.icon('alert') }}{{ err }}</span>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </section>
+  {% endfor %}
+  {% if owner %}<p class="set-intro">La cuenta principal usa las variables de entorno del servidor: se cambian allí y se reinicia la bandeja. Aquí nunca se enseñan sus valores.</p>{% endif %}
+
+  {% elif section == 'sectores' %}
   <section class="set-group" aria-labelledby="g-tiers">
     <header class="set-head"><h2 id="g-tiers">Puntos por nivel</h2><p class="fine">Lo que suma el sector en la puntuación (máximo 35). A encaja de lleno, B encaja, C solo con mucha actividad.</p></header>
     <div class="set-row">
@@ -142,7 +229,7 @@
 
   {% if section == 'lotes' and loop.first %}
   <section class="set-group" aria-labelledby="g-zones">
-    <header class="set-head"><h2 id="g-zones">Zonas de búsqueda</h2><p class="fine">«latitud,longitud,radio_km». Un radio de 24 km desde el centro cubre toda Ibiza. Cada zona multiplica las peticiones del lote.</p></header>
+    <header class="set-head"><h2 id="g-zones">Zonas de búsqueda</h2><p class="fine">«latitud,longitud,radio_km». {% if owner %}Un radio de 24 km desde el centro cubre toda Ibiza.{% else %}Las coordenadas salen en Google Maps al pulsar con el botón derecho en el centro de la zona. Se descartan las fichas que caen fuera del radio.{% endif %} Cada zona multiplica las peticiones del lote.</p></header>
     <input type="hidden" name="zone-count" value="{{ zones|length }}">
     <table class="table flush zones">
       <thead><tr><th scope="col">Zona</th><th scope="col">Centro y radio</th><th scope="col" class="col-drop">Quitar</th></tr></thead>
@@ -166,13 +253,16 @@
   {% endfor %}
   {% endif %}
 
+  {% if not (section == 'claves' and owner) %}
   <footer class="set-actions">
-    <span class="fine">Solo se escribe lo que cambia. Si algo no vale, no se guarda nada.</span>
+    <span class="fine">{% if section == 'claves' %}Se guardan cifradas. Las contraseñas y claves no se vuelven a enseñar.{% else %}Solo se escribe lo que cambia. Si algo no vale, no se guarda nada.{% endif %}</span>
     <span class="spacer"></span>
     <a class="btn ghost" href="{{ url_for('ajustes_seccion', section=section) }}">Descartar cambios</a>
     <button class="btn primary">{{ ui.icon('check') }}Guardar cambios</button>
   </footer>
+  {% endif %}
 </form>
+{% endif %}
 
 <datalist id="model-options">
   {% if cli_allowed %}<option value="claude-cli/haiku"><option value="claude-cli/sonnet"><option value="claude-cli/opus">

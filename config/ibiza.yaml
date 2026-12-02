@@ -240,7 +240,7 @@ reviewer:
   # claude-cli usa tu sesión de Claude Code (sin clave de API). Compara con:
   #   prospecting_bot.py review --calibrar --modelo openai/gpt-4o-mini
   model: codex-cli/gpt-6-luna
-  min_score: 85            # puntuación por reglas desde la que se revisa (0 = todo lo que encaja)
+  min_score: 70            # puntuación por reglas desde la que se revisa (0 = todo lo que encaja)
   max_per_lot: 40          # revisiones por lote
   workers: 3               # revisiones en paralelo
   auto_analyze: true       # si dice «analizar», se encola el análisis completo
@@ -279,3 +279,8 @@ search:
   listings_per_query: 100
   location_code: 2724
   language_code: es
+  # Lo que cae a más de un 10 % del radio de la zona se descarta. Formentera queda dentro de ese
+  # margen, así que sus localidades se descartan por nombre.
+  exclude_places: [formentera, es pujols, la savina, sant francesc xavier, sant ferran de ses roques]
+  # Se añade al buscar la web de un negocio por su nombre y su población.
+  region: Ibiza

@@ -57,8 +57,9 @@ class MailConfig:
     test_to: str = ""
 
     @classmethod
-    def from_env(cls) -> MailConfig | None:
-        env = os.environ.get
+    def from_env(cls, variables=None) -> MailConfig | None:
+        """`variables` sustituye al entorno del proceso (la bandeja pasa las claves de cada cuenta)."""
+        env = (os.environ if variables is None else variables).get
         host = env("PROSPECTING_SMTP_HOST", "").strip()
         sender = env("PROSPECTING_MAIL_FROM", "").strip()
         if not host or not sender:

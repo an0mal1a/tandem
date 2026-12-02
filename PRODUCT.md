@@ -8,10 +8,14 @@ web
 
 ## Users
 
-Pablo Diez, autónomo en Ibiza que vende desarrollo de software y webs a medida. Es el único
-usuario. Abre la bandeja cada día un rato: mira «Hoy» (respuestas, seguimientos, borradores
+Pablo Diez, autónomo en Ibiza que vende desarrollo de software y webs a medida, es el usuario
+principal. Abre la bandeja cada día un rato: mira «Hoy» (respuestas, seguimientos, borradores
 listos), contesta a quien ha respondido, revisa y envía los primeros emails y decide los
 dudosos del revisor IA.
+
+Otras personas que venden servicios parecidos en otras zonas pueden crearse una cuenta: ven solo
+lo suyo, configuran su zona, sus sectores y su firma, y ponen sus propias claves y su correo.
+Todavía no tienen el análisis completo.
 
 ## Product Purpose
 

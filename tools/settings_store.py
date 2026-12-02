@@ -12,7 +12,7 @@ import io
 import os
 import re
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import yaml
@@ -62,6 +62,8 @@ class Field:
     empty: bool = False           # admite vacío
     default: object = None
     unit: str = ""
+    owner_only: bool = False      # solo en la cuenta principal (análisis completo)
+    account_help: str = ""        # ayuda en las demás cuentas (si cambia)
 
 
 def _f(*args, **kwargs) -> Field:
@@ -75,7 +77,15 @@ SECTIONS = {
     "sectores": ("Sectores", "A quién se busca y cuánto encaja cada sector. Se aplica desde el próximo lote."),
     "envio": ("Envío", "Topes diarios y legales, calendario de la secuencia y avisos de respuesta."),
     "firma": ("Firma", "Lo que la bandeja añade debajo de cada email al enviarlo."),
+    "perfil": ("Perfil", "Quién eres y qué vendes. Lo leen «Redactar con IA» y «Sugerir respuesta»: no se inventa "
+                         "nada que no esté aquí."),
+    "claves": ("Claves y correo", "Tus claves de DataForSEO y de la IA, y el correo desde el que envías. Se guardan "
+                                  "cifradas y solo las usa tu cuenta."),
+    "cuenta": ("Cuenta", "Tu nombre, tu email de acceso y tu contraseña."),
 }
+# Secciones que no viven en los YAML: las guarda la bandeja (review_web.py).
+ACCOUNT_SECTIONS = ("perfil", "claves", "cuenta")
+MAX_PROFILE = 8000
 
 GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
     "lotes": [
@@ -86,31 +96,37 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
                help="Tope de gasto. Cada búsqueda de un sector en una zona es una petición."),
             _f("listings", "ibiza", ("search", "listings_per_query"), "Fichas por búsqueda", lo=10, hi=1000, default=100,
                help="Cuántas fichas pide cada petición. Más fichas, mismo número de peticiones."),
+            _f("region", "ibiza", ("search", "region"), "Región o ciudad", "text", empty=True,
+               help="Se añade al buscar la web de cada negocio y el revisor IA la usa para situarse. Ejemplo: Valencia."),
         ]),
         ("Revisor IA", "Decide qué merece el análisis completo. Criterios en playbooks/reviewer.md.", [
             _f("rev_model", "ibiza", ("reviewer", "model"), "Modelo", "model", empty=True,
                help="«proveedor/modelo»: claude-cli/haiku, codex-cli/gpt-6-luna, anthropic/... u openai/.... "
-                    "PROSPECTING_REVIEWER_* en .env manda sobre esto."),
+                    "PROSPECTING_REVIEWER_* en .env manda sobre esto.",
+               account_help="«anthropic/modelo» u «openai/modelo», con tu clave. Vacío: el modelo barato de la "
+                            "API cuya clave hayas puesto."),
             _f("rev_min", "ibiza", ("reviewer", "min_score"), "Puntuación mínima para revisar", lo=0, hi=100, default=85,
                help="0 = todo lo que encaja con algún sector.", unit="/100"),
             _f("rev_max", "ibiza", ("reviewer", "max_per_lot"), "Revisiones por lote", lo=1, hi=500, default=40),
             _f("rev_workers", "ibiza", ("reviewer", "workers"), "Revisiones en paralelo", lo=1, hi=10, default=3),
             _f("rev_auto", "ibiza", ("reviewer", "auto_analyze"), "Encolar el análisis completo de lo que aprueba", "bool",
-               default=True),
+               default=True, owner_only=True),
             _f("rev_daily", "ibiza", ("reviewer", "max_auto_analyses_per_day"), "Análisis automáticos al día", lo=0, hi=50,
-               default=4, help="Los que pides tú con «Analizar a fondo» no cuentan."),
+               default=4, help="Los que pides tú con «Analizar a fondo» no cuentan.", owner_only=True),
         ]),
         ("Análisis completo", "/analyze en modo no interactivo. Nunca envía nada: deja la secuencia como borrador.", [
             _f("an_model", "ibiza", ("autopilot", "model"), "Modelo", "model", empty=True, providers=CLI_PROVIDERS,
                help="claude-cli/opus, codex-cli/gpt-6.2-sol... Vacío: el modelo por defecto de tu Claude Code. "
-                    "Con Codex no hay fase 2 (DataForSEO)."),
+                    "Con Codex no hay fase 2 (DataForSEO).", owner_only=True),
             _f("an_effort", "ibiza", ("autopilot", "effort"), "Razonamiento (solo Codex)", "choice", choices=EFFORT_CHOICES,
-               default="medium"),
-            _f("an_lot", "ibiza", ("autopilot", "max_analyses_per_lot"), "Análisis por lote", lo=0, hi=50, default=3),
+               default="medium", owner_only=True),
+            _f("an_lot", "ibiza", ("autopilot", "max_analyses_per_lot"), "Análisis por lote", lo=0, hi=50, default=3,
+               owner_only=True),
             _f("an_timeout", "ibiza", ("autopilot", "timeout_minutes"), "Tiempo máximo por análisis", lo=5, hi=240,
-               default=30, unit="min"),
+               default=30, unit="min", owner_only=True),
             _f("an_budget", "ibiza", ("autopilot", "max_budget_usd"), "Tope por análisis", "float", lo=0, hi=100, default=0,
-               unit="USD", help="Déjalo en 0 con una suscripción de Claude: el coste que calcula es teórico."),
+               unit="USD", help="Déjalo en 0 con una suscripción de Claude: el coste que calcula es teórico.",
+               owner_only=True),
         ]),
         ("Puntuación", "Tramos de la puntuación por reglas (0-100).", [
             _f("hot", "ibiza", ("scoring", "hot"), "Caliente desde", lo=1, hi=100, default=80, unit="/100"),
@@ -122,7 +138,9 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
             _f("vision", "ibiza", ("vision", "model"), "Valoración visual de las capturas", "model", empty=True,
                help="Vacío = sin valoración visual durante el escaneo."),
             _f("writer", "outreach", ("writer", "model"), "Redactar y sugerir respuestas", "model", empty=True,
-               help="Lo usan «Redactar con IA» en la ficha y «Sugerir respuesta» en las conversaciones."),
+               help="Lo usan «Redactar con IA» en la ficha y «Sugerir respuesta» en las conversaciones.",
+               account_help="Lo usan «Redactar con IA» y «Sugerir respuesta». Vacío: el modelo de redacción de la "
+                            "API cuya clave hayas puesto."),
         ]),
     ],
     "envio": [
@@ -149,7 +167,8 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
             _f("weekdays", "outreach", ("sequence", "send_weekdays"), "Días buenos para enviar", "weekdays",
                default=[1, 2, 3], help="Un seguimiento que cae otro día pasa al siguiente día bueno."),
             _f("window", "outreach", ("sequence", "send_window"), "Franja de envío", "window", default=["09:00", "13:00"],
-               help="Hora de Ibiza. Fuera de ella la bandeja avisa, no bloquea."),
+               help="Hora de Ibiza. Fuera de ella la bandeja avisa, no bloquea.",
+               account_help="Hora de Madrid. Fuera de ella la bandeja avisa, no bloquea."),
         ]),
         ("Respuestas", "", [
             _f("sla", "outreach", ("replies", "answer_within_hours"), "Avisar si una respuesta lleva sin contestar",
@@ -177,6 +196,8 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
                       "(LSSI art. 20-21 y RGPD art. 14).", [
             _f("name", "outreach", ("sender", "name"), "Tu nombre", "text",
                help="Se usa como firma si las dos de arriba están vacías."),
+            _f("intro", "outreach", ("sender", "intro"), "Qué haces, en media frase", "text", empty=True,
+               help="Con esto se presenta la IA al redactar: «Soy Ana, hago webs para clínicas en Valencia»."),
             _f("footer", "outreach", ("sender", "footer"), "Pie", "footer",
                help="{source} se cambia por «vuestra web», «vuestra ficha de Google»... según dónde salió el email."),
             _f("wa_footer", "outreach", ("sender", "whatsapp_footer"), "Línea final del WhatsApp", "footer",
@@ -405,11 +426,56 @@ def _wrap(text: str) -> str:
 
 
 class Store:
-    """Los dos archivos que se editan desde la bandeja."""
+    """Los archivos que se editan desde la bandeja: búsqueda (config/ibiza.yaml en la cuenta principal),
+    outreach.yaml y el perfil. Con `owner=False` (otra cuenta) no hay análisis completo ni claude-cli ni
+    codex-cli."""
 
-    def __init__(self, ibiza: Path | None = None, outreach: Path | None = None):
+    def __init__(self, ibiza: Path | None = None, outreach: Path | None = None, profile: Path | None = None,
+                 owner: bool = True):
         self.paths = {"ibiza": Path(ibiza or common.CONFIG / "ibiza.yaml"),
                       "outreach": Path(outreach or common.CONFIG / "outreach.yaml")}
+        self.profile = Path(profile or common.CONFIG / "profile.md")
+        self.owner = owner
+
+    @property
+    def cli(self) -> bool:
+        return self.owner and cli_allowed()
+
+    def groups(self, section: str) -> list[tuple[str, str, list[Field]]]:
+        out = []
+        for title, help_text, group in GROUPS.get(section, []):
+            shown = [f if self.owner or not f.account_help else replace(f, help=f.account_help)
+                     for f in group if self.owner or not f.owner_only]
+            if shown:
+                out.append((title, help_text, shown))
+        return out
+
+    def fields(self, section: str) -> list[Field]:
+        return [f for _, _, group in self.groups(section) for f in group]
+
+    def read_profile(self) -> str:
+        try:
+            return self.profile.read_text(encoding="utf-8")
+        except OSError:
+            return ""
+
+    def save_profile(self, text: str) -> bool:
+        """Guarda el perfil (Markdown). Devuelve False si no cambia."""
+        text = "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").strip().split("\n")) + "\n"
+        if len(text) > MAX_PROFILE:
+            raise SettingsError(f"Máximo {MAX_PROFILE} caracteres.")
+        if text == self.read_profile():
+            return False
+        self.profile.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=f".{self.profile.name}.", dir=self.profile.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+            os.replace(tmp, self.profile)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+        return True
 
     def shown(self, name: str) -> str:
         try:
@@ -446,7 +512,7 @@ class Store:
     def values(self, section: str) -> dict:
         plain = {name: self.plain(name) for name in self.paths}
         out = {}
-        for f in fields(section):
+        for f in self.fields(section):
             value = get(plain[f.file], f.path, f.default)
             out[f.name] = "" if value is None else value
         return out
@@ -459,9 +525,9 @@ class Store:
             return self.apply_sectors(form)
         values, errors, warnings = {}, {}, []
         current = self.values(section)
-        for f in fields(section):
+        for f in self.fields(section):
             try:
-                values[f.name], notes = parse(f, form)
+                values[f.name], notes = parse(f, form, self.cli)
                 warnings += notes
             except CLIDisabled as exc:
                 # Un modelo CLI que ya estaba y no has tocado no impide guardar lo demás.
@@ -486,7 +552,7 @@ class Store:
             return [], errors, warnings
         docs = {name: self.load(name) for name in self.paths}
         changed = {name: [] for name in self.paths}
-        for f in fields(section):
+        for f in self.fields(section):
             if set_value(docs[f.file], f.path, values[f.name]):
                 changed[f.file].append(f.label)
         if section == "lotes" and zones is not None and self._set_zones(docs["ibiza"], zones):
@@ -680,7 +746,7 @@ def _lines(raw: str, pattern: re.Pattern, what: str) -> list[str]:
     return items
 
 
-def _model(raw: str, field: Field) -> str:
+def _model(raw: str, field: Field, cli: bool | None = None) -> str:
     value = raw.strip()
     if not value:
         if field.empty:
@@ -690,9 +756,11 @@ def _model(raw: str, field: Field) -> str:
     if sep and head.lower() not in PROVIDERS:
         raise SettingsError(f"Proveedor «{head}» desconocido: usa {', '.join(field.providers)}.")
     provider = head.lower() if sep else "claude-cli"
-    if provider in CLI_PROVIDERS and not cli_allowed():
-        raise CLIDisabled("Esta instalación no permite claude-cli ni codex-cli (TANDEM_ALLOW_CLI=0): "
-                            "usa anthropic/<modelo> u openai/<modelo>.")
+    if provider in CLI_PROVIDERS and not (cli_allowed() if cli is None else cli):
+        raise CLIDisabled("Aquí no se puede usar claude-cli ni codex-cli: usa anthropic/<modelo> u openai/<modelo> "
+                          "(con tu clave en Ajustes › Claves y correo)." if cli is False and cli_allowed() else
+                          "Esta instalación no permite claude-cli ni codex-cli (TANDEM_ALLOW_CLI=0): "
+                          "usa anthropic/<modelo> u openai/<modelo>.")
     if provider not in field.providers:
         raise SettingsError(f"Aquí solo vale {' o '.join(field.providers)}.")
     if not MODEL_NAME.fullmatch(name if sep else value):
@@ -700,8 +768,9 @@ def _model(raw: str, field: Field) -> str:
     return f"{provider}/{name}" if sep else value
 
 
-def parse(field: Field, form) -> tuple[object, list[str]]:
-    """Valor validado de un campo y avisos que no impiden guardar."""
+def parse(field: Field, form, cli: bool | None = None) -> tuple[object, list[str]]:
+    """Valor validado de un campo y avisos que no impiden guardar. `cli` dice si se admiten claude-cli y
+    codex-cli (por defecto, lo que permita la instalación)."""
     raw = form.get(field.name, "")
     kind = field.kind
     if kind == "bool":
@@ -748,7 +817,7 @@ def parse(field: Field, form) -> tuple[object, list[str]]:
             "El pie no dice cómo darse de baja (p. ej. «contestad «baja»»): la LSSI lo exige."]
         return value, notes
     if kind == "model":
-        return _model(raw, field), []
+        return _model(raw, field, cli), []
     if kind == "choice":
         allowed = [c[0] if isinstance(c, tuple) else c for c in field.choices]
         if raw not in allowed:

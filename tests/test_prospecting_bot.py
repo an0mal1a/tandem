@@ -8,6 +8,7 @@ from llm import LLM
 from discovery import Business, DataForSEO, csv_businesses, load_settings
 from review_queue import ReviewQueue
 from review_web import create_app
+from web_helpers import signed_in
 from site_review import Review, SiteReviewer
 
 
@@ -140,7 +141,7 @@ def test_csv_then_provider_update_keeps_the_manual_decision(tmp_path, settings):
     queue.add([manual])
     queue.assess(manual.key, asdict(Review("no_website", "media", "Pedir cita.", ["30 reseñas."], 65)))
     app = create_app(queue, settings, transport=lambda *a: ("<id@x>", "hola@impablo.dev"), outreach={})
-    client = app.test_client()
+    client = signed_in(app)
     assert "Consulta Ázul".encode() in client.get("/prospectos?todo=1").data
     with client.session_transaction() as session:
         token = session["token"]

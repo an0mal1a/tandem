@@ -21,7 +21,11 @@ existe; si no hay nada, claude-cli.
 
 TANDEM_ALLOW_CLI=0 desactiva claude-cli y codex-cli en esa instalación (p. ej. un servidor donde
 no debe correr tu sesión de Claude Code o Codex): solo quedan las APIs y no hay análisis
-completo. Sin la variable, están permitidos.
+completo. Sin la variable, están permitidos. Las cuentas que no son la principal siempre van así:
+sin proveedor configurado, usan la API cuya clave hayan puesto (Anthropic antes que OpenAI).
+
+`env` sustituye a las variables de entorno del proceso: la bandeja lo usa para llamar a la IA con
+las claves de la cuenta que ha entrado.
 """
 from __future__ import annotations
 
@@ -31,6 +35,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,6 +45,8 @@ PROVIDERS = ("claude-cli", "codex-cli", "anthropic", "openai")
 CLI_PROVIDERS = ("claude-cli", "codex-cli")
 KEYS = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
 DEFAULT_MODELS = {"claude-cli": "haiku", "anthropic": "claude-haiku-5-5"}
+# Para redactar, sin modelo configurado, uno que escriba mejor que el de clasificar.
+WRITER_MODELS = {"anthropic": "claude-sonnet-5-5"}
 EFFORTS = ("minimal", "low", "medium", "high", "xhigh")
 # Razonamiento por defecto con codex-cli: tareas cortas de clasificar o redactar.
 DEFAULT_EFFORT = {"REVIEWER": "low", "VISION": "low", "WRITER": "medium"}
@@ -57,13 +64,20 @@ CLI_OFF_MESSAGE = ("claude-cli y codex-cli están desactivados en esta instalaci
                    "usa anthropic/<modelo> u openai/<modelo>.")
 
 
-def cli_allowed() -> bool:
-    """Si esta instalación puede usar claude-cli y codex-cli. Por defecto, sí."""
-    return os.environ.get("TANDEM_ALLOW_CLI", "").strip().lower() not in ("0", "false", "no", "off")
+def cli_allowed(env: Mapping[str, str] | None = None) -> bool:
+    """Si esta instalación (o la cuenta de `env`) puede usar claude-cli y codex-cli. Por defecto, sí."""
+    env = os.environ if env is None else env
+    return env.get("TANDEM_ALLOW_CLI", "").strip().lower() not in ("0", "false", "no", "off")
 
 
-def allowed_providers(providers: tuple = PROVIDERS) -> tuple:
-    return providers if cli_allowed() else tuple(p for p in providers if p not in CLI_PROVIDERS)
+def allowed_providers(providers: tuple = PROVIDERS, env: Mapping[str, str] | None = None) -> tuple:
+    return providers if cli_allowed(env) else tuple(p for p in providers if p not in CLI_PROVIDERS)
+
+
+def api_provider(env: Mapping[str, str] | None = None) -> str:
+    """La API cuya clave hay: anthropic antes que openai. Vacío si no hay ninguna."""
+    env = os.environ if env is None else env
+    return next((name for name in ("anthropic", "openai") if env.get(KEYS[name], "").strip()), "")
 
 
 def parse_spec(spec: str) -> tuple[str, str]:
@@ -98,49 +112,63 @@ class LLM:
         return f"{self.provider}/{self.model or 'predeterminado'}"
 
     @classmethod
-    def configured(cls, role: str, default: str = "") -> bool:
+    def configured(cls, role: str, default: str = "", env: Mapping[str, str] | None = None) -> bool:
+        env = os.environ if env is None else env
         prefix = f"PROSPECTING_{role.upper()}_"
-        return bool(os.environ.get(prefix + "PROVIDER", "").strip() or os.environ.get(prefix + "MODEL", "").strip()
+        return bool(env.get(prefix + "PROVIDER", "").strip() or env.get(prefix + "MODEL", "").strip()
                     or (default or "").strip())
 
     @classmethod
-    def from_env(cls, role: str = "REVIEWER", cli_model: str = "", default: str = "") -> LLM:
+    def from_env(cls, role: str = "REVIEWER", cli_model: str = "", default: str = "",
+                 env: Mapping[str, str] | None = None) -> LLM:
         """Proveedor y modelo del papel: variables PROSPECTING_<PAPEL>_* o, si no hay, `default`
         («proveedor/modelo» de la configuración)."""
+        env = os.environ if env is None else env
         role = role.upper()
         prefix = f"PROSPECTING_{role}_"
-        provider = os.environ.get(prefix + "PROVIDER", "").strip().lower()
-        model = os.environ.get(prefix + "MODEL", "").strip()
+        provider = env.get(prefix + "PROVIDER", "").strip().lower()
+        model = env.get(prefix + "MODEL", "").strip()
         if not provider and not model and default:
             provider, model = parse_spec(default)
         if not provider and not model and role == "REVIEWER":
             # Reutiliza la configuración de visión del bot si existe.
-            provider = os.environ.get("PROSPECTING_VISION_PROVIDER", "").strip().lower()
-            model = os.environ.get("PROSPECTING_VISION_MODEL", "").strip()
+            provider = env.get("PROSPECTING_VISION_PROVIDER", "").strip().lower()
+            model = env.get("PROSPECTING_VISION_MODEL", "").strip()
             if model and not provider:
-                provider = "anthropic" if os.environ.get("ANTHROPIC_API_KEY") else "openai"
-        return cls.build(role, provider, model, cli_model)
+                provider = "anthropic" if env.get("ANTHROPIC_API_KEY") else "openai"
+        return cls.build(role, provider, model, cli_model, env)
 
     @classmethod
-    def build(cls, role: str, provider: str, model: str, cli_model: str = "") -> LLM:
+    def build(cls, role: str, provider: str, model: str, cli_model: str = "",
+              env: Mapping[str, str] | None = None) -> LLM:
+        installation = env is None or env is os.environ  # la cuenta principal (o la terminal)
+        env = os.environ if env is None else env
         role = role.upper()
         prefix = f"PROSPECTING_{role}_"
-        provider = (provider or "claude-cli").strip().lower()
+        provider = (provider or "").strip().lower()
+        if not provider:
+            # Sin proveedor: tu sesión de Claude Code o, donde no se permite, la API que tenga clave.
+            provider = "claude-cli" if cli_allowed(env) else api_provider(env)
+            if not provider:
+                raise LLMError(CLI_OFF_MESSAGE + " Tampoco hay ANTHROPIC_API_KEY ni OPENAI_API_KEY." if installation else
+                               "Sin modelo de IA: pon tu clave de Anthropic u OpenAI en Ajustes › Claves y correo.")
         if provider not in PROVIDERS:
-            raise LLMError(f"{prefix}PROVIDER debe ser uno de: {', '.join(allowed_providers())}.")
-        if provider in CLI_PROVIDERS and not cli_allowed():
+            raise LLMError(f"{prefix}PROVIDER debe ser uno de: {', '.join(allowed_providers(env=env))}.")
+        if provider in CLI_PROVIDERS and not cli_allowed(env):
             raise LLMError(CLI_OFF_MESSAGE)
-        model = model or (cli_model if provider == "claude-cli" and cli_model else DEFAULT_MODELS.get(provider, ""))
+        fallback = (WRITER_MODELS if role == "WRITER" else {}).get(provider) or DEFAULT_MODELS.get(provider, "")
+        model = model or (cli_model if provider == "claude-cli" and cli_model else fallback)
         if not model and provider != "codex-cli":
-            raise LLMError(f"Falta {prefix}MODEL para el proveedor {provider}.")
-        effort = os.environ.get(prefix + "EFFORT", "").strip().lower() or DEFAULT_EFFORT.get(role, "")
+            raise LLMError(f"Falta el modelo para el proveedor {provider} (escríbelo como {provider}/<modelo>).")
+        effort = env.get(prefix + "EFFORT", "").strip().lower() or DEFAULT_EFFORT.get(role, "")
         if effort and effort not in EFFORTS:
             raise LLMError(f"{prefix}EFFORT debe ser uno de: {', '.join(EFFORTS)}.")
         key = ""
         if provider in KEYS:
-            key = os.environ.get(KEYS[provider], "")
+            key = env.get(KEYS[provider], "")
             if not key:
-                raise LLMError(f"El proveedor {provider} necesita {KEYS[provider]} en .env.")
+                raise LLMError(f"El proveedor {provider} necesita su clave ({KEYS[provider]}). En la cuenta "
+                               "principal va en las variables de entorno; en las demás, en Ajustes › Claves y correo.")
         return cls(provider, model, key, effort=effort if provider == "codex-cli" else "")
 
     def json(self, prompt: str, schema: dict, images: list[Path] | tuple = (), system: str = "") -> Answer:

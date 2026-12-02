@@ -18,7 +18,7 @@
     <aside class="rail">
       <a class="brand" href="{{ url_for('hoy') }}">
         <svg class="brand-glyph" aria-hidden="true" focusable="false"><use href="#i-brand"/></svg>
-        <span class="brand-name">Tándem<small>Prospección · Ibiza</small></span>
+        <span class="brand-name">Tándem<small>{{ brand_sub }}</small></span>
       </a>
 
       <section class="quota" aria-label="Envíos de hoy">
@@ -43,9 +43,18 @@
         {% if test_mode %}{{ ui.chip('Modo prueba', 'amber') }}{% endif %}
         {% if mail_ready %}
         <p class="sender"><span class="dot t-emerald" aria-hidden="true"></span><span class="visually-hidden">Envía desde </span><span class="sender-addr">{{ mail_from }}</span></p>
-        {% else %}
+        {% elif owner %}
         <p class="sender is-off"><span class="dot t-rose" aria-hidden="true"></span>Correo sin configurar</p>
+        {% else %}
+        <p class="sender is-off"><span class="dot t-rose" aria-hidden="true"></span><a href="{{ url_for('ajustes_seccion', section='claves') }}">Configura tu correo</a></p>
         {% endif %}
+        <div class="who">
+          <a class="who-name" href="{{ url_for('ajustes_seccion', section='cuenta') }}" title="Tu cuenta">{{ ui.icon('user') }}<span>{{ account.name }}</span></a>
+          <form method="post" action="{{ url_for('salir') }}">
+            <input type="hidden" name="token" value="{{ token }}">
+            <button class="who-out" title="Salir">{{ ui.icon('logout') }}<span class="visually-hidden">Salir</span></button>
+          </form>
+        </div>
       </div>
     </aside>
 

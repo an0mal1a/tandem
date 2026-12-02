@@ -133,7 +133,7 @@ def test_vision_assess_sends_both_captures(tmp_path):
 def test_reply_suggester_uses_the_writer_config(monkeypatch):
     seen = {}
 
-    def from_env(cls, role="REVIEWER", cli_model="", default=""):
+    def from_env(cls, role="REVIEWER", cli_model="", default="", env=None):
         seen.update(role=role, cli_model=cli_model, default=default)
         raise LLMError("parada")
 

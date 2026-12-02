@@ -15,6 +15,15 @@ PROSPECTS = ROOT / "prospects"
 PIPELINE = ROOT / "pipeline" / "index.csv"
 CONFIG = ROOT / "config"
 
+
+def config_file(name: str) -> Path:
+    """Un archivo de configuración de la cuenta que lanzó el proceso (TANDEM_CONFIG_DIR, lo pone la
+    bandeja) o, si no hay o no lo tiene, el de config/."""
+    custom = os.environ.get("TANDEM_CONFIG_DIR", "").strip()
+    if custom and (Path(custom) / name).is_file():
+        return Path(custom) / name
+    return CONFIG / name
+
 PIPELINE_FIELDS = [
     "slug", "name", "url", "status", "potential", "opportunity_score",
     "renewal_score", "renewal", "seo_difficulty", "created", "updated", "last_contact", "notes",

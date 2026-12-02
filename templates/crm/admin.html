@@ -1,0 +1,47 @@
+{% extends "crm/_base.html" %}
+{% import "crm/_ui.html" as ui with context %}
+{% block title %}Cuentas{% endblock %}
+{% block crumbs %}<span>Configuración</span>{{ ui.icon('chevron', 'crumb-sep') }}<span class="crumb-now" aria-current="page">Cuentas</span>{% endblock %}
+{% block main %}
+<header class="page-head">
+  <div>
+    <h1>Cuentas <span class="h-count num">{{ rows|length }}</span></h1>
+    <p class="sub">Cada cuenta ve solo sus prospectos, conversaciones y ajustes, y paga sus claves. Desactivar una cierra su sesión y no borra nada. Registro {{ 'abierto' if signup else 'cerrado' }} (variable TANDEM_REGISTRO).</p>
+  </div>
+</header>
+
+<section class="card" aria-label="Cuentas">
+  <table class="table">
+    <thead>
+      <tr><th scope="col">Cuenta</th><th scope="col">Estado</th><th scope="col">Configurada</th><th scope="col">Alta</th><th scope="col">Última entrada</th><th scope="col" class="act"><span class="visually-hidden">Acciones</span></th></tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      {% set a = r.account %}
+      <tr{% if not a.active %} class="is-void"{% endif %}>
+        <td><span class="row-name">{{ a.name }}</span>{% if a.owner %} {{ ui.chip('Principal', 'accent', False) }}{% elif a.admin %} {{ ui.chip('Administra', 'indigo', False) }}{% endif %}{% if r.self %} <span class="muted">(tú)</span>{% endif %}<span class="cell-sub">{{ a.email }}</span></td>
+        <td>{{ ui.chip('Activa', 'emerald') if a.active else ui.chip('Desactivada', 'rose') }}</td>
+        <td>{% if a.owner %}<span class="muted">Variables de entorno</span>{% else %}
+          {{ ui.chip('DataForSEO', 'emerald' if r.dataforseo else 'slate', r.dataforseo) }} {{ ui.chip('IA', 'emerald' if r.ai else 'slate', r.ai) }} {{ ui.chip('Correo', 'emerald' if r.smtp else 'slate', r.smtp) }}
+        {% endif %}</td>
+        <td class="num nowrap">{{ fmt(a.created_at) }}</td>
+        <td class="num nowrap">{{ fmt(a.last_login_at) if a.last_login_at else '—' }}</td>
+        <td class="act">
+          {% if not a.owner and not r.self %}
+          <div class="admin-actions">
+            <form method="post" action="{{ url_for('admin_action', account_id=a.id) }}">
+              <input type="hidden" name="token" value="{{ token }}">
+              {% if a.active %}<button class="btn sm" name="accion" value="desactivar">{{ ui.icon('ban') }}Desactivar</button>
+              {% else %}<button class="btn sm" name="accion" value="activar">{{ ui.icon('check') }}Activar</button>{% endif %}
+              {% if a.admin %}<button class="btn sm ghost" name="accion" value="quitar_admin">Quitar administración</button>
+              {% else %}<button class="btn sm ghost" name="accion" value="admin">{{ ui.icon('shield') }}Dar administración</button>{% endif %}
+            </form>
+          </div>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}
