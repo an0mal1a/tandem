@@ -173,6 +173,14 @@ def test_lot_skips_discovery_while_the_backlog_is_long(tmp_path):
     assert not prospecting_bot.should_discover(argparse.Namespace(discover=False), queue, {"discover_below": 0})
 
 
+def test_untrusted_host_is_a_clear_400_not_a_500(tmp_path, settings, monkeypatch):
+    monkeypatch.setenv("TANDEM_TRUSTED_HOSTS", "tandem.example")
+    client = create_app(ReviewQueue(tmp_path), settings, outreach={}).test_client()
+    response = client.get("/", base_url="https://otro.example")
+    assert response.status_code == 400 and b"TANDEM_TRUSTED_HOSTS" in response.data
+    assert client.get("/", base_url="https://tandem.example").status_code == 302  # a la página de entrada
+
+
 def test_csv_then_provider_update_keeps_the_manual_decision(tmp_path, settings):
     queue = ReviewQueue(tmp_path)
     manual = Business("Consulta Ázul", "Eivissa", "salud")

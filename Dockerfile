@@ -9,7 +9,8 @@ FROM python:3.12-slim-bookworm
 ENV PYTHONUNBUFFERED=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     TANDEM_HOST=0.0.0.0 \
-    CODEX_HOME=/root/.codex
+    CODEX_HOME=/root/.codex \
+    GIT_DISCOVERY_ACROSS_FILESYSTEM=1
 
 # libatomic1: el Node que trae Playwright la necesita para arrancar (antes de instalar --with-deps).
 RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates libatomic1 \
@@ -28,7 +29,8 @@ RUN uv sync --frozen --no-dev --extra render \
 
 COPY . .
 # El hook de observación pasiva (.codex/hooks.json) busca la raíz con git rev-parse, y .git no entra
-# en la imagen: un repo vacío basta para que la encuentre.
+# en la imagen: un repo vacío basta para que la encuentre. prospects/ y pipeline/ son volúmenes (otro
+# sistema de archivos), así que git tiene que poder cruzar ese límite (GIT_DISCOVERY_ACROSS_FILESYSTEM).
 RUN git init -q /app
 
 EXPOSE 8765

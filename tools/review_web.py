@@ -44,6 +44,7 @@ from flask import (Flask, abort, flash, g, make_response, redirect, render_templ
                    session, url_for)
 from markdown_it import MarkdownIt
 from markupsafe import Markup
+from werkzeug.exceptions import SecurityError
 from werkzeug.local import LocalProxy
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -572,6 +573,9 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
     def gate():
         """Quién ha entrado y su espacio. Sin sesión válida, solo se ven las páginas de entrada."""
         g.account = g.space = None
+        if isinstance(request.routing_exception, SecurityError):
+            # Un dominio que no está en TANDEM_TRUSTED_HOSTS: sin rutas, url_for daba un 500.
+            return "Este dominio no está permitido (TANDEM_TRUSTED_HOSTS).", 400
         uid = session.get("uid")
         account = accounts.get(uid) if isinstance(uid, str) else None
         if uid and (account is None or not account.active or session.get("ver") != account.session_version):
