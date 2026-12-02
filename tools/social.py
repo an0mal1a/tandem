@@ -54,8 +54,10 @@ def parse(raw: str) -> tuple[str, str] | None:
         if parts[:1] == ["profile.php"]:
             found = parse_qs(url.query).get("id", [""])[0]
             return ("facebook", found) if found.isdigit() else None
-        if parts[:1] in (["pages"], ["people"]) and len(parts) >= 3 and parts[-1].isdigit():
-            return ("facebook", parts[-1])
+        if parts[:1] in (["pages"], ["people"]):
+            # /pages/<nombre>/<id>, /pages/category/<categoría>/<Nombre-id>/ (el id va al final del último tramo)
+            found = re.search(r"(?:^|-)(\d{6,})\Z", parts[-1]) if len(parts) >= 3 else None
+            return ("facebook", found.group(1)) if found else None
         if parts[:1] == ["pg"] and len(parts) >= 2:
             parts = parts[1:]
     if not parts or parts[0].lower() in NOT_PROFILE[network]:

@@ -21,9 +21,11 @@ Si tu puntuación difiere de la pista en 2 o más, explica por qué en `note`.
 ## Cómo mirar las capturas
 
 Abre con `Read` `raw/screens/desktop-fold.png` y `mobile-fold.png` (lo primero que ve el
-visitante) y después `desktop-full.png` y `mobile-full.png`. Ten en cuenta que un banner de
-cookies puede tapar parte (no se interactúa con él) y que las medidas de `raw/render.json`
-son de laboratorio. Si no hay capturas (sin Chrome), puntúa solo con HTML y márcalo `[N/V]`
+visitante) y después `desktop-full.png` y `mobile-full.png`. El aviso de cookies se oculta en
+la captura sin aceptarlo (`consent_hidden` en `raw/render.json`): no lo valores ni como fallo ni
+como gancho. Si `stylesheets_failed` no está vacío, esa captura salió sin estilos: no puntúes el
+aspecto con ella (`[N/V]`). Las medidas de `raw/render.json` son de laboratorio. Si no hay
+capturas (sin Chrome), puntúa solo con HTML y márcalo `[N/V]`
 en la sección de limitaciones. No des por vista una captura que no has abierto.
 
 ## El test de los 5 segundos

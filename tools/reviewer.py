@@ -113,6 +113,16 @@ def _embeds_line(embeds: dict | None) -> str:
             "visitante lo vea así: no es un gancho.")
 
 
+def _capture_lines(capture: dict | None) -> list[str]:
+    lines = []
+    if capture and capture.get("unstyled"):
+        lines.append("Captura: no cargaron todas las hojas de estilos al hacerla (fallo de carga de esta máquina), así "
+                     "que no se adjunta. No valores el aspecto con ella ni lo uses como gancho.")
+    if capture and capture.get("consent_hidden"):
+        lines.append("Captura: tenía un aviso de cookies y se ocultó para ver la web; no es un fallo ni un gancho.")
+    return lines
+
+
 def dossier(business: Business, review: dict, contacts: list[dict], sector_pitch: str) -> str:
     lead = review.get("lead") or {}
     scan = review.get("scan") or {}
@@ -152,6 +162,7 @@ def dossier(business: Business, review: dict, contacts: list[dict], sector_pitch
             f"Texto de relleno de plantilla: {'sí' if scan.get('placeholder_text') else 'no'}",
             f"Palabras en portada: {scan.get('words_in_home')}",
             _embeds_line(scan.get("embeds")),
+            *_capture_lines(scan.get("capture")),
             "Texto visible de la portada (extracto):",
             "«" + (scan.get("excerpt") or "")[:1600] + "»",
         ]
@@ -197,7 +208,10 @@ def captures(queue, lead_id: str, review: dict) -> list[Path]:
     if not capture:
         return []
     folder = queue.assets / lead_id / capture
-    return [folder / f"{kind}-fold.png" for kind in ("mobile", "desktop") if (folder / f"{kind}-fold.png").is_file()]
+    # Una captura que salió sin estilos (no cargaron) no enseña la web: no se le pasa al revisor.
+    unstyled = set(((review.get("scan") or {}).get("capture") or {}).get("unstyled") or [])
+    return [folder / f"{kind}-fold.png" for kind in ("mobile", "desktop")
+            if kind not in unstyled and (folder / f"{kind}-fold.png").is_file()]
 
 
 def review_one(queue, crm: CRM, llm: LLM, lead_id: str, settings: dict, rescan=None, save: bool = True) -> dict:

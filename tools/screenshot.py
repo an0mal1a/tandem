@@ -13,8 +13,16 @@ solo cargarla y desplazarse hasta el final (lo que hace cualquier visitante). Gu
                                     errores de consola
 
 Las medidas son de laboratorio (esta máquina y esta red): sirven para comparar y para
-detectar webs pesadas o no adaptadas, NO son Core Web Vitals de campo. Si hay un banner de
-cookies, saldrá en la captura: no se interactúa con él.
+detectar webs pesadas o no adaptadas, NO son Core Web Vitals de campo.
+
+Antes de cada captura espera a que la página termine de cargar (estilos, scripts y fuentes), y si
+alguna hoja de estilos no llegó, la recarga una vez. Si aun así falta alguna, queda en
+`stylesheets_failed`: esa captura puede verse sin diseño y no sirve para valorar el aspecto. Si hay
+un banner de cookies, se oculta en la captura sin aceptarlo ni rechazarlo (no se hace clic en
+nada) y queda anotado en `consent_hidden`.
+
+El navegador sale a internet por un proxy local (tools/egress.py) que solo deja abrir conexiones a
+direcciones públicas.
 
     uv run --extra render python tools/screenshot.py <slug> [--chrome /ruta/a/chrome]
 
@@ -29,12 +37,43 @@ import os
 import shutil
 import sys
 import time
+from contextlib import ExitStack
 
 import common
+from egress import EgressProxy
 
 DESKTOP = {"width": 1440, "height": 900}
 MOBILE = {"width": 390, "height": 844}
 MAX_FULL_HEIGHT = 9000
+# Esperas (ms). La portada se pinta con lo que haya al llegar a DOMContentLoaded; después se da margen
+# a «load» (estilos, scripts e imágenes), a que la red quede en reposo y a las fuentes. Las webs con
+# peticiones continuas (chats, analítica) nunca quedan en reposo: por eso cada espera tiene tope.
+GOTO_TIMEOUT = {True: 20000, False: 30000}
+LOAD_WAIT = {True: 10000, False: 15000}
+IDLE_WAIT = {True: 4000, False: 8000}
+FONTS_WAIT = 3000
+# Carruseles y animaciones por JS (Revolution Slider, Elementor, GSAP...) siguen pintando el texto y los botones
+# de la portada un par de segundos después de cargar: se espera a que la primera pantalla deje de cambiar.
+STABLE_MIN, STABLE_MAX, STABLE_STEP = 800, 4500, 400
+SETTLE_MS = 300
+
+# Banners de consentimiento de las plataformas más comunes (Cookiebot, OneTrust, CookieYes, Complianz,
+# Borlabs, Iubenda, Usercentrics, Didomi, Wix, Squarespace, Shopify...). Se ocultan con CSS en esta
+# captura: no se acepta ni se rechaza nada y la web no recibe ninguna petición por ello.
+CONSENT_SELECTORS = (
+    "#CybotCookiebotDialog", "#CybotCookiebotDialogBodyUnderlay", "#onetrust-consent-sdk", "#onetrust-banner-sdk",
+    ".cky-consent-container", ".cky-overlay", ".cky-btn-revisit-wrapper", "#cookie-law-info-bar",
+    "#cookie-law-info-again", ".cli-modal-backdrop", "#cmplz-cookiebanner-container", ".cmplz-cookiebanner",
+    ".cmplz-manage-consent", "#BorlabsCookieBox", "#moove_gdpr_cookie_info_bar", "#cookie-notice",
+    "#iubenda-cs-banner", "#usercentrics-root", "#usercentrics-cmp-ui", "#didomi-host", ".qc-cmp2-container",
+    "#truste-consent-track", ".osano-cm-window", "#termly-code-snippet-support", ".cookiefirst-root", ".klaro",
+    "#tarteaucitronRoot", "#cookiescript_injected", "#cookiescript_injected_wrapper", ".cc-window", ".cc-banner",
+    "#cc-main", "#cc--main", "#cookie-consent", ".cookie-consent", "#cookieConsent", "#cookie-banner",
+    ".cookie-banner", ".cookies-banner", "#gdpr-cookie-message", ".gdpr-cookie-notice", ".sqs-cookie-banner-v2",
+    "#shopify-pc__banner", '[data-hook="consent-banner-root"]', ".ch2", "#ez-cookie-dialog-wrapper",
+    '[id^="sp_message_container"]', ".fc-consent-root", "#axeptio_overlay", "#hs-eu-cookie-confirmation",
+    ".pea_cook_wrapper", "#catapult-cookie-bar", "#wpgdprc-consent-bar", "#gdpr-consent-tool-wrapper",
+)
 MOBILE_UA = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
     "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -93,6 +132,97 @@ VITALS_JS = r"""
 });
 """
 
+FONTS_JS = """
+(ms) => Promise.race([
+    document.fonts ? document.fonts.ready.then(() => true) : Promise.resolve(true),
+    new Promise(resolve => setTimeout(() => resolve(false), ms)),
+])
+"""
+
+# Espera a que lo visible en la primera pantalla (posición, tamaño, opacidad y texto) no cambie entre dos
+# muestras seguidas. Devuelve los ms esperados, o -1 si llegó al tope sin quedarse quieta.
+STABLE_JS = r"""
+([minMs, maxMs, step]) => new Promise(resolve => {
+    const sig = () => {
+        let h = 0;
+        for (const el of document.querySelectorAll('body *')) {
+            const r = el.getBoundingClientRect();
+            if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth || !r.width || !r.height) continue;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none') continue;
+            const text = el.childElementCount ? 0 : (el.textContent || '').length;
+            const v = [r.left, r.top, r.width, r.height].map(Math.round).join(',') + cs.opacity + cs.visibility + text;
+            for (let i = 0; i < v.length; i++) h = (h * 31 + v.charCodeAt(i)) | 0;
+        }
+        return h;
+    };
+    const start = performance.now();
+    let last = sig();
+    const tick = () => {
+        const now = sig();
+        const waited = performance.now() - start;
+        if (now === last && waited >= minMs) return resolve(Math.round(waited));
+        if (waited >= maxMs) return resolve(-1);
+        last = now;
+        setTimeout(tick, step);
+    };
+    setTimeout(tick, step);
+})
+"""
+
+# Oculta el aviso de cookies: primero los selectores conocidos y después, por si es uno hecho a mano, lo
+# que flota sobre la página (fixed o sticky), habla de cookies o consentimiento, pide aceptar, rechazar o
+# configurar y tiene botones. No se toca la cabecera del sitio (<header>, menú o muchos enlaces). Si se ha
+# ocultado algo, también el velo que oscurece la página y el bloqueo del desplazamiento.
+HIDE_CONSENT_JS = r"""
+(selectors) => {
+    const hidden = [];
+    const visible = el => {
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width * r.height > 0;
+    };
+    const hide = (el, label) => {
+        if (visible(el)) hidden.push(label);
+        el.style.setProperty('display', 'none', 'important');
+    };
+    for (const sel of selectors) {
+        let found = [];
+        try { found = document.querySelectorAll(sel); } catch (e) { continue; }
+        for (const el of found) hide(el, sel);
+    }
+    const words = /cookie|consentimiento|consent|rgpd|gdpr|galetes/i;
+    const asks = /acept|rechaz|configur|personaliz|preferenc|permitir|de acuerdo|entendido|accept|reject|allow|agree|got it|settings|accepte|refuse/i;
+    const body = document.body;
+    if (body) {
+        for (const el of body.querySelectorAll('*')) {
+            const cs = getComputedStyle(el);
+            if ((cs.position !== 'fixed' && cs.position !== 'sticky') || !visible(el)) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width * r.height < 2000) continue;
+            const text = (el.innerText || '').trim();
+            if (!text || text.length > 3000 || !words.test(text) || !asks.test(text)) continue;
+            if (el.tagName === 'HEADER' || el.querySelector('header, nav') || el.querySelectorAll('a').length > 12) continue;
+            if (!el.querySelector('button, a, input, [role="button"]')) continue;
+            hide(el, 'aviso: ' + text.replace(/\s+/g, ' ').slice(0, 60));
+        }
+    }
+    if (hidden.length) {
+        const area = innerWidth * innerHeight;
+        for (const el of (body ? body.querySelectorAll('*') : [])) {
+            const cs = getComputedStyle(el);
+            if (cs.position !== 'fixed' || !visible(el) || (parseInt(cs.zIndex, 10) || 0) < 100) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width * r.height >= area * 0.9 && (el.innerText || '').trim().length < 20) hide(el, 'velo');
+        }
+        for (const el of [document.documentElement, body]) {
+            if (el && getComputedStyle(el).overflowY === 'hidden') el.style.setProperty('overflow-y', 'auto', 'important');
+        }
+    }
+    return hidden;
+}
+"""
+
 
 def find_chrome(explicit: str | None) -> str | None:
     candidates = [explicit, os.environ.get("CHROME_PATH")]
@@ -114,6 +244,48 @@ def scroll_through(page) -> None:
     page.wait_for_timeout(300)
 
 
+def settle(page, fold_only: bool) -> dict:
+    """Espera a que la página termine de pintarse. Devuelve lo que no llegó a pasar."""
+    info: dict = {}
+    try:
+        page.wait_for_load_state("load", timeout=LOAD_WAIT[fold_only])
+    except Exception:  # noqa: BLE001: un recurso lento no debe dejar la página sin captura
+        info["load_timeout"] = True
+    try:
+        page.wait_for_load_state("networkidle", timeout=IDLE_WAIT[fold_only])
+    except Exception:  # noqa: BLE001: webs con polling nunca quedan en reposo
+        info["networkidle"] = False
+    try:
+        if not page.evaluate(FONTS_JS, FONTS_WAIT):
+            info["fonts_timeout"] = True
+    except Exception:  # noqa: BLE001
+        pass
+    return info
+
+
+def wait_still(page) -> int | None:
+    """Espera a que la primera pantalla deje de moverse. ms esperados, -1 si no se quedó quieta."""
+    try:
+        return page.evaluate(STABLE_JS, [STABLE_MIN, STABLE_MAX, STABLE_STEP])
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def failed_styles(requests: list[dict], failed: list[dict]) -> list[str]:
+    """Hojas de estilos que no llegaron (error de red o respuesta 4xx/5xx): sin ellas la página sale sin diseño.
+    Se mira la red porque Chrome deja una hoja vacía en el DOM aunque la descarga falle."""
+    found = [f["url"] for f in failed if f["type"] == "stylesheet"]
+    found += [r["url"] for r in requests if r["type"] == "stylesheet" and (r["status"] or 0) >= 400]
+    return list(dict.fromkeys(found))
+
+
+def hide_consent(page) -> list[str]:
+    try:
+        return list(page.evaluate(HIDE_CONSENT_JS, list(CONSENT_SELECTORS)) or [])
+    except Exception:  # noqa: BLE001: si falla, la captura sale con el banner
+        return []
+
+
 def capture(browser, url: str, viewport: dict, tag: str, out_dir, mobile: bool, *,
             context_setup=None, fold_only: bool = False) -> dict:
     ctx_args = {"viewport": viewport, "locale": "es-ES", "ignore_https_errors": True}
@@ -130,6 +302,7 @@ def capture(browser, url: str, viewport: dict, tag: str, out_dir, mobile: bool, 
         context.close()
         raise
     requests: list[dict] = []
+    failed: list[dict] = []
     console_errors: list[str] = []
 
     def on_finished(req) -> None:
@@ -144,24 +317,38 @@ def capture(browser, url: str, viewport: dict, tag: str, out_dir, mobile: bool, 
         except Exception:  # noqa: BLE001: una medida que falla no debe tirar la captura
             pass
 
+    def on_failed(req) -> None:
+        if req.resource_type in ("stylesheet", "script", "font", "document") and len(failed) < 40:
+            failed.append({"url": req.url[:160], "type": req.resource_type, "error": (req.failure or "")[:80]})
+
     page.on("requestfinished", on_finished)
+    page.on("requestfailed", on_failed)
     page.on("console", lambda m: console_errors.append(m.text[:160]) if m.type == "error" else None)
     result: dict = {"viewport": viewport, "ok": False}
     t0 = time.monotonic()
     try:
-        response = page.goto(url, wait_until="load", timeout=15000 if fold_only else 30000)
+        response = page.goto(url, wait_until="domcontentloaded", timeout=GOTO_TIMEOUT[fold_only])
         if fold_only:
             result["status"] = response.status if response else None
             result["final_url"] = page.url
             if not response or not 200 <= response.status < 300:
                 result["error"] = "La navegación no sirvió una página válida."
                 return result
-        try:
-            page.wait_for_load_state("networkidle", timeout=2500 if fold_only else 8000)
-        except Exception:  # noqa: BLE001: webs con polling nunca quedan en reposo
-            result["networkidle"] = False
+        result.update(settle(page, fold_only))
+        missing = failed_styles(requests, failed)
+        if missing:  # un fallo puntual de red: una recarga suele bastar
+            result["reloaded"] = True
+            requests.clear()
+            failed.clear()
+            page.reload(wait_until="domcontentloaded", timeout=GOTO_TIMEOUT[fold_only])
+            result.update(settle(page, fold_only))
+            missing = failed_styles(requests, failed)
+        result["stylesheets_failed"] = [url[:160] for url in missing[:8]]
+        result["still_ms"] = wait_still(page)
+        result["consent_hidden"] = hide_consent(page)[:6]
+        page.wait_for_timeout(SETTLE_MS)
         result["fold_ms"] = int((time.monotonic() - t0) * 1000)
-        page.screenshot(path=str(out_dir / f"{tag}-fold.png"))
+        page.screenshot(path=str(out_dir / f"{tag}-fold.png"), animations="disabled", caret="hide")
         if fold_only:
             result["rendered_html"] = page.content()[:1_000_000]
         else:
@@ -170,7 +357,7 @@ def capture(browser, url: str, viewport: dict, tag: str, out_dir, mobile: bool, 
         if not fold_only:
             result["vitals"] = page.evaluate(VITALS_JS)
             full_h = min(result["probe"]["page_height"], MAX_FULL_HEIGHT)
-            page.screenshot(path=str(out_dir / f"{tag}-full.png"), full_page=True,
+            page.screenshot(path=str(out_dir / f"{tag}-full.png"), full_page=True, animations="disabled", caret="hide",
                             clip={"x": 0, "y": 0, "width": result["probe"]["viewport_width"], "height": full_h})
             result["screenshot_truncated"] = result["probe"]["page_height"] > MAX_FULL_HEIGHT
         # sin meta viewport, el móvil pinta la web a ~980 px y la reduce: no está adaptada
@@ -194,8 +381,14 @@ def capture(browser, url: str, viewport: dict, tag: str, out_dir, mobile: bool, 
         "heaviest_images": [{"url": r["url"], "kb": round(r["bytes"] / 1024)} for r in imgs[:5]],
         "images_over_300kb": sum(1 for r in imgs if r["bytes"] > 300 * 1024),
     }
+    result["failed_requests"] = failed[:8]
     result["console_errors"] = console_errors[:5]
     return result
+
+
+def unreliable(result: dict) -> bool:
+    """Si la captura no sirve para valorar el aspecto: faltan hojas de estilos (sale sin diseño)."""
+    return bool(result.get("stylesheets_failed"))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -226,10 +419,14 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = base / "raw" / "screens"
     out_dir.mkdir(parents=True, exist_ok=True)
     chrome = find_chrome(args.chrome)
-    with sync_playwright() as pw:
-        launch = {"headless": True, "args": ["--no-sandbox", "--disable-dev-shm-usage"]}
+    with ExitStack() as resources, sync_playwright() as pw:
+        launch = {"headless": True, "args": ["--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking"]}
         if chrome:
             launch["executable_path"] = chrome
+        try:
+            launch["proxy"] = resources.enter_context(EgressProxy()).playwright()
+        except OSError as exc:  # sin poder abrir el puerto local, la captura sale igual (sin filtro de red)
+            print(f"Aviso: sin proxy de salida ({exc}).", file=sys.stderr)
         try:
             browser = pw.chromium.launch(**launch)
         except Exception as exc:  # noqa: BLE001
@@ -244,7 +441,8 @@ def main(argv: list[str] | None = None) -> int:
     render = {
         "slug": args.slug, "url": url, "captured": common.now_iso(), "browser": version,
         "note": "Medidas de laboratorio en esta máquina: orientativas, no Core Web Vitals de campo. "
-                "Sin interacción: un banner de cookies puede tapar parte de la captura.",
+                "Sin interacción: el banner de cookies se oculta en la captura sin aceptarlo (consent_hidden). "
+                "Si stylesheets_failed no está vacío, esa captura puede verse sin diseño.",
         "desktop": desktop, "mobile": mobile,
     }
     (base / "raw" / "render.json").write_text(json.dumps(render, indent=4, ensure_ascii=False) + "\n", "utf-8")
@@ -256,6 +454,8 @@ def main(argv: list[str] | None = None) -> int:
         "mobile_scaled_down_desktop_layout": mobile.get("scaled_down_desktop_layout"),
         "desktop_total_kb": round(desktop["requests"]["total_bytes"] / 1024),
         "desktop_lcp_ms": (desktop.get("vitals") or {}).get("lcp_ms"),
+        "consent_hidden": bool(desktop.get("consent_hidden") or mobile.get("consent_hidden")),
+        "unstyled": unreliable(desktop) or unreliable(mobile),
     }))
     return 0 if ok else 1
 

@@ -76,7 +76,9 @@ CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT);
 #   messages.signature  firma de un mensaje libre: '' (sin firma), corta o completa
 #   threads.channel     email (o vacío, las antiguas), whatsapp o social (Instagram o Facebook)
 #   threads.objective   objetivo del primer contacto (clave de «objectives» en config/outreach.yaml)
-COLUMNS = {"messages": {"html": "TEXT", "signature": "TEXT"}, "threads": {"channel": "TEXT", "objective": "TEXT"}}
+#   threads.instructions indicaciones de Pablo para la IA en el último borrador (para volver a redactar)
+COLUMNS = {"messages": {"html": "TEXT", "signature": "TEXT"},
+           "threads": {"channel": "TEXT", "objective": "TEXT", "instructions": "TEXT"}}
 ANALYSIS_PAUSE = "analysis_queue_pause"
 ANALYSIS_RETRY = "analysis_queue_retry"
 # threads.draft_file de los primeros emails escritos en la bandeja (a mano o con «Redactar con IA»).
@@ -588,7 +590,7 @@ class CRM:
 
     def start_draft(self, lead_id: str, slug: str = "", subjects: list[str] | None = None, body: str = "",
                     note: str = "", angle: str = "", channel: str = "email", replace: bool = False,
-                    objective: str = "") -> int:
+                    objective: str = "", instructions: str = "") -> int:
         """Primer mensaje preparado en la bandeja, sin pasar por el análisis completo (a mano o con
         «Redactar con IA»), por email, WhatsApp o redes (Instagram o Facebook). El email sigue el
         camino de siempre («Para enviar», lint, firma, pie y topes); WhatsApp y redes, el suyo: los
@@ -596,7 +598,8 @@ class CRM:
 
         Si ya hay uno preparado así, lo sustituye. La secuencia que dejó el análisis solo se sustituye
         con `replace` (sigue en su archivo: «Usar la secuencia del análisis» la recupera). `objective`
-        es la clave del objetivo (config/outreach.yaml; vacío = el de por defecto). Devuelve el id del
+        es la clave del objetivo (config/outreach.yaml; vacío = el de por defecto). `instructions` son las
+        indicaciones que se le dieron a la IA (se guardan para volver a redactar). Devuelve el id del
         mensaje."""
         if channel not in sequence.CHANNELS:
             raise CRMError("Canal desconocido.")
@@ -630,13 +633,14 @@ class CRM:
                 thread_id = thread["id"]
                 conn.execute("DELETE FROM messages WHERE thread_id = ? AND status IN ('draft', 'failed')", (thread_id,))
                 conn.execute("""UPDATE threads SET angle = ?, source_label = ?, channel = ?, objective = ?, to_addr = ?,
-                                draft_file = ?, draft_mtime = 0, updated_at = ? WHERE id = ?""",
-                             (angle, source, channel, objective, to, MANUAL, now, thread_id))
+                                instructions = ?, draft_file = ?, draft_mtime = 0, updated_at = ? WHERE id = ?""",
+                             (angle, source, channel, objective, to, instructions, MANUAL, now, thread_id))
             else:
                 thread_id = conn.execute("""INSERT INTO threads(lead_id, slug, to_addr, status, angle, reader, source_label,
-                                            channel, objective, draft_file, draft_mtime, created_at, updated_at)
-                                            VALUES (?, ?, ?, 'draft', ?, '', ?, ?, ?, ?, 0, ?, ?)""",
-                                         (lead_id, slug, to, angle, source, channel, objective, MANUAL, now, now)).lastrowid
+                                            channel, objective, instructions, draft_file, draft_mtime, created_at, updated_at)
+                                            VALUES (?, ?, ?, 'draft', ?, '', ?, ?, ?, ?, ?, 0, ?, ?)""",
+                                         (lead_id, slug, to, angle, source, channel, objective, instructions, MANUAL, now,
+                                          now)).lastrowid
             message_id = conn.execute("""INSERT INTO messages(thread_id, direction, step, kind, status, subject, subjects, body,
                                          to_addr, day_offset, note, created_at)
                                          VALUES (?, 'out', 1, ?, 'draft', ?, ?, ?, ?, 0, ?, ?)""",
@@ -699,9 +703,20 @@ class CRM:
         raw = self.cfg.get("limits") or {}
         return Limits(int(raw.get("daily_first_touch") or 15), int(raw.get("daily_total") or 30))
 
+    def discarded(self, lead_id: str) -> bool:
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT decision FROM leads WHERE id = ?", (lead_id,)).fetchone()
+        return bool(row) and row["decision"] == "discarded"
+
+    def discarded_problem(self, thread: dict) -> list[str]:
+        """El primer mensaje de un negocio descartado no sale (sale de «Para enviar»; el borrador se guarda)."""
+        if thread["status"] == "draft" and self.discarded(thread["lead_id"]):
+            return ["Lo descartaste: quita la decisión en la ficha si quieres enviarlo."]
+        return []
+
     def check_send(self, msg: dict, thread: dict, to: str) -> list[str]:
         """Motivos que impiden enviar. Lista vacía = se puede."""
-        problems = []
+        problems = self.discarded_problem(thread)
         if msg.get("step") == 1 and not (msg.get("subject") or "").strip():
             problems.append("Falta el asunto.")
         if not (msg.get("body") or "").strip():
@@ -750,7 +765,7 @@ class CRM:
     def check_manual(self, msg: dict, thread: dict, to: str) -> list[str]:
         """Motivos que impiden abrir y marcar como enviado un WhatsApp o un mensaje por redes. Lista
         vacía = se puede."""
-        problems = []
+        problems = self.discarded_problem(thread)
         kind = msg.get("kind") or "whatsapp"
         number = address_for(kind, to)
         if not (msg.get("body") or "").strip():
@@ -1228,6 +1243,8 @@ class CRM:
         if status == "closed":
             return "cerrado"
         if status == "draft":
+            if row.get("decision") == "discarded":  # el borrador se guarda, pero no está para enviar
+                return "descartado"
             return "listo" if address else "sin_email"
         if row.get("job") == "running" or row.get("a_status") == "running":
             return "analizando"
@@ -1262,7 +1279,7 @@ class CRM:
                        l.priority, r.decision AS ai
                 FROM messages m JOIN threads t ON t.id = m.thread_id JOIN leads l ON l.id = t.lead_id
                 LEFT JOIN ai_reviews r ON r.lead_id = l.id
-                WHERE m.step = 1 AND m.status IN ('draft', 'failed') AND t.status = 'draft'
+                WHERE m.step = 1 AND m.status IN ('draft', 'failed') AND t.status = 'draft' AND l.decision != 'discarded'
                 ORDER BY (m.to_addr IS NULL OR m.to_addr = ''), l.priority DESC
             """).fetchall()
             suppressed = {r["email"] for r in conn.execute("SELECT email FROM suppressions")}

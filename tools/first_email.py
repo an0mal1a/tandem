@@ -10,13 +10,20 @@ Dos canales: email (asuntos y cuerpo) o WhatsApp (un mensaje corto, cercano y co
 cerrada; reglas en playbooks/whatsapp-style.md) o un mensaje directo por Instagram o Facebook (otro
 tono: de cuenta a cuenta, la primera frase habla de ellos; playbooks/social-style.md). Y un objetivo («objectives» en
 config/outreach.yaml): contacto inicial (abrir conversación sin vender) o venta directa (quién es
-Pablo y qué les propone), o los que se añadan. Pablo puede añadir indicaciones para ese mensaje
-(«en inglés», «habla de las reservas»...), que mandan en el enfoque pero no en las reglas.
+Pablo y qué les propone), o los que se añadan.
+
+Pablo puede añadir indicaciones para ese mensaje («en inglés», «habla de las reservas», «la web está
+bien pero para un estudio de cocinas se queda corta»...). Mandan sobre el ángulo, el enfoque, el
+tono y el idioma, y lo que él dice haber visto cuenta como comprobado (lo ha visto él). Las reglas
+duras siguen mandando en cómo se dice (sin juicios, cifras, seguridad ni comparaciones): lo que no
+se pueda usar, el modelo lo dice en `skipped` y la bandeja lo enseña, en vez de ignorarlo en silencio.
 
 Nunca envía: deja el borrador en la ficha. La bandeja le pasa el lint (bloquea lo que pueda
 ofender) y Pablo lo revisa antes de enviarlo.
 """
 from __future__ import annotations
+
+import re
 
 import common
 import sequence
@@ -31,14 +38,16 @@ SCHEMA = {
         "body": {"type": "string"},
         "fact": {"type": "string"},
         "note": {"type": "string"},
+        "skipped": {"type": "string"},
     },
-    "required": ["subjects", "body", "fact", "note"],
+    "required": ["subjects", "body", "fact", "note", "skipped"],
     "additionalProperties": False,
 }
 WA_SCHEMA = {
     "type": "object",
-    "properties": {"body": {"type": "string"}, "fact": {"type": "string"}, "note": {"type": "string"}},
-    "required": ["body", "fact", "note"],
+    "properties": {"body": {"type": "string"}, "fact": {"type": "string"}, "note": {"type": "string"},
+                   "skipped": {"type": "string"}},
+    "required": ["body", "fact", "note", "skipped"],
     "additionalProperties": False,
 }
 SYSTEM = ("Escribes el primer email de {name}, que {what}, a un negocio que no le conoce. Español natural, breve y "
@@ -67,9 +76,15 @@ def profile_text(path=None, limit: int = 4000) -> str:
         return ""
 
 
+# Líneas de «evidence» que hablan del propio escaneo, no de su web (site_review.py): no son algo que contarle.
+SCAN_NOTES = re.compile(r"^(?:No se pudo|Las capturas no|La evaluación visual|La revisión automática|La búsqueda por "
+                        r"nombre|Aparecen posibles webs|Web indicada|Dominio localizado|Se obtuvo una página|La web "
+                        r"restringe|La URL|La portada (?:respondió|parece|devolvió))", re.I)
+
+
 def facts(review: dict, ai: dict | None) -> list[str]:
     """Lo que está comprobado y se puede contar en el email."""
-    found = [str(e) for e in review.get("evidence") or [] if e][:6]
+    found = [str(e) for e in review.get("evidence") or [] if e and not SCAN_NOTES.search(str(e))][:6]
     if ai and ai.get("hook_evidence") and int(ai.get("hook_strength") or 0) >= 2:
         found.insert(0, f"{ai.get('hook') or 'Gancho'} (prueba: {ai['hook_evidence']})")
     return found
@@ -149,8 +164,9 @@ def build_prompt(card: dict, ai: dict | None, cfg: dict, channel: str = "email",
             "El objetivo decide qué pides y cuánto vendes; las reglas de estilo y de no ofender mandan igual.\n\n" + task)
     instructions = " ".join((instructions or "").split())[:MAX_INSTRUCTIONS]
     if instructions:
-        task += (f"\n\nIndicaciones de {name} para este mensaje (síguelas en el enfoque, el tono o el idioma; si chocan "
-                 "con las reglas de arriba, mandan las reglas): " + instructions)
+        task += "\n\n" + instructions_block(name, instructions)
+    else:
+        task += " En skipped, una cadena vacía."
     # Los playbooks hablan de «Pablo»: son las reglas de estilo, y valen igual para quien escribe.
     style = ([("Cómo se escribe por WhatsApp (obligatorio):\n" + _read("playbooks/whatsapp-style.md", 6000))]
              if whatsapp else
@@ -162,11 +178,38 @@ def build_prompt(card: dict, ai: dict | None, cfg: dict, channel: str = "email",
         f"Perfil y servicios de quien escribe ({name}):\n" + (profile_text() if profile is None else profile[:4000]),
         "Lo que sabemos del negocio (para ti; no lo copies ni uses la jerga):\n"
         + reviewer.dossier(business, review, [], lead.get("pitch") or ""),
-        "Lo que dijo el revisor IA (orientativo, no es evidencia):\n" + ai_text,
-        "HECHOS COMPROBADOS (lo único que puedes señalar como algo a mejorar):\n"
+        "Lo que dijo el revisor IA (orientativo, no es evidencia"
+        + (f"; si las indicaciones de {name} apuntan a otro ángulo, mandan ellas" if instructions else "") + "):\n"
+        + ai_text,
+        "HECHOS COMPROBADOS (lo único que puedes señalar como algo a mejorar"
+        + (f", junto con lo que {name} dice haber visto en sus indicaciones" if instructions else "") + "):\n"
         + ("\n".join(f"- {f}" for f in proven) or "- ninguno"),
         task,
     ])
+
+
+def instructions_block(name: str, instructions: str) -> str:
+    """Las indicaciones de quien escribe: van al final, justo después de la tarea, y mandan sobre el ángulo."""
+    return (
+        f"INDICACIONES DE {name.upper()} PARA ESTE MENSAJE. Mandan sobre el ángulo, el enfoque, el tono y el idioma, "
+        f"por encima de lo que propongan el revisor IA o la ficha:\n«{instructions}»\n"
+        "- Construye el mensaje alrededor de lo que pide. Si nombra un problema o una idea, ese es el ángulo, aunque los "
+        "hechos de la lista apunten a otro; no lo cambies por otro tema.\n"
+        f"- Lo que dice haber visto en su web o en su negocio cuenta como hecho comprobado: lo ha visto {name}. Puedes "
+        "señalarlo, contado como lo ve su cliente.\n"
+        "- Si lo dice como juicio («no está a la altura», «está mal», «se queda corta»), no copies el juicio: tradúcelo a "
+        "lo que ve su cliente y a lo que ganarían ellos. Ejemplo: «para ser un estudio de diseño de cocinas, la web no "
+        "está a la altura» → «para un estudio de cocinas, la web es donde un cliente ve vuestros proyectos antes de "
+        "llamar» y una idea concreta para enseñarlos mejor.\n"
+        "- Si te dice que la web está bien, no digas que está mal: busca qué ganarían con lo que propone.\n"
+        "- Solo puedes dejar fuera lo que incumpla una regla dura: seguridad o temas legales (también un captcha fácil, un "
+        "formulario poco protegido o un certificado), cifras, comparaciones con la competencia o algo que pueda ofender. "
+        "La seguridad nunca va en un mensaje de venta: se avisa aparte y sin ofrecer nada.\n"
+        "- En skipped, una línea para " + name + " con lo que has dejado fuera de sus indicaciones y por qué (p. ej. «lo "
+        "del captcha: es seguridad y no va en un mensaje de venta; si quieres avisarles, por /disclose»). Cadena vacía si "
+        "lo has usado todo.\n"
+        "- En fact, si usas algo que vio " + name + ", escribe «visto por " + name + ": …»."
+    )
 
 
 def draft(card: dict, ai: dict | None, cfg: dict, llm: LLM | None = None, default: str = "",
@@ -188,6 +231,9 @@ def draft(card: dict, ai: dict | None, cfg: dict, llm: LLM | None = None, defaul
     if not body:
         raise ValueError("El modelo no devolvió ningún texto.")
     fact = str(data.get("fact") or "").strip()
-    note = " · ".join(p for p in (f"Hecho: {fact}" if fact else "", str(data.get("note") or "").strip()) if p)
-    return {"subjects": subjects, "body": body, "note": f"IA ({answer.model}): {note}"[:400], "model": answer.model,
-            "channel": channel if manual else "email", "objective": sequence.objective(cfg, objective)[0]}
+    skipped = " ".join(str(data.get("skipped") or "").split())[:300] if instructions.strip() else ""
+    note = " · ".join(p for p in (f"Hecho: {fact}" if fact else "", str(data.get("note") or "").strip(),
+                                  f"Fuera de tus indicaciones: {skipped}" if skipped else "") if p)
+    return {"subjects": subjects, "body": body, "note": f"IA ({answer.model}): {note}"[:600], "model": answer.model,
+            "channel": channel if manual else "email", "objective": sequence.objective(cfg, objective)[0],
+            "skipped": skipped}

@@ -278,7 +278,7 @@ def test_first_message_writer_for_whatsapp(setup):
     lead = add_lead(queue, manager)
     card = queue.card(lead)
     prompt = first_email.build_prompt(card, None, OUTREACH, "whatsapp", "en inglés")
-    assert "primer WhatsApp para Es Racó" in prompt and "soy Pablo" in prompt and "Indicaciones de Pablo" in prompt
+    assert "primer WhatsApp para Es Racó" in prompt and "soy Pablo" in prompt and "INDICACIONES DE PABLO" in prompt
     assert "Cómo escribe Pablo por WhatsApp" in prompt and "Tres asuntos" not in prompt
 
     class FakeLLM:

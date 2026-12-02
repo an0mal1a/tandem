@@ -29,7 +29,8 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS tasks (
 )"""
 ENV = "TANDEM_TASK_ID"
 ACTIVE = ("queued", "running")
-KINDS = {"lote": "Lote de prospección", "revisor": "Revisor IA", "analisis": "Cola de análisis"}
+KINDS = {"lote": "Lote de prospección", "revisor": "Revisor IA", "analisis": "Cola de análisis",
+         "escaneo": "Escaneo de su web"}
 # paused: terminó sin hacer nada porque la cola de análisis está en pausa tras un fallo (hay que
 # decidir en Lotes si se reintenta o se salta).
 STATUS = {"queued": "Esperando", "running": "En marcha", "done": "Terminada", "failed": "Falló", "paused": "En pausa"}

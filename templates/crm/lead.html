@@ -81,11 +81,12 @@
           {% for key, label, goal in objective_options %}<option value="{{ key }}"{% if key == ((thread.objective if thread else '') or default_objective) %} selected{% endif %} title="{{ goal }}">{{ label }}</option>{% endfor %}
         </select>
       </label>
-      <label class="field grow"><span>Indicaciones para la IA (opcional)</span><input type="text" name="indicaciones" maxlength="{{ max_instructions }}" placeholder="En inglés · habla de las reservas · más directo…"></label>
+      <label class="field instructions"><span>Indicaciones para la IA (opcional)</span><textarea name="indicaciones" rows="2" maxlength="{{ max_instructions }}" placeholder="Lo que has visto («la web está bien, pero para un estudio de cocinas no enseña sus proyectos») · el ángulo · en inglés…">{{ (thread.instructions if thread else '') or '' }}</textarea></label>
       <span class="prep-actions">
         <button class="btn {{ '' if compact else 'primary' }}" name="modo" value="ia">{{ ui.icon('sparkles') }}Redactar con IA</button>
         <button class="btn" name="modo" value="manual">{{ ui.icon('pencil') }}Escribirlo yo</button>
       </span>
+      <p class="fine prep-hint">Mandan sobre el ángulo: lo que digas haber visto cuenta como comprobado. Lo que no pueda ir en un mensaje de venta (seguridad, cifras, comparaciones) te lo dirá en vez de ignorarlo.</p>
     </form>
     <p class="fine prep-channel">
       Se propone {{ {'email': 'email', 'whatsapp': 'WhatsApp', 'social': 'un mensaje por redes'}[default_channel] }}{% if default_channel == 'whatsapp' %}: no publica email y su teléfono es un móvil{% elif default_channel == 'social' %}: no publica email ni móvil, y enlaza {{ social_label(profiles[0]) }}{% elif not channel_ready.email %} (no publica email: ponlo a mano o elige otro canal){% endif %}.
@@ -113,10 +114,11 @@
         {% if thread.status == 'draft' %}
         <div class="prep-bar">
           {% if manual %}
-          <form method="post" action="{{ url_for('prepare', lead_id=card.id) }}">
+          <form method="post" action="{{ url_for('prepare', lead_id=card.id) }}" class="redo-form">
             <input type="hidden" name="token" value="{{ token }}">
             <input type="hidden" name="canal" value="{{ thread.channel if by_hand else 'email' }}">
             <input type="hidden" name="objetivo" value="{{ thread.objective or '' }}">
+            <label class="field instructions"><span class="visually-hidden">Indicaciones para la IA</span><textarea name="indicaciones" rows="2" maxlength="{{ max_instructions }}" placeholder="Indicaciones (opcional): qué has visto, qué ángulo, idioma…">{{ thread.instructions or '' }}</textarea></label>
             <button class="btn sm" name="modo" value="ia">{{ ui.icon('sparkles') }}Volver a redactar con IA</button>
           </form>
           {% endif %}
@@ -203,8 +205,19 @@
         <div><dt>Google</dt><dd><span class="num">{{ business.reviews or 0 }}</span> reseñas{% if business.rating %} · <span class="num">{{ '%.1f'|format(business.rating) }}</span> de 5{% endif %}<span class="dd-sub">{{ 'Ficha verificada' if business.claimed else 'Ficha sin verificar' }}{% if business.photos %} · {{ business.photos }} fotos{% endif %}</span></dd></div>
         <div><dt>Teléfono</dt><dd><span class="addr">{{ phone_pretty(business.phone) if business.phone else '—' }}</span>{% if business.phone %} {{ ui.chip(phone_kind(business.phone) or 'sin confirmar', 'emerald' if phone_kind(business.phone) == 'móvil' else 'slate', False) }}{% endif %}</dd></div>
         <div><dt>Redes</dt><dd>{% for url in profiles %}<a class="addr" href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ social_pretty(url) }}<span class="visually-hidden"> (se abre en otra pestaña)</span></a>{% if not loop.last %}<br>{% endif %}{% else %}—{% endfor %}</dd></div>
-        <div><dt>Web</dt><dd>{{ verdicts.get(review.status, '—') }}{% if review.website %}<span class="dd-sub mono">{{ review.website }}</span>{% endif %}</dd></div>
+        <div><dt>Web</dt><dd>{{ verdicts.get(review.status, '—') }}{% if business.manual_url %} {{ ui.chip('puesta por ti', 'violet', False) }}{% endif %}{% if review.website %}<span class="dd-sub mono">{{ review.website }}</span>{% endif %}{% if business.manual_url and business.url and business.url != review.website %}<span class="dd-sub">La ficha de Google enlaza a <span class="mono">{{ business.url|truncate(60) }}</span></span>{% endif %}</dd></div>
       </dl>
+      <div class="card-body web-body">
+        <form method="post" action="{{ url_for('set_website', lead_id=card.id) }}" class="stack-form">
+          <input type="hidden" name="token" value="{{ token }}">
+          <label class="field"><span>{{ 'Otra web' if business.manual_url else '¿No es su web? Pon la buena' }}</span><input type="text" name="web" inputmode="url" autocomplete="off" placeholder="sunegocio.com"></label>
+          <span class="web-form-actions">
+            <button class="btn sm">{{ ui.icon('globe') }}Usar y escanear</button>
+            {% if business.manual_url %}<button class="btn ghost sm" name="volver" value="1" formnovalidate>Volver a la de Google</button>{% endif %}
+          </span>
+          <p class="fine">Se vuelve a escanear (capturas, emails y puntuación) y pasa el revisor IA. El próximo lote no la pisa.</p>
+        </form>
+      </div>
     </section>
 
     <section class="card" aria-labelledby="emails">

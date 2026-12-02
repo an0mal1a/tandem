@@ -60,7 +60,7 @@ import social
 from accounts import AccountError, Accounts
 from autopilot import ANALYSIS_OFF_MESSAGE, analysis_progress
 from crm import CRM, CRMError, MANUAL, OUTCOMES, STAGES, channel_of, manual_label, pause_message, sync_mail
-from discovery import CategoryCache, load_settings, website_url
+from discovery import CategoryCache, is_directory, load_settings, website_url
 from llm import CLI_PROVIDERS, api_provider, cli_allowed
 from review_queue import DECISIONS, DISCOVER_BELOW, ReviewQueue
 
@@ -142,7 +142,7 @@ TASK_CSP = CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
 TASK_REFRESH = 3
 TASK_SHOWN_TOP = 90
 TASK_SHOWN_HERE = 600
-TASK_KINDS = {"run": "lote", "review": "revisor", "worker": "analisis"}
+TASK_KINDS = {"run": "lote", "review": "revisor", "worker": "analisis", "scan": "escaneo"}
 # Vista previa del HTML de un email (en un iframe con sandbox): sus imágenes y estilos en línea, sin scripts.
 PREVIEW_CSP = ("default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; font-src https: data:; "
                "base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
@@ -991,6 +991,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         if msg["kind"] in sequence.MANUAL_CHANNELS:
             msg["blocked"] = crm.check_manual(msg, thread, msg["preview"]["to"]) + msg["hard"]
             msg["soft"] = crm.manual_warnings(msg["kind"], msg["preview"]["to"]) + msg["soft"]
+        else:
+            msg["hard"] = crm.discarded_problem(thread) + msg["hard"]
 
     def composer(thread: dict | None) -> dict:
         """Lo que necesita el cuadro «Escribir» de una conversación (ficha e hilo). En WhatsApp y redes no
@@ -1055,9 +1057,11 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                                                cli_model=str(writer.get("cli_model") or "sonnet"),
                                                profile=store.read_profile(), env=space().env, **options)
                 note = result.get("note", "") + (f" · Indicaciones: {instructions}" if instructions else "")
-                crm.start_draft(lead_id, slug, result.get("subjects") or [], result["body"], note[:500], angle,
-                                channel=channel, replace=replace, objective=objective)
-                flash(f"{what} redactado con IA. Revísalo entero antes de enviar: el lint marca lo que no puede salir.")
+                crm.start_draft(lead_id, slug, result.get("subjects") or [], result["body"], note[:900], angle,
+                                channel=channel, replace=replace, objective=objective, instructions=instructions)
+                skipped = str(result.get("skipped") or "").strip()
+                flash(f"{what} redactado con IA. Revísalo entero antes de enviar: el lint marca lo que no puede salir."
+                      + (f" De tus indicaciones ha dejado fuera: {skipped}" if skipped else ""))
         except CRMError as exc:
             flash(str(exc))
         except Exception as exc:  # el modelo puede fallar: la ficha sigue disponible
@@ -1084,8 +1088,12 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             abort(400)
         if not queue.decide(lead_id, action):
             abort(404)
+        thread = crm.current_thread(lead_id)
+        draft = bool(thread and thread["status"] == "draft")
         flash({"interested": "Guardado como «Me interesa».", "later": "Guardado para después.",
-               "discarded": "Descartado.", "pending": "Ha vuelto a pendiente."}[action])
+               "discarded": "Descartado. Su borrador sale de «Para enviar» y se guarda por si cambias de idea."
+               if draft else "Descartado.",
+               "pending": "Ha vuelto a pendiente."}[action])
         return redirect(next_url(url_for("lead", lead_id=lead_id)), code=303)
 
     @app.post("/lead/<lead_id>/analizar")
@@ -1115,6 +1123,35 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         reason = spawn("review", "--lead", lead_id, "--no-enqueue", lead_id=lead_id,
                        label=f"Revisor IA · {queue.card(lead_id)['business'].get('name') or lead_id}")
         flash(reason or "Revisor IA lanzado: aquí debajo ves cómo va.")
+        return redirect(url_for("lead", lead_id=lead_id), code=303)
+
+    @app.post("/lead/<lead_id>/web")
+    def set_website(lead_id: str):
+        """La web buena del negocio cuando el escaneo no la encontró o se quedó con otra (p. ej. su Facebook).
+        Se guarda aparte de la de Google (un lote nuevo no la pisa) y se vuelve a escanear la ficha."""
+        check_token()
+        if not LEAD_PATTERN.fullmatch(lead_id):
+            abort(404)
+        card = queue.card(lead_id) or abort(404)
+        raw = "" if request.form.get("volver") else request.form.get("web", "").strip()
+        url = website_url(raw) if raw else ""
+        if raw and (not url or is_directory(url) or social.parse(url)):
+            flash("Eso no parece la web propia del negocio. Pon su dirección (p. ej. cocibiza.com); "
+                  "Instagram, Facebook y portales no cuentan como web.")
+            return redirect(url_for("lead", lead_id=lead_id) + "#datos", code=303)
+        if not raw and not (request.form.get("volver") and card["business"].get("manual_url")):
+            flash("Escribe la dirección de su web.")
+            return redirect(url_for("lead", lead_id=lead_id) + "#datos", code=303)
+        queue.set_website(lead_id, url)
+        name = card["business"].get("name") or lead_id
+        reason = spawn("scan", "--lead", lead_id, lead_id=lead_id, label=f"Escaneo de su web · {name}")
+        if reason:
+            flash(f"Web guardada, pero no se pudo escanear ahora: {reason}")
+        elif url:
+            flash(f"Web guardada: {url}. La escaneo (capturas, emails y puntuación) y paso el revisor IA; aquí debajo ves "
+                  "cómo va.")
+        else:
+            flash("Vuelve a usarse la web de la ficha de Google. La escaneo de nuevo.")
         return redirect(url_for("lead", lead_id=lead_id), code=303)
 
     @app.post("/lead/<lead_id>/email")

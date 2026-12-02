@@ -84,6 +84,9 @@ class Business:
     photos: int = 0
     description: str = ""
     hours: str = ""
+    # Web que indicó Pablo en la bandeja porque la de la ficha no era la suya (p. ej. enlaza a Facebook).
+    # Manda sobre `url` al escanear; `url` sigue siendo lo que publica Google.
+    manual_url: str = ""
 
     @property
     def identity(self) -> str:

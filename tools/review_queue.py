@@ -65,6 +65,7 @@ class ReviewQueue:
             # Un resultado de otra consulta puede traer una categoría distinta para la misma ficha.
             data = asdict(business if business.source_id or not previous.source_id else previous)
             data["sector"] = previous.sector or business.sector
+            data["manual_url"] = previous.manual_url or business.manual_url  # la web que pusiste a mano no se pierde
             current = Business(**data)
             conn.execute("UPDATE leads SET business = ?, identity = ?, source_key = ? WHERE id = ?",
                          (json.dumps(data, ensure_ascii=False), current.identity, current.key, found["id"]))
@@ -126,6 +127,13 @@ class ReviewQueue:
             conn.execute("""
                 UPDATE leads SET assessment = ?, priority = ?, assessed_at = ? WHERE id = ?
             """, (json.dumps(assessment, ensure_ascii=False), assessment["priority"], now_iso(), lead_id))
+
+    def set_website(self, lead_id: str, url: str) -> bool:
+        """Guarda la web que indicaste a mano (vacío = volver a la de la ficha). La aplica el próximo escaneo."""
+        with closing(self.connect()) as conn, conn:
+            cursor = conn.execute("UPDATE leads SET business = json_set(business, '$.manual_url', ?) WHERE id = ?",
+                                  (url, lead_id))
+            return cursor.rowcount > 0
 
     def decide(self, lead_id: str, decision: str) -> bool:
         if decision not in DECISIONS:

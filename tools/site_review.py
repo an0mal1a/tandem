@@ -337,6 +337,8 @@ class SiteReviewer:
         return scan
 
     def resolve(self, business: Business, provider: DataForSEO | None, settings: dict) -> tuple[str, dict | None, str]:
+        if business.manual_url:
+            return business.manual_url, None, "Web indicada a mano en la bandeja."
         if business.url and not is_directory(business.url):
             return business.url, None, "Web indicada en la ficha." if business.source == "dataforseo" else "Web indicada en el CSV."
         if provider is None:
@@ -383,7 +385,14 @@ class SiteReviewer:
                     if _same_site(url, request.url) and not self.can_fetch(request.url):
                         route.abort()
                         return
-                    response = route.fetch(max_redirects=0, timeout=6000)
+                    if not is_page:
+                        # Estilos, scripts, fuentes e imágenes: los baja el navegador con su red, en paralelo
+                        # (descargarlos uno a uno desde aquí agotaba los tiempos y la página salía sin estilos).
+                        # Sus redirecciones no vuelven a pasar por aquí: las filtra el proxy de salida
+                        # (tools/egress.py), que solo deja conectar con direcciones públicas.
+                        route.continue_()
+                        return
+                    response = route.fetch(max_redirects=0, timeout=15000)
                 except Exception:
                     route.abort()
                     return
@@ -400,6 +409,13 @@ class SiteReviewer:
         desktop = screenshot.capture(self.browser, url, screenshot.DESKTOP, "desktop", folder, False,
                                      context_setup=configure, fold_only=True)
         screens = [kind for kind, result in (("mobile", mobile), ("desktop", desktop)) if result.get("ok")]
+        # Para la bandeja y el revisor: si se ocultó un aviso de cookies y si alguna captura salió sin estilos
+        # (entonces no se valora el aspecto con ella).
+        mobile["capture"] = {
+            "consent_hidden": bool(mobile.get("consent_hidden") or desktop.get("consent_hidden")),
+            "unstyled": [kind for kind, result in (("mobile", mobile), ("desktop", desktop))
+                         if result.get("ok") and screenshot.unreliable(result)],
+        }
         return capture_id, screens, mobile
 
     def review(self, lead_id: str, business: Business, provider: DataForSEO | None, settings: dict) -> Review:
@@ -407,6 +423,12 @@ class SiteReviewer:
         sector = settings["sectors"].get(business.sector, {})
         benefit = sector.get("pitch") or sector.get("opportunity") or "Explicar sus servicios y facilitar el contacto directo."
         signals = []
+        if business.manual_url and not (business.url and _same_site(business.manual_url, business.url)):
+            # Un hecho que ve cualquiera que les busque en Google, y de lo más fácil de arreglar.
+            network = social.network_label(business.url) if business.url and social.normalize(business.url) else ""
+            signals.append(f"La ficha de Google enlaza a su {network}, no a su web." if network else
+                           "La ficha de Google enlaza a otra página, no a su web." if business.url else
+                           "La ficha de Google no enlaza a su web.")
         url = ""
         try:
             url, prefetched, detail = self.resolve(business, provider, settings)
@@ -419,7 +441,7 @@ class SiteReviewer:
                 return Review("no_website", "media", benefit, signals + [finding], website=business.url)
             home = self.homepage(url) if prefetched is None else prefetched
             final = home["final_url"]
-            if is_directory(final) or (not _same_site(url, final)
+            if is_directory(final) or (not _same_site(url, final) and not business.manual_url
                                        and not _business_match(business, stack.visible_text(home["text"])[:12000])):
                 raise WebsiteUnavailable("La URL lleva a otro dominio y falta confirmar que sea el sitio del negocio.")
         except (WebsiteUnavailable, ProviderError) as exc:
@@ -447,6 +469,8 @@ class SiteReviewer:
         rendered = mobile.get("rendered_html") or html
         first = firstscreen.analyze(rendered, [], year)
         review.scan = build_scan(rendered, final, detected, first, year)
+        if mobile.get("capture"):
+            review.scan["capture"] = mobile["capture"]
         review.scan["emails"] = contacts.rank(review.scan["emails"] + contacts.extract(html, final))
         self.extra_pages(html, final, review.scan)
         if ERROR_PAGE.search(first["title"]) or first["content_flags"]["words_in_home"] < 8:
@@ -475,7 +499,8 @@ class SiteReviewer:
             scores["technology"] = 1
             review.evidence.extend(item["evidence"] for item in old["tech_signals"][:2])
 
-        if self.vision and len(review.screenshots) == 2:
+        unstyled = ((review.scan or {}).get("capture") or {}).get("unstyled")
+        if self.vision and len(review.screenshots) == 2 and not unstyled:
             try:
                 visual = self.vision.assess(self.assets / lead_id / review.capture_id,
                                             embeds_note((review.scan or {}).get("embeds")))

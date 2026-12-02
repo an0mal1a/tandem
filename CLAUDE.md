@@ -27,8 +27,9 @@ Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/
    registrados en `pipeline/review/queue.sqlite3` (`tools/crm.py`). Desde la ficha se puede
    preparar el primer mensaje sin análisis (`tools/first_email.py`), por email o por WhatsApp,
    con un objetivo (contacto inicial, venta directa... en `config/outreach.yaml`) e indicaciones
-   para la IA, y escribir mensajes libres en cualquier conversación (tope de 3
-   emails al año sin respuesta, LSSI). **Sin email publicado y con móvil** (`tools/phones.py`),
+   para la IA (mandan sobre el ángulo; lo que Pablo dice haber visto cuenta como comprobado y lo que
+   no puede ir, p. ej. seguridad, se le dice en vez de ignorarlo), y escribir mensajes libres en
+   cualquier conversación (tope de 3 emails al año sin respuesta, LSSI). **Sin email publicado y con móvil** (`tools/phones.py`),
    el primer contacto es un solo WhatsApp (`playbooks/whatsapp-style.md`): la bandeja abre el
    chat con el texto («Abrir en WhatsApp»), Pablo lo envía desde su móvil y lo marca como
    enviado. **Sin email ni móvil y con su Instagram o Facebook enlazado** (`tools/social.py`,
@@ -138,11 +139,16 @@ prospects/<slug>/
 `check_evidence.py <slug>`, `lint_email.py <slug>`, `phones.py <número>` (móvil o fijo),
 `social.py <enlace>` (perfil de Instagram o Facebook), `tasks.py` (tareas en segundo plano),
 `pipeline.py list|set|show|due`,
-`prospecting_bot.py run|review|rescore|worker|analyze|sync|categories|serve` (piloto
+`prospecting_bot.py run|review|scan|rescore|worker|analyze|sync|categories|serve` (piloto
 automático: `lead_score.py` puntúa, `reviewer.py` filtra con IA, `autopilot.py` lanza los
 análisis, `crm.py` lleva hilos y seguimientos, `mailer.py` envía y lee el correo,
 `contacts.py` saca los emails publicados, `sequence.py` lee las secuencias, `replies.py`
 sugiere respuestas). Envío y correo se configuran en `.env` (ver `.env.example`) y
 `config/outreach.yaml`.
 Capturas (necesita Chrome y `uv sync --extra render`):
-`uv run --extra render python tools/screenshot.py <slug>`.
+`uv run --extra render python tools/screenshot.py <slug>`. Esperan a que carguen estilos, fuentes y
+carruseles, ocultan el aviso de cookies sin aceptarlo y marcan `stylesheets_failed` si la página salió
+sin estilos. El navegador sale por `tools/egress.py`, que solo deja conectar con direcciones públicas.
+Si el escaneo no encontró su web (p. ej. la ficha enlaza a Facebook), en la ficha de la bandeja se pone
+la buena («¿No es su web?»): se guarda aparte (`manual_url`) y `prospecting_bot.py scan --lead ID` la
+vuelve a escanear. Descartar en la bandeja saca su borrador de «Para enviar» (se guarda).

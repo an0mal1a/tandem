@@ -247,6 +247,9 @@ input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var
 .stack-form { display: grid; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); }
 .stack-form input { width: 100%; }
 .stack-form .btn { justify-self: start; }
+.web-body { padding-top: 0; }
+.web-body .stack-form { margin-top: 0; }
+.web-form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* --- el embudo (barra por fases que también filtra) ----------------------------------- */
 
@@ -689,6 +692,10 @@ details[open] > summary .disclosure-icon { transform: rotate(90deg); }
 /* Canal (email o WhatsApp) e indicaciones para la IA. */
 .prep-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 12px; flex: 1 1 100%; }
 .prep-form .field.grow { flex: 1 1 240px; }
+.field.instructions { flex: 1 1 100%; }
+.field.instructions textarea { width: 100%; min-height: 54px; padding: 8px 10px; line-height: 1.45; resize: vertical; }
+.prep-form .prep-hint { flex: 1 1 100%; max-width: 92ch; margin: -4px 0 0; color: var(--ink-2); }
+.prep-bar .field.instructions { flex: 1 1 100%; max-width: 720px; }
 .prep-channel { flex: 1 1 100%; max-width: 92ch; margin: 0; color: var(--ink-2); }
 .channel-pick { display: inline-flex; gap: 2px; margin: 0; padding: 2px; border: 1px solid var(--line); border-radius: 9px; background: #eef1f5; }
 .channel-pick label { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 7px;

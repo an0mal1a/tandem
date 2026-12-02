@@ -5,6 +5,8 @@
                 pasa el revisor IA a lo que supera reviewer.min_score y analiza a fondo lo que
                 el revisor aprueba (deja la secuencia de emails como borrador)
     review      revisor IA sobre lo ya puntuado (relee la portada si hace falta)
+    scan        vuelve a escanear una ficha (--lead ID): su web (o la que pusiste a mano en la
+                bandeja), capturas, emails y puntuación, y le pasa el revisor IA
     rescore     recalcula la puntuación por reglas de lo ya evaluado (sin red)
     worker      procesa la cola de análisis completos
     analyze     encola y analiza una ficha (--lead ID) o simula el modo antiguo (--dry-run)
@@ -37,12 +39,13 @@ import lead_score
 import reviewer as ai_reviewer
 import screenshot
 import tasks
-from discovery import (BudgetReached, CategoryCache, DataForSEO, ProviderError, csv_businesses, load_settings,
-                       unknown_categories, words)
+from discovery import (BudgetReached, Business, CategoryCache, DataForSEO, ProviderError, csv_businesses,
+                       load_settings, unknown_categories, words)
 from crm import CRM, pause_message as crm_pause_message
 from llm import LLM, LLMError, cli_allowed, parse_spec
 from mailer import MailConfig, MailError
 from review_queue import DISCOVER_BELOW, ReviewQueue
+from egress import EgressProxy
 from site_review import SiteReviewer, Vision
 
 LOG = logging.getLogger("prospecting")
@@ -114,10 +117,13 @@ def browser_for(resources: ExitStack, enabled: bool):
         from playwright.sync_api import Error, sync_playwright
     except ImportError as exc:
         raise RuntimeError("Instala el extra render con uv sync --extra render o usa --no-browser.") from exc
+    # Todo lo que pida el navegador sale por el proxy local, que solo conecta con direcciones públicas
+    # (también las redirecciones de estilos e imágenes, que el enrutado de Playwright no vuelve a filtrar).
+    proxy = resources.enter_context(EgressProxy())
     playwright = resources.enter_context(sync_playwright())
     chrome = screenshot.find_chrome(None)
     try:
-        browser = playwright.chromium.launch(executable_path=chrome, headless=True, args=[
+        browser = playwright.chromium.launch(executable_path=chrome, headless=True, proxy=proxy.playwright(), args=[
             "--disable-dev-shm-usage", "--disable-background-networking",
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
         ])
@@ -299,6 +305,49 @@ def work_jobs(queue: ReviewQueue, crm: CRM, settings: dict, maximum: int | None 
             LOG.warning("Cola en pausa: falló el análisis de %s. %s", name, result.get("error", ""))
             break
     return results
+
+
+def scan_command(args, queue: ReviewQueue, settings: dict) -> int:
+    """Vuelve a escanear una ficha, p. ej. después de poner su web a mano en la bandeja."""
+    card = queue.card(args.lead)
+    if card is None:
+        LOG.error("No hay ninguna ficha evaluada con el id %s.", args.lead)
+        return 1
+    business = Business(**{**card["business"], "category_ids": tuple(card["business"].get("category_ids") or ())})
+    vision = None
+    if not args.no_browser:
+        try:
+            vision = Vision.from_env(str((settings.get("vision") or {}).get("model") or ""))
+        except ValueError as exc:
+            LOG.warning("Sin valoración visual: %s", exc)
+    crm = CRM(queue, settings=settings)
+    with ExitStack() as resources:
+        browser = browser_for(resources, not args.no_browser)
+        client = resources.enter_context(httpx.Client(
+            timeout=10, follow_redirects=False, trust_env=False,
+            headers={"User-Agent": fetch.USER_AGENT, "Accept-Language": "es-ES,es;q=0.9,en;q=0.7"},
+        ))
+        tasks.report(f"Escaneando {business.manual_url or business.url or 'su web'}", 0, 2)
+        review = asdict(SiteReviewer(client, queue.assets, browser, vision).review(args.lead, business, None, settings))
+        chain = queue.name_counts()[words(business.name)] >= settings.get("scoring", {}).get("chain_min_listings", 3)
+        lead = lead_score.score(business, review, settings, chain)
+        review.update(lead=lead, priority=lead["score"], opportunity=lead["pitch"] or review["opportunity"])
+        queue.assess(args.lead, review)
+        save_contacts(crm, args.lead, review)
+        LOG.info("%s · %s · %s/100 (%s)", business.name, review["status"], lead["score"], lead["band"])
+        summary = f"{business.name}: {review_label(review['status'])}, {lead['score']}/100."
+        if not args.no_review:
+            tasks.report("Revisor IA", 1, 2)
+            results = review_stage(queue, crm, settings, client, [args.lead], 1, enqueue=False)
+            if results:
+                summary += f" Revisor IA: {results[0]['decision']}."
+    tasks.note(summary)
+    return 0
+
+
+def review_label(status: str) -> str:
+    return {"redesign": "web para renovar", "improve": "web mejorable", "keep": "web correcta",
+            "no_website": "sin web propia", "unverified": "web sin verificar"}.get(status, status)
 
 
 def worker_command(args, queue: ReviewQueue, settings: dict) -> int:
@@ -500,7 +549,7 @@ def positive_int(raw: str) -> int:
 
 # Comandos largos que se ven en la bandeja mientras trabajan (tools/tasks.py): tipo de tarea y función.
 TASKS = {"run": ("lote", run_lot), "review": ("revisor", review_command), "worker": ("analisis", worker_command),
-         "analyze": ("analisis", analyze_command)}
+         "analyze": ("analisis", analyze_command), "scan": ("escaneo", scan_command)}
 
 
 def tracked(args, queue: ReviewQueue, settings: dict) -> int:
@@ -509,7 +558,8 @@ def tracked(args, queue: ReviewQueue, settings: dict) -> int:
         if getattr(args, "lead", None) else ""
     label = tasks.KINDS[kind]
     if lead and (card := queue.card(lead)):
-        label = f"{'Revisor IA' if kind == 'revisor' else 'Análisis completo'} · {card['business'].get('name') or lead}"
+        what = {"revisor": "Revisor IA", "escaneo": "Escaneo de su web"}.get(kind, "Análisis completo")
+        label = f"{what} · {card['business'].get('name') or lead}"
     tasks.begin(tasks.Tasks(queue.connect), kind, label, lead)
     try:
         code = command(args, queue, settings)
@@ -638,6 +688,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="Compara el revisor con tus decisiones a mano (Me interesa / Descartar). No guarda nada")
     review.add_argument("--modelo", default="", metavar="PROVEEDOR/MODELO",
                         help="Otro modelo solo para esta ejecución, p. ej. claude-cli/haiku u openai/gpt-4o-mini")
+    scan = actions.add_parser("scan", help="Vuelve a escanear una ficha (su web o la que pusiste a mano) y pasa el revisor IA")
+    scan.add_argument("--lead", required=True, metavar="ID", help="Id de la ficha (sale en la bandeja)")
+    scan.add_argument("--no-browser", action="store_true", help="Sin capturas ni valoración visual")
+    scan.add_argument("--no-review", action="store_true", help="No pases el revisor IA")
     actions.add_parser("rescore", help="Recalcula la puntuación por reglas de lo ya evaluado (sin red)")
     worker = actions.add_parser("worker", help="Procesa la cola de análisis completos")
     worker.add_argument("--max", type=positive_int, help="Máximo de análisis en esta ejecución")
