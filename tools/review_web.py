@@ -34,7 +34,9 @@ import secrets
 import socket
 import subprocess
 import sys
+import logging
 import threading
+import time
 from datetime import datetime, timedelta
 from email.utils import parseaddr
 from html import escape
@@ -59,7 +61,8 @@ import settings_store
 import social
 from accounts import AccountError, Accounts
 from autopilot import ANALYSIS_OFF_MESSAGE, analysis_progress
-from crm import CRM, CRMError, MANUAL, OUTCOMES, STAGES, channel_of, manual_label, pause_message, sync_mail
+from crm import (CRM, CRMError, MANUAL, OUTCOMES, STAGES, channel_of, manual_label, pause_message, sync_mail,
+                 sync_status)
 from discovery import CategoryCache, is_directory, load_settings, website_url
 from llm import CLI_PROVIDERS, api_provider, cli_allowed
 from review_queue import DECISIONS, DISCOVER_BELOW, ReviewQueue
@@ -87,6 +90,17 @@ ICONS = {"hoy": "sun", "prospectos": "users", "enviar": "send", "seguimientos": 
 # Lo que se ve sin haber entrado.
 PUBLIC = {"entrar", "registro", "configurar", "healthz", "static", "favicon"}
 SESSION_DAYS = 14
+# Cada cuánto se lee el buzón solo si config/outreach.yaml no dice nada (replies.sync_minutes; 0 = nunca).
+SYNC_MINUTES = 15
+LOG = logging.getLogger("prospecting")
+
+
+def sync_minutes(outreach: dict) -> int:
+    raw = (outreach.get("replies") or {}).get("sync_minutes")
+    try:
+        return max(0, int(SYNC_MINUTES if raw is None or raw == "" else raw))
+    except (TypeError, ValueError):
+        return SYNC_MINUTES
 # Procesos en marcha a la vez de las cuentas que no son la principal (lotes y revisor), en todo el servidor.
 MAX_ACCOUNT_TASKS = int(os.environ.get("TANDEM_MAX_TASKS") or 2)
 ACCOUNT_ANALYSIS_MESSAGE = ("El análisis completo todavía solo está en la cuenta principal. Prepara el primer mensaje "
@@ -161,7 +175,8 @@ PHASES = (
 PHASE_STAGES = {key: stages for key, _, stages, _ in PHASES}
 CLOSED_STAGES = ("perdido", "baja", "descartado_ia", "descartado", "fuera", "descubierto")
 STAGE_TONES = {
-    "baja": "rose", "ganado": "navy", "perdido": "slate", "respondio": "emerald", "secuencia": "amber",
+    "baja": "rose", "ganado": "navy", "perdido": "slate", "respondio": "emerald", "cambio_email": "amber",
+    "secuencia": "amber",
     "cerrado": "slate", "listo": "teal", "sin_email": "amber", "analizando": "violet", "en_cola": "violet",
     "analisis_fallido": "rose", "analizado": "slate", "aprobado": "indigo", "dudoso": "amber",
     "descartado_ia": "slate", "descartado": "slate", "pendiente_ia": "slate", "puntuado": "slate",
@@ -174,7 +189,7 @@ THREAD_LABELS = {"draft": "Borrador", "active": "En secuencia", "replied": "Resp
                  "closed": "Cerrada"}
 THREAD_TONES = {"draft": "slate", "active": "amber", "replied": "emerald", "paused": "slate", "closed": "slate"}
 OUTCOME_TONES = {"interesado": "emerald", "no_ahora": "amber", "no_interesa": "slate", "ganado": "navy",
-                 "perdido": "slate", "baja": "rose", "rebote": "rose", "sin_respuesta": "slate"}
+                 "perdido": "slate", "baja": "rose", "rebote": "rose", "sin_respuesta": "slate", "cambio": "amber"}
 VERDICTS = {
     "no_website": "Sin web propia",
     "redesign": "Web nueva",
@@ -433,12 +448,13 @@ def account_transport(env):
 
 def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None, outreach: dict | None = None,
                suggester=None, spawner=None, drafter=None, store: settings_store.Store | None = None,
-               config_path: Path | None = None, accounts: Accounts | None = None) -> Flask:
+               config_path: Path | None = None, accounts: Accounts | None = None, poll_mail: bool = False) -> Flask:
     """`queue`, `settings`, `outreach`, `store`, `transport` y `mail_cfg` son los de la cuenta principal
     (`store`, por defecto config/ibiza.yaml, o `config_path` si la bandeja se lanzó con --config, y
     config/outreach.yaml). `accounts` son las cuentas (por defecto, en <queue.root>/cuentas). Las demás
     cuentas tienen su propio espacio (accounts.workspace). `drafter(card, ai, channel=, instructions=)`
-    sustituye a la IA en «Redactar con IA» y `suggester` a la de «Sugerir respuesta» (pruebas)."""
+    sustituye a la IA en «Redactar con IA» y `suggester` a la de «Sugerir respuesta» (pruebas). Con
+    `poll_mail`, un hilo lee el buzón de cada cuenta cada replies.sync_minutes (lo usa `serve`)."""
     templates = Path(__file__).resolve().parent.parent / "templates"
     app = Flask(__name__, template_folder=str(templates), static_folder=str(templates / "review-static"))
     app.config.update(
@@ -493,6 +509,51 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
 
     def space() -> Space:
         return g.space
+
+    def poll_mail_once(now: float, last: dict[str, float]) -> list[str]:
+        """Lee el buzón de las cuentas a las que les toca. Devuelve los id de las que se han leído."""
+        done = []
+        for account in accounts.all():
+            if not account.active:
+                continue
+            try:
+                current = space_for(account)
+            except Exception:  # una cuenta a medio preparar no para las demás
+                LOG.exception("Buzón: no se pudo abrir la cuenta %s", account.id)
+                continue
+            cfg, minutes = current.mail_cfg, sync_minutes(current.crm.cfg)
+            if not (minutes and cfg and cfg.can_receive) or (account.id in last and now - last[account.id] < minutes * 60):
+                continue
+            last[account.id] = now
+            if not current.owner and not public_host(cfg.imap_host):
+                continue
+            try:
+                result = sync_mail(current.crm, cfg)
+            except mailer.MailError as exc:  # queda apuntado y se ve en Lotes
+                LOG.warning("Buzón de %s: %s", account.email, exc)
+                continue
+            except Exception:
+                LOG.exception("Buzón de %s: la lectura falló", account.email)
+                continue
+            done.append(account.id)
+            if result.get("stored"):
+                LOG.info("Buzón de %s: %s mensajes nuevos de prospectos.", account.email, result["stored"])
+        return done
+
+    app.extensions["tandem_poll_mail"] = poll_mail_once
+    if poll_mail:
+        def poller():
+            last: dict[str, float] = {}
+            pause = threading.Event()
+            pause.wait(30)  # que arranque la bandeja antes
+            while True:
+                try:
+                    poll_mail_once(time.monotonic(), last)
+                except Exception:
+                    LOG.exception("Buzón: la lectura automática falló")
+                pause.wait(60)
+
+        threading.Thread(target=poller, name="tandem-buzon", daemon=True).start()
 
     # Lo de la cuenta que ha entrado, con los mismos nombres que usaba la bandeja de una sola cuenta.
     queue = LocalProxy(lambda: g.space.queue)
@@ -869,11 +930,9 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
     def lotes():
         current = space()
         mail_cfg = current.mail_cfg
-        state = crm.sync_state(f"imap:{mail_cfg.imap_user}:{mail_cfg.imap_folder}") if mail_cfg else ""
-        try:
-            synced_at = (json.loads(state) or {}).get("at", "") if state else ""
-        except (ValueError, AttributeError):
-            synced_at = ""
+        mailbox = sync_status(crm, mail_cfg) if mail_cfg else {"at": "", "error": "", "error_at": ""}
+        synced_at = mailbox["at"]
+        sync_error = mailbox["error"] if mailbox["error_at"] > mailbox["at"] else ""
         writer = crm.cfg.get("writer") or {}
         autopilot = settings.get("autopilot") or {}
         env = current.env
@@ -900,6 +959,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         below = int(lot.get("discover_below", DISCOVER_BELOW) or 0)
         return page("crm/lotes.html", "lotes", **analysis_queue_context(), runs=crm.runs(), events=crm.events(limit=40),
                     sync=synced_at, can_sync=bool(mail_cfg and mail_cfg.can_receive), models=models,
+                    sync_error=sync_error, sync_every=sync_minutes(crm.cfg),
                     lot=lot, zones=list(settings.get("zones") or {}), sector_list=sectors,
                     unscanned=unscanned, will_discover=not below or unscanned < below,
                     reviewer=settings.get("reviewer") or {}, here_live=bool(task_rows(here=True)))
@@ -1254,6 +1314,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             if msg["direction"] == "out" and msg["status"] in ("draft", "failed") and msg["step"]:
                 decorate(msg, thread)
         return page("crm/hilo.html", "conversaciones", thread=thread, messages=messages, **composer(thread),
+                    moved=crm.moved(thread),
                     pending=[m for m in messages if m["direction"] == "out" and m["status"] == "draft" and m["step"]],
                     can_suggest=True, threads=crm.threads(status), status=status)
 

@@ -318,14 +318,20 @@ darse de baja. Topes diarios en [config/outreach.yaml](config/outreach.yaml) (15
 contactos, 30 en total). Una baja o un rebote bloquean esa dirección para siempre. Si los
 rebotes pasan del 2 %, «Hoy» avisa en rojo.
 
-`sync` lee el buzón (solo lo que responde a tus envíos) y clasifica cada mensaje: respuesta
-(para la secuencia), baja (bloquea), rebote (bloquea y cierra) o ausencia (aplaza los
-seguimientos 7 días).
+La bandeja lee el buzón sola cada 15 minutos mientras está en marcha (`replies.sync_minutes`,
+en Ajustes › Envío; 0 = solo con «Leer respuestas» en Lotes, o con `sync`). Guarda solo lo que
+responde a tus envíos, también si llega desde otra dirección del mismo dominio del negocio (no
+Gmail y parecidos, ni boletines), y clasifica cada mensaje: respuesta (para la secuencia), baja
+(bloquea), rebote (bloquea y cierra), ausencia (aplaza los seguimientos 7 días) o cambio de
+dirección («info@ ya no se usa, escribid a...»: para los seguimientos, marca la vieja como
+obsoleta, guarda la que proponen como contacto y lo avisa en «Hoy»; escribirles lo decides tú,
+como primer contacto y con el pie legal).
 
 ### Ejecución programada (cron)
 
 En Linux o WSL. Sustituye las rutas. Lote los lunes a las 09:00, cola de análisis cada hora
-de 9 a 20 y buzón cada 15 minutos en horario laboral:
+de 9 a 20 y buzón cada 15 minutos en horario laboral (la línea del buzón sobra si la bandeja
+está siempre en marcha: ya lo lee ella):
 
 ```cron
 0 9 * * 1    cd /ruta/al/proyecto && /ruta/a/uv run --locked --env-file .env --extra render python tools/prospecting_bot.py run >> pipeline/review-lotes.log 2>&1

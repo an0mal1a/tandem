@@ -38,7 +38,7 @@
   <form method="post" action="{{ url_for('sincronizar') }}" class="launcher">
     <input type="hidden" name="token" value="{{ token }}">
     <p class="launcher-title">{{ ui.icon('refresh') }}Leer el correo</p>
-    <p class="launcher-text">{% if can_sync %}Trae respuestas, bajas y rebotes por IMAP.{% if sync %} Última lectura: <span class="num">{{ fmt(sync) }}</span>.{% endif %}{% elif owner %}Configura PROSPECTING_IMAP_* para leer las respuestas.{% else %}Configura el IMAP en <a href="{{ url_for('ajustes_seccion', section='claves') }}">Ajustes › Claves y correo</a> para leer las respuestas.{% endif %}</p>
+    <p class="launcher-text">{% if can_sync %}Trae respuestas, bajas, rebotes y cambios de dirección por IMAP. {% if sync_every %}Se lee solo cada <span class="num">{{ sync_every }}</span> min{% else %}Solo se lee con este botón{% endif %} (<a href="{{ url_for('ajustes_seccion', section='envio') }}">Ajustes › Envío</a>).{% if sync %} Última lectura: <span class="num">{{ fmt(sync) }}</span>.{% endif %}{% if sync_error %} <strong>La última lectura falló:</strong> {{ sync_error }}{% endif %}{% elif owner %}Configura PROSPECTING_IMAP_* para leer las respuestas.{% else %}Configura el IMAP en <a href="{{ url_for('ajustes_seccion', section='claves') }}">Ajustes › Claves y correo</a> para leer las respuestas.{% endif %}</p>
     <button class="btn sm" {% if not can_sync %}disabled{% endif %}>Leer respuestas</button>
   </form>
 </section>

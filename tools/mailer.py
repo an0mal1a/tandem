@@ -205,8 +205,27 @@ QUOTE_START = re.compile(r"^(?:>|El .{5,80} escribi[oó]:|On .{5,80} wrote:|-{2,
 UNSUBSCRIBE_RX = re.compile(r"^\W*(?:baja|darme de baja|dar de baja|unsubscribe|stop|remove|no me escrib\w*|"
                             r"no (?:nos|me) interesa,? (?:no|gracias).*escrib\w*|borr\w* (?:mi|nuestro) (?:email|correo))\b", re.I)
 OOO_SUBJECT = re.compile(r"fuera de la oficina|out of (?:the )?office|respuesta autom[aá]tica|automatic reply|auto(?:matic)?[- ]?reply|"
+                         r"auto[- ]?respon(?:se|der)|r[ée]ponse automatique|automatische antwort|risposta automatica|"
                          r"abwesenheit|absence|vacaciones|ausente|autoreply", re.I)
 BOUNCE_FROM = re.compile(r"mailer-daemon|postmaster|mail delivery|delivery subsystem", re.I)
+# «Esta dirección ya no se usa, escribid a...»: el buzón al que se escribió ya no lo lee nadie.
+# «Dirección» sola también es la postal: con ella no vale «ha cambiado», solo que ya no funciona.
+_MAILBOX_STRICT = (r"(?:direcci[oó]n de (?:correo|e-?mail)|e-?mail address|correo|e-?mail|mail|buz[oó]n|mailbox|inbox|"
+                   r"account)")
+_MAILBOX = r"\b(?:" + _MAILBOX_STRICT + r"|direcci[oó]n|address)\b"
+_GAP = r"(?:[^.\n]|\.(?=\w)){0,80}?"  # sin cruzar el final de la frase (los puntos de un email sí)
+MOVED_RX = re.compile(
+    _MAILBOX + _GAP + r"(?:ya no (?:est[aá]\b|se (?:usa|utiliza|revisa|atiende|consulta|lee|gestiona|encuentra)|"
+    r"es (?:v[aá]lid|operativ)|existe|funciona|opera|(?:l[oa] )?(?:usamos|utilizamos|revisamos|atendemos|leemos|"
+    r"consultamos|miramos|gestionamos)\b)|dej(?:ad[oa]|ar[aá]|a|[oó]) de (?:estar|funcionar|usar|utilizar|ser|"
+    r"operar|recibir)|desactivad|dad[oa] de baja|obsolet|inactiv|en desuso|fuera de (?:servicio|uso)|no longer|"
+    r"(?:has been|was|is) (?:deactivated|discontinued|retired|disabled)|is not (?:monitored|in use|checked))"
+    r"|\b" + _MAILBOX_STRICT + r"\b" + _GAP + r"(?:ha cambiado|has changed)"
+    r"|ya no (?:usamos|utilizamos|revisamos|atendemos|leemos|consultamos|miramos|gestionamos)\b" + _GAP + _MAILBOX
+    + r"|nueva direcci[oó]n de (?:correo|e-?mail)|\bnuevo (?:correo|e-?mail)\b|\bnew (?:e-?mail(?: address)?|mailbox)\b",
+    re.I)
+EMAIL_RX = re.compile(r"(?<![\w.+-])[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@(?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24}(?![\w-])")
+NOT_A_CONTACT = re.compile(r"^(?:no-?reply|do-?not-?reply|donotreply|mailer-daemon|postmaster|bounces?)$", re.I)
 
 
 def _text(msg: EmailMessage) -> str:
@@ -253,6 +272,10 @@ def parse(raw: bytes) -> dict:
         "date": when.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "body": visible_reply(text) or text.strip()[:20000],
         "auto_submitted": str(msg.get("Auto-Submitted", "")).lower(),
+        "auto": _automatic(msg),
+        # Boletines y listas: no son respuestas aunque vengan del dominio del negocio.
+        "bulk": bool(msg.get("List-Id") or msg.get("List-Unsubscribe")
+                     or str(msg.get("Precedence", "")).strip().lower() in ("bulk", "list", "junk")),
         "bounce": False, "bounce_recipient": "", "bounce_message_id": "",
     }
     if msg.get_content_type() == "multipart/report" or BOUNCE_FROM.search(f"{sender} {sender_name}"):
@@ -272,14 +295,47 @@ def parse(raw: bytes) -> dict:
     return parsed
 
 
+def _automatic(msg: EmailMessage) -> bool:
+    """Lo ha escrito un programa (vacaciones, «esta dirección ya no se usa»...), no una persona."""
+    submitted = str(msg.get("Auto-Submitted", "")).strip().lower()
+    return bool((submitted and submitted != "no") or msg.get("X-Autoreply") or msg.get("X-Autorespond")
+                or str(msg.get("Precedence", "")).strip().lower() == "auto_reply")
+
+
+def moved_to(text: str, exclude=()) -> list[str]:
+    """Direcciones que propone un aviso de «esta dirección ya no se usa», en el orden en que salen.
+    `exclude`: la que ya no vale, la nuestra..."""
+    skip = {e.lower() for e in exclude if e}
+    found = []
+    for match in EMAIL_RX.finditer(text or ""):
+        address = match.group(0).strip(".").lower()
+        if address not in skip and not NOT_A_CONTACT.match(address.partition("@")[0]) and address not in found:
+            found.append(address)
+    return found
+
+
+def is_automatic(parsed: dict) -> bool:
+    auto = parsed.get("auto_submitted", "")
+    return bool(parsed.get("auto") or (auto and auto != "no") or OOO_SUBJECT.search(parsed.get("subject", "")))
+
+
+def is_moved(parsed: dict) -> bool:
+    return bool(MOVED_RX.search(parsed.get("body", "")) or MOVED_RX.search(parsed.get("subject", "")))
+
+
 def classify(parsed: dict) -> str:
-    """rebote · ausencia · baja · respuesta (lo demás lo valora la persona)."""
+    """rebote · cambio · ausencia · baja · respuesta (lo demás lo valora la persona).
+
+    «cambio»: la dirección a la que se escribió ya no se usa (lo dice una respuesta automática, o una
+    persona que da otra dirección). Lo que no es eso y es automático, «ausencia»."""
     if parsed.get("bounce"):
         return "rebote"
-    auto = parsed.get("auto_submitted", "")
-    if (auto and auto != "no") or OOO_SUBJECT.search(parsed.get("subject", "")):
-        return "ausencia"
+    moved = is_moved(parsed)
+    if is_automatic(parsed):
+        return "cambio" if moved else "ausencia"
     first = next((line for line in parsed.get("body", "").splitlines() if line.strip()), "")
     if UNSUBSCRIBE_RX.match(first.strip()) or re.fullmatch(r"\W*baja\W*", parsed.get("body", "").strip(), re.I):
         return "baja"
+    if moved and moved_to(parsed.get("body", ""), [parsed.get("from_email", ""), *(parsed.get("to") or [])]):
+        return "cambio"
     return "respuesta"

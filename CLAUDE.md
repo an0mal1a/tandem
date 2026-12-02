@@ -23,7 +23,8 @@ Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/
 5. **Análisis completo** (`/analyze` en modo no interactivo) de lo aprobado, con tope diario.
    Deja `analysis.md` y la secuencia de emails como borrador.
 6. **Bandeja** (`prospecting_bot.py serve`, navegación lateral y lista con panel): Pablo revisa y pulsa
-   «Enviar» (SMTP). Envíos, respuestas (IMAP, `sync`), seguimientos, bajas y rebotes quedan
+   «Enviar» (SMTP). Envíos, respuestas (IMAP: la bandeja lee el buzón sola cada `replies.sync_minutes`, o `sync`;
+   «esta dirección ya no se usa» para la secuencia y propone la nueva), seguimientos, bajas y rebotes quedan
    registrados en `pipeline/review/queue.sqlite3` (`tools/crm.py`). Desde la ficha se puede
    preparar el primer mensaje sin análisis (`tools/first_email.py`), por email o por WhatsApp,
    con un objetivo (mejoras y boceto gratis por defecto, contacto inicial, venta directa... en

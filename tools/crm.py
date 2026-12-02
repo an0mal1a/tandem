@@ -8,7 +8,8 @@ Comparte la base de datos de la cola de prospección (pipeline/review/queue.sqli
     threads       una conversación por negocio y dirección (la secuencia y lo que venga después);
                   channel = email, whatsapp o social (WhatsApp y redes los envía Pablo desde su móvil o su
                   cuenta y los marca aquí)
-    messages      cada email, WhatsApp o mensaje por redes: borradores, enviados, recibidos, rebotes y ausencias
+    messages      cada email, WhatsApp o mensaje por redes: borradores, enviados, recibidos, rebotes, ausencias
+                  y cambios de dirección («esta dirección ya no se usa, escribid a...»)
     suppressions  bajas y rebotes: nunca se vuelve a escribir a esas direcciones (email, móvil o perfil). Una
                   baja por un canal bloquea todos los del negocio
     events        registro de todo lo que pasa (auditoría)
@@ -20,12 +21,14 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import threading
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import common
+import contacts as contacts_module
 import phones
 import sequence
 import social
@@ -92,6 +95,7 @@ STAGES = {
     "ganado": "Ganado",
     "perdido": "Perdido",
     "respondio": "Respondió",
+    "cambio_email": "Cambió de email",
     "secuencia": "En secuencia",
     "cerrado": "Secuencia terminada",
     "listo": "Borrador listo",
@@ -113,8 +117,15 @@ STAGE_ORDER = {key: i for i, key in enumerate(STAGES)}
 OUTCOMES = {
     "": "", "interesado": "Interesado", "no_ahora": "Ahora no", "no_interesa": "No le interesa",
     "ganado": "Ganado", "perdido": "Perdido", "baja": "Baja", "rebote": "Rebotado",
-    "sin_respuesta": "Sin respuesta",
+    "sin_respuesta": "Sin respuesta", "cambio": "Cambió de email",
 }
+# Cómo se supo una dirección que no salió de su web: la dio el propio negocio al contestar.
+LEARNED = {"autorespuesta": "vuestra respuesta automática", "respuesta": "vuestra respuesta"}
+# Versión de la lectura del buzón. Al subirla, la siguiente lectura vuelve a repasar todo desde el primer
+# envío (lo ya guardado no se duplica): 2 = asocia también por dominio y distingue los cambios de dirección.
+SYNC_VERSION = 2
+_SYNC_LOCKS: dict[str, threading.Lock] = {}
+_SYNC_LOCKS_GUARD = threading.Lock()
 
 
 class CRMError(RuntimeError):
@@ -156,12 +167,30 @@ def _n(count: int, one: str, many: str) -> str:
 
 def source_label(contact: dict | None) -> str:
     """Dónde se encontró la dirección, para el pie legal («Os escribo... porque aparece en {source}»)."""
+    if (contact or {}).get("how") in LEARNED:
+        return LEARNED[contact["how"]]
     where = ((contact or {}).get("source_url") or "").lower()
     for needle, label in (("google", "vuestra ficha de Google"), ("instagram", "vuestro Instagram"),
                           ("facebook", "vuestra página de Facebook"), ("linkedin", "vuestro LinkedIn")):
         if needle in where:
             return label
     return "vuestra web"
+
+
+def _domain(address: str | None) -> str:
+    return (address or "").lower().rpartition("@")[2] if "@" in (address or "") else ""
+
+
+def proposed_addresses(old: str, sender: str, body: str, ours=()) -> list[str]:
+    """Adónde dice el negocio que escribamos cuando la dirección `old` ya no se usa: las que da el aviso
+    y, si contesta una persona desde otra dirección, la suya."""
+    import mailer
+    found = mailer.moved_to(body, [old, *ours])
+    sender = (sender or "").lower()
+    if (sender and sender != (old or "").lower() and sender not in ours and sender not in found
+            and not mailer.NOT_A_CONTACT.match(sender.partition("@")[0]) and not mailer.BOUNCE_FROM.search(sender)):
+        found.append(sender)
+    return found
 
 
 def _json(raw: str | None, default=None):
@@ -279,6 +308,12 @@ class CRM:
         with closing(self.connect()) as conn:
             rows = conn.execute("SELECT * FROM contacts WHERE lead_id = ? ORDER BY status != 'ok', position", (lead_id,)).fetchall()
         return [dict(r) for r in rows]
+
+    def contact(self, lead_id: str, email: str) -> dict | None:
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT * FROM contacts WHERE lead_id = ? AND email = ?",
+                               (lead_id, (email or "").lower())).fetchone()
+        return dict(row) if row else None
 
     def best_contact(self, lead_id: str) -> dict | None:
         return next((c for c in self.contacts(lead_id) if c["status"] == "ok"), None)
@@ -854,6 +889,9 @@ class CRM:
         reply_subject = base if base.lower().startswith("re:") else f"Re: {base}"
         to = msg["to_addr"] or thread["to_addr"]
         source = thread["source_label"] or "vuestra web"
+        learned = self.contact(thread["lead_id"], to)
+        if learned and learned.get("how") in LEARNED:
+            source = source_label(learned)
         subject, html, threaded, cold = msg["subject"], "", True, False
         if msg["kind"] == "respuesta_manual":
             # Mensaje libre: con el asunto del hilo va como respuesta; con otro asunto, como email nuevo.
@@ -933,7 +971,7 @@ class CRM:
                          (now, mid, sender, out["to"], out["subject"], out["body"], out["html"] or None, message_id))
             status, outcome = thread["status"], thread["outcome"]
             if msg["kind"] == "respuesta_manual":
-                if status == "closed" and outcome in ("", "sin_respuesta"):
+                if status == "closed" and outcome in ("", "sin_respuesta", "cambio"):
                     status, outcome = "active", ""  # un mensaje nuevo reabre la conversación
                 if outcome == "no_ahora":  # el recordatorio de «ahora no» ya está atendido
                     conn.execute("UPDATE threads SET remind_at = NULL WHERE id = ?", (thread["id"],))
@@ -1002,7 +1040,7 @@ class CRM:
             sent = conn.execute("SELECT COUNT(*) FROM messages WHERE thread_id = ? AND status = 'sent'", (thread_id,)).fetchone()[0]
             received = conn.execute("SELECT COUNT(*) FROM messages WHERE thread_id = ? AND direction = 'in'", (thread_id,)).fetchone()[0]
             conn.execute("DELETE FROM messages WHERE thread_id = ?", (thread_id,))
-            conn.execute("DELETE FROM events WHERE thread_id = ? AND kind IN ('enviado', 'error_envio', 'respuesta', 'rebote', 'baja')",
+            conn.execute("DELETE FROM events WHERE thread_id = ? AND kind IN ('enviado', 'error_envio', 'respuesta', 'rebote', 'baja', 'cambio')",
                          (thread_id,))
             addresses = list(dict.fromkeys([(to_addr or "").lower(), *(self.lead_addresses(lead_id) if own_optout else [])]))
             marks = ",".join("?" * len(addresses))
@@ -1022,8 +1060,11 @@ class CRM:
     def reply_defaults(self, thread: dict) -> dict:
         """Para, asunto y firma por defecto de un mensaje libre en esa conversación."""
         last_in = next((m for m in reversed(self.messages(thread["id"])) if m["direction"] == "in" and m["from_addr"]
-                        and m["kind"] not in ("rebote", "ausencia")), None)
+                        and m["kind"] not in ("rebote", "ausencia", "cambio")), None)
         to = last_in["from_addr"] if last_in else (thread["to_addr"] or "")
+        moved = self.moved(thread)
+        if moved:  # la de siempre ya no se usa: la que dieron ellos (o nada, que la escribas tú)
+            to = moved["new"][0] if moved["new"] else ""
         base = thread["subject"] or ""
         cold = not self.has_replied(thread, to)
         return {"to": to, "subject": (base if base.lower().startswith("re:") else f"Re: {base}") if base else "",
@@ -1119,7 +1160,85 @@ class CRM:
                                       ORDER BY id DESC LIMIT 1""", (address,)).fetchone()
                 if row:
                     return row["id"]
+            # Desde otra dirección de la misma empresa (el aviso de «info@ ya no se usa» que sale de
+            # noreply@, la persona que contesta desde la suya...) y sin las cabeceras del hilo. No con
+            # Gmail, Hotmail y parecidos (ahí el dominio no dice de qué negocio es) ni con sus boletines.
+            domains = [d for d in map(_domain, addresses) if d and d not in contacts_module.FREE_DOMAINS]
+            if domains and not parsed.get("bulk"):
+                rows = conn.execute("""SELECT id, to_addr FROM threads WHERE status != 'draft' AND to_addr LIKE '%@%'
+                                       ORDER BY id DESC""").fetchall()
+                for domain in domains:
+                    for row in rows:
+                        ours = _domain(row["to_addr"])
+                        if ours and ours not in contacts_module.FREE_DOMAINS and (domain == ours or domain.endswith("." + ours)):
+                            return row["id"]
         return None
+
+    def moved(self, thread: dict) -> dict | None:
+        """Si la conversación se paró porque su dirección ya no se usa: {old, new, message_id}."""
+        if (thread or {}).get("outcome") != "cambio":
+            return None
+        notice = next((m for m in reversed(self.messages(thread["id"])) if m["direction"] == "in" and m["kind"] == "cambio"),
+                      None)
+        if not notice:
+            return None
+        old = (thread["to_addr"] or "").lower()
+        ours = [a for a in (notice["to_addr"] or "").lower().split(",") if a]
+        new = [a for a in proposed_addresses(old, notice["from_addr"] or "", notice["body"] or "", ours)
+               if not self.suppressed(a)]
+        return {"old": old, "new": new, "message_id": notice["id"]}
+
+    def _apply_moved(self, conn: sqlite3.Connection, thread: dict, sender: str, body: str, ours: list[str],
+                     when: str | None, automatic: bool) -> None:
+        """La dirección de la conversación ya no se usa: no vale como contacto, los seguimientos (que iban a
+        ella) se paran y las que proponen pasan a ser sus contactos. Escribirles lo decide Pablo."""
+        lead, old = thread["lead_id"], (thread["to_addr"] or "").lower()
+        new = proposed_addresses(old, sender, body, [a.lower() for a in ours if a])
+        if old:
+            conn.execute("UPDATE contacts SET status = 'obsoleto' WHERE lead_id = ? AND email = ?", (lead, old))
+        row = conn.execute("""SELECT MIN(position), json_extract(l.assessment, '$.website'), json_extract(l.business, '$.url')
+                              FROM leads l LEFT JOIN contacts c ON c.lead_id = l.id WHERE l.id = ?""", (lead,)).fetchone()
+        first, site = (row[0] if row and row[0] is not None else 0), (row[1] or row[2] or "") if row else ""
+        if not site and _domain(old) and _domain(old) not in contacts_module.FREE_DOMAINS:
+            site = f"https://{_domain(old)}"
+        how = "autorespuesta" if automatic else "respuesta"
+        where = (f"{'respuesta automática' if automatic else 'respuesta'} de {old or sender}"
+                 f"{' del ' + when[:10] if when else ''}")
+        for offset, address in enumerate(new):
+            conn.execute("""INSERT INTO contacts(lead_id, email, kind, source_url, how, position, status, found_at)
+                            VALUES (?, ?, ?, ?, ?, ?, 'ok', ?) ON CONFLICT(lead_id, email) DO NOTHING""",
+                         (lead, address, contacts_module.kind(address, site), where, how, first - len(new) + offset,
+                          common.now_iso()))
+        running = thread["status"] in ("active", "paused") or (thread["status"] == "closed"
+                                                                and (thread["outcome"] or "") in ("", "sin_respuesta"))
+        if running:
+            conn.execute("UPDATE messages SET status = 'skipped' WHERE thread_id = ? AND status = 'draft' AND step IS NOT NULL",
+                         (thread["id"],))
+            conn.execute("UPDATE threads SET status = 'closed', outcome = 'cambio', updated_at = ? WHERE id = ?",
+                         (common.now_iso(), thread["id"]))
+        who = "su respuesta automática" if automatic else sender
+        self.log(conn, "cambio", f"{old or 'Su dirección'} ya no se usa (lo dice {who})."
+                 + (" Seguimientos parados." if running else "")
+                 + (f" Proponen {', '.join(new)}." if new else " No dan otra dirección."), lead, thread["id"])
+
+    def reclassify_moved(self) -> int:
+        """Avisos de «esta dirección ya no se usa» guardados como ausencia (antes no se distinguían)."""
+        import mailer
+        with closing(self.connect()) as conn:
+            rows = [dict(r) for r in conn.execute("SELECT * FROM messages WHERE direction = 'in' AND kind = 'ausencia'")]
+        changed = 0
+        for row in rows:
+            if not mailer.is_moved({"subject": row["subject"] or "", "body": row["body"] or ""}):
+                continue
+            thread = self.thread(row["thread_id"])
+            if not thread:
+                continue
+            with closing(self.connect()) as conn, conn:
+                conn.execute("UPDATE messages SET kind = 'cambio', classification = 'cambio' WHERE id = ?", (row["id"],))
+                self._apply_moved(conn, thread, row["from_addr"] or "", row["body"] or "",
+                                  (row["to_addr"] or "").split(","), row["received_at"], automatic=True)
+            changed += 1
+        return changed
 
     def record_inbound(self, parsed: dict, kind: str, ours: dict[str, int] | None = None) -> int | None:
         """Guarda un mensaje recibido si pertenece a una conversación con un prospecto."""
@@ -1148,6 +1267,10 @@ class CRM:
                 conn.execute("UPDATE threads SET status = 'closed', outcome = 'rebote', updated_at = ? WHERE id = ?",
                              (common.now_iso(), thread_id))
                 self.log(conn, "rebote", f"Rebotó el envío a {target}. Dirección bloqueada.", lead, thread_id)
+            elif kind == "cambio":
+                import mailer
+                self._apply_moved(conn, thread, parsed.get("from_email") or "", parsed.get("body") or "",
+                                  parsed.get("to") or [], parsed.get("date"), automatic=mailer.is_automatic(parsed))
             elif kind == "ausencia":
                 days = int(cfg.get("out_of_office_days") or 7)
                 for row in conn.execute("SELECT id, due_at FROM messages WHERE thread_id = ? AND status = 'draft' AND due_at IS NOT NULL",
@@ -1236,6 +1359,8 @@ class CRM:
             return "ganado"
         if outcome in ("perdido", "no_interesa"):
             return "perdido"
+        if outcome == "cambio":
+            return "cambio_email"
         if status == "replied" or outcome in ("interesado", "no_ahora"):
             return "respondio"
         if status in ("active", "paused"):
@@ -1375,6 +1500,15 @@ class CRM:
             out.append({"level": "urgente" if hours >= sla else "alta", "kind": "responder",
                         "text": f"{thread['name']} respondió hace {hours} h" if hours else f"{thread['name']} acaba de responder",
                         "detail": (thread["last_body"] or "")[:160], "thread_id": thread["id"], "lead_id": thread["lead_id"]})
+        for thread in self.threads("closed"):
+            moved = self.moved(thread) if thread["outcome"] == "cambio" else None
+            if not moved:
+                continue
+            detail = (f"Proponen {', '.join(moved['new'])}. Si te encaja, escríbeles desde la conversación: cuenta como "
+                      "primer contacto a esa dirección." if moved["new"] else
+                      "No dan otra dirección: busca otra vía en su ficha (teléfono, WhatsApp o redes).")
+            out.append({"level": "alta", "kind": "cambio", "text": f"{thread['name']}: {moved['old']} ya no se usa",
+                        "detail": detail, "thread_id": thread["id"], "lead_id": thread["lead_id"]})
         due = self.followups(0)
         for item in due["vencidos"] + due["hoy"]:
             late = "vencido" if item["days"] < 0 else "toca hoy"
@@ -1445,31 +1579,56 @@ class CRM:
         return sorted(out, key=lambda s: order[s["level"]])
 
 
+def _sync_lock(key: str) -> threading.Lock:
+    with _SYNC_LOCKS_GUARD:
+        return _SYNC_LOCKS.setdefault(key, threading.Lock())
+
+
+def mail_key(cfg) -> str:
+    return f"imap:{cfg.imap_user}:{cfg.imap_folder}"
+
+
+def sync_status(crm: CRM, cfg) -> dict:
+    """Última lectura del buzón: {at, error, error_at} (vacíos si no hay)."""
+    state = _json(crm.sync_state(mail_key(cfg))) if cfg else {}
+    return {"at": state.get("at", ""), "error": state.get("error", ""), "error_at": state.get("error_at", "")}
+
+
 def sync_mail(crm: CRM, cfg) -> dict:
-    """Lee el buzón (IMAP) y guarda solo lo que pertenece a conversaciones con prospectos."""
+    """Lee el buzón (IMAP) y guarda solo lo que pertenece a conversaciones con prospectos.
+
+    Una lectura a la vez por buzón: la automática de la bandeja y el botón «Leer respuestas» pueden
+    coincidir."""
     import mailer
 
-    since = crm.first_sent_at()
-    if since is None:
-        return {"read": 0, "stored": 0, "note": "Aún no se ha enviado nada: no hay respuestas que buscar."}
-    key = f"imap:{cfg.imap_user}:{cfg.imap_folder}"
-    state = _json(crm.sync_state(key))
-    raw, validity = mailer.fetch_since(cfg, int(state.get("uid") or 0), state.get("validity", ""),
-                                       since - timedelta(days=1))
-    ours = crm.our_message_ids()
-    stored = {"respuesta": 0, "baja": 0, "rebote": 0, "ausencia": 0}
-    last_uid = int(state.get("uid") or 0) if validity == state.get("validity") else 0
-    for uid, data in raw:
-        last_uid = max(last_uid, uid)
+    key = mail_key(cfg)
+    with _sync_lock(f"{crm.queue.root}|{key}"):
+        since = crm.first_sent_at()
+        if since is None:
+            return {"read": 0, "stored": 0, "note": "Aún no se ha enviado nada: no hay respuestas que buscar."}
+        state = _json(crm.sync_state(key))
+        catch_up = int(state.get("v") or 0) < SYNC_VERSION
+        start = 0 if catch_up else int(state.get("uid") or 0)
         try:
-            parsed = mailer.parse(data)
-        except Exception:  # un mensaje mal formado no para la sincronización
-            continue
-        if parsed["from_email"] == getattr(cfg, "from_email", ""):
-            continue
-        kind = mailer.classify(parsed)
-        if crm.record_inbound(parsed, kind, ours):
-            stored[kind] += 1
-    crm.sync_state(key, json.dumps({"uid": last_uid, "validity": validity,
-                                    "at": common.now_iso()}))
+            raw, validity = mailer.fetch_since(cfg, start, state.get("validity", ""), since - timedelta(days=1))
+        except mailer.MailError as exc:
+            crm.sync_state(key, json.dumps({**state, "error": str(exc)[:300], "error_at": common.now_iso()}))
+            raise
+        ours = crm.our_message_ids()
+        stored = {"respuesta": 0, "baja": 0, "rebote": 0, "ausencia": 0, "cambio": 0}
+        last_uid = start if validity == state.get("validity") else 0
+        for uid, data in raw:
+            last_uid = max(last_uid, uid)
+            try:
+                parsed = mailer.parse(data)
+            except Exception:  # un mensaje mal formado no para la sincronización
+                continue
+            if parsed["from_email"] == getattr(cfg, "from_email", ""):
+                continue
+            kind = mailer.classify(parsed)
+            if crm.record_inbound(parsed, kind, ours):
+                stored[kind] += 1
+        if catch_up:
+            stored["cambio"] += crm.reclassify_moved()
+        crm.sync_state(key, json.dumps({"uid": last_uid, "validity": validity, "at": common.now_iso(), "v": SYNC_VERSION}))
     return {"read": len(raw), "stored": sum(stored.values()), **stored}

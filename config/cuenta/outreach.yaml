@@ -44,6 +44,7 @@ replies:
   answer_within_hours: 4
   not_now_days: 90
   out_of_office_days: 7
+  sync_minutes: 15
 
 # Modelo para «Redactar con IA» y «Sugerir respuesta», como «proveedor/modelo». Vacío = Anthropic
 # si has puesto su clave (claude-sonnet-5-5); si no, OpenAI (pon el modelo).

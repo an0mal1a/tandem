@@ -463,7 +463,7 @@ def sync_command(args, queue: ReviewQueue, settings: dict) -> int:
     result = crm_module.sync_mail(crm, cfg)
     LOG.info("Buzón: %s mensajes leídos, %s guardados en conversaciones (%s).", result.get("read", 0),
              result.get("stored", 0), ", ".join(f"{k} {v}" for k, v in result.items()
-                                                 if k in ("respuesta", "baja", "rebote", "ausencia") and v) or "nada nuevo")
+                                                 if k in ("respuesta", "baja", "rebote", "ausencia", "cambio") and v) or "nada nuevo")
     return 0
 
 
@@ -752,7 +752,7 @@ def main(argv: list[str] | None = None) -> int:
             LOG.warning("Sin TANDEM_SECRET_KEY: cada reinicio cierra todas las sesiones abiertas.")
         if os.environ.get("TANDEM_AUTH_USER"):
             LOG.warning("TANDEM_AUTH_USER y TANDEM_AUTH_PASSWORD ya no se usan: la bandeja tiene cuentas.")
-        app = create_app(queue, settings, config_path=args.config, accounts=accounts)
+        app = create_app(queue, settings, config_path=args.config, accounts=accounts, poll_mail=True)
         if app.config["SETUP_TOKEN"]:
             where = f"http://{args.host if args.host not in ('0.0.0.0', '::') else '<tu-dominio>'}:{args.port}"
             LOG.warning("Aún no hay cuenta principal. Créala (enlace de un solo uso, cambia en cada arranque): "

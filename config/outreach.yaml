@@ -78,6 +78,8 @@ replies:
   not_now_days: 90
   # Respuesta automática de ausencia: se aplazan los seguimientos N días.
   out_of_office_days: 7
+  # La bandeja lee el buzón sola cada N minutos mientras está en marcha (0 = solo con el botón).
+  sync_minutes: 15
 
 # Modelo para «Sugerir respuesta» en la bandeja, como «proveedor/modelo»:
 #   claude-cli/sonnet      Claude Code con tu sesión (sin clave)

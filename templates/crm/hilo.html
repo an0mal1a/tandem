@@ -30,6 +30,7 @@
       </div>
     </header>
     {% if (wa or dm) and thread.status != 'draft' %}<p class="fine pad">Este primer contacto fue por {{ manual_label(thread.channel, thread.to_addr) }} y la conversación sigue allí: aquí solo se apunta cómo va. Sin seguimientos automáticos.</p>
+    {% elif moved %}<p class="fine pad">Su aviso dice que {{ moved.old }} ya no se usa: los seguimientos se han parado. {% if moved.new %}Proponen {{ moved.new|join(', ') }}; el mensaje de abajo va a {{ 'esa dirección' if moved.new|length == 1 else 'la primera' }}. Escribe solo si te encaja: cuenta como primer contacto, con el pie legal.{% else %}No dan otra dirección: busca otra vía en su ficha.{% endif %}</p>
     {% elif thread.status in ['active', 'paused'] %}<p class="fine pad">{{ pending|length }} {{ 'email' if pending|length == 1 else 'emails' }} de la secuencia {{ 'pendiente' if pending|length == 1 else 'pendientes' }}. En cuanto respondan, se paran solos.</p>{% endif %}
 
     <form method="post" action="{{ url_for('estado', thread_id=thread.id) }}" class="outcomes pad">

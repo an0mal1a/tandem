@@ -482,3 +482,160 @@ def test_reset_sent_vuelve_a_borrador(tmp_path):
     with closing(crm.connect()) as conn:
         assert conn.execute("SELECT status FROM threads WHERE id = ?", (tid,)).fetchone()[0] == "draft"
         assert conn.execute("SELECT COUNT(*) FROM messages WHERE status = 'sent'").fetchone()[0] == 0
+
+
+# --- «Esta dirección ya no se usa» y lectura del buzón ----------------------------------------
+
+MOVED_BODY = "La dirección info@canxumeu.es ya no está disponible. Para cualquier solicitud escriba a reservas@canxumeu.es"
+
+
+def test_mailer_tells_a_moved_address_from_an_out_of_office():
+    moved = mailer.parse(_raw(From="info@canxumeu.es", To="hola@impablo.dev", Subject="Re: la carta",
+                              Auto_Submitted="auto-replied", body=MOVED_BODY))
+    assert mailer.classify(moved) == "cambio"
+    exchange = mailer.parse(_raw(From="info@canxumeu.es", To="hola@impablo.dev",
+                                 Subject="Respuesta automática: la carta", body=MOVED_BODY))
+    assert mailer.classify(exchange) == "cambio"
+    # Vacaciones con un contacto para urgencias: sigue siendo una ausencia.
+    away = mailer.parse(_raw(From="info@canxumeu.es", To="hola@impablo.dev", Subject="Fuera de la oficina",
+                             X_Autoreply="yes", body="Vuelvo el lunes. Para urgencias, escriba a pepe@canxumeu.es"))
+    assert away["auto"] and mailer.classify(away) == "ausencia"
+    closed = mailer.parse(_raw(From="info@canxumeu.es", To="hola@impablo.dev", Subject="Automatic reply",
+                               body="Thank you for your email, our office is closed until January."))
+    assert mailer.classify(closed) == "ausencia"
+    # Una persona que da otra dirección también; sin dirección nueva, es una respuesta normal.
+    person = mailer.parse(_raw(From="marta@canxumeu.es", To="hola@impablo.dev", Subject="Re: la carta",
+                               body="Este correo ya no lo miramos, escríbeme a pepe@canxumeu.es"))
+    assert mailer.classify(person) == "cambio"
+    vague = mailer.parse(_raw(From="info@canxumeu.es", To="hola@impablo.dev", Subject="Re: la carta",
+                              body="Este correo ya no lo miramos mucho, llámame al 600 000 000"))
+    assert mailer.classify(vague) == "respuesta"
+    assert mailer.moved_to(MOVED_BODY, ["info@canxumeu.es"]) == ["reservas@canxumeu.es"]
+
+
+def test_moved_address_stops_the_sequence_and_proposes_the_new_one(setup):
+    queue, manager, lead = setup
+    manager.sync_draft(lead, "can-xumeu")
+    thread, msg = first_message(manager, lead)
+    outbox = Outbox()
+    manager.send(msg["id"], outbox)
+    notice = {"message_id": "<auto@canxumeu.es>", "in_reply_to": "<m1@impablo.dev>", "references": [],
+              "from_email": "info@canxumeu.es", "to": ["hola@impablo.dev"], "subject": "Re: la carta en el móvil",
+              "date": "2026-12-01T10:00:00Z", "body": MOVED_BODY, "auto": True}
+    assert manager.record_inbound(notice, mailer.classify(notice)) == thread["id"]
+    thread = manager.thread(thread["id"])
+    assert (thread["status"], thread["outcome"]) == ("closed", "cambio")
+    assert all(m["status"] == "skipped" for m in manager.messages(thread["id"]) if m["step"] and m["step"] > 1)
+    contacts_by_email = {c["email"]: c for c in manager.contacts(lead)}
+    assert contacts_by_email["info@canxumeu.es"]["status"] == "obsoleto"
+    assert contacts_by_email["reservas@canxumeu.es"]["how"] == "autorespuesta"
+    assert manager.best_contact(lead)["email"] == "reservas@canxumeu.es"
+    assert manager.moved(thread)["new"] == ["reservas@canxumeu.es"]
+    assert manager.reply_defaults(thread)["to"] == "reservas@canxumeu.es"
+    assert {r["id"]: r for r in manager.lead_rows()}[lead]["stage"] == "cambio_email"
+    assert any(s["kind"] == "cambio" and "reservas@canxumeu.es" in s["detail"] for s in manager.suggestions())
+    # Escribir a la nueva es un primer contacto: lleva el pie legal y dice de dónde salió la dirección.
+    out = manager.reply(thread["id"], "Hola, os escribí a info@ por la carta en el móvil.\n\nPablo", outbox)
+    assert out["to"] == "reservas@canxumeu.es" and out["cold"]
+    assert "vuestra respuesta automática" in out["body"]
+    thread = manager.thread(thread["id"])
+    assert (thread["status"], thread["outcome"], thread["to_addr"]) == ("active", "", "reservas@canxumeu.es")
+    assert not any(s["kind"] == "cambio" for s in manager.suggestions())
+
+
+def test_reply_from_another_address_of_the_company_is_matched_by_domain(setup):
+    queue, manager, lead = setup
+    manager.sync_draft(lead, "can-xumeu")
+    thread, msg = first_message(manager, lead)
+    manager.send(msg["id"], Outbox())
+    base = {"in_reply_to": "", "references": [], "to": ["hola@impablo.dev"], "subject": "Aviso",
+            "date": "2026-12-01T10:00:00Z", "body": MOVED_BODY, "auto": True}
+    ours = manager.our_message_ids()
+    assert manager.match_thread({**base, "from_email": "noreply@mail.canxumeu.es"}, ours) == thread["id"]
+    assert manager.match_thread({**base, "from_email": "canxumeu@gmail.com"}, ours) is None
+    newsletter = mailer.parse(_raw(From="news@canxumeu.es", To="hola@impablo.dev", Subject="Menú de Navidad",
+                                   List_Unsubscribe="<mailto:baja@canxumeu.es>", body="Este año..."))
+    assert newsletter["bulk"] and manager.match_thread(newsletter, ours) is None
+    assert manager.record_inbound({**base, "message_id": "<n@x>", "from_email": "noreply@canxumeu.es"}, "cambio")
+    # noreply@ no es una dirección a la que escribir: se propone la del aviso.
+    assert manager.moved(manager.thread(thread["id"]))["new"] == ["reservas@canxumeu.es"]
+
+
+def test_sync_reads_again_once_and_fixes_old_out_of_office(setup, monkeypatch):
+    queue, manager, lead = setup
+    manager.sync_draft(lead, "can-xumeu")
+    thread, msg = first_message(manager, lead)
+    manager.send(msg["id"], Outbox())
+    # Lo que guardaba la versión anterior: el aviso como ausencia y el buzón leído hasta el UID 7.
+    away = {"message_id": "<old@canxumeu.es>", "in_reply_to": "<m1@impablo.dev>", "references": [],
+            "from_email": "info@canxumeu.es", "to": ["hola@impablo.dev"], "subject": "Respuesta automática",
+            "date": "2026-12-01T10:00:00Z", "body": MOVED_BODY}
+    manager.record_inbound(away, "ausencia")
+    cfg = mailer.MailConfig("smtp.x", 465, "hola@impablo.dev", "pw", "ssl", "Pablo <hola@impablo.dev>",
+                            "hola@impablo.dev", imap_host="imap.x", imap_user="hola@impablo.dev", imap_password="pw")
+    manager.sync_state(crm_module.mail_key(cfg), '{"uid": 7, "validity": "1"}')
+    asked = []
+    other = _raw(From="noreply@canxumeu.es", To="hola@impablo.dev", Subject="Aviso", Message_ID="<n2@canxumeu.es>",
+                 body="Gracias, lo vemos.")
+
+    def fetch(cfg_, last_uid, validity, since):
+        asked.append(last_uid)
+        return ([(3, other)] if last_uid == 0 else []), "1"
+
+    monkeypatch.setattr(mailer, "fetch_since", fetch)
+    result = crm_module.sync_mail(manager, cfg)
+    assert asked == [0]  # relee desde el principio una vez
+    assert result["cambio"] == 1 and result["respuesta"] == 1
+    kinds = [m["kind"] for m in manager.messages(thread["id"]) if m["direction"] == "in"]
+    assert sorted(kinds) == ["cambio", "respuesta"]
+    crm_module.sync_mail(manager, cfg)
+    assert asked == [0, 3]  # después, desde donde se quedó
+
+    def broken(*args):
+        raise mailer.MailError("No se pudo entrar en el buzón IMAP: credenciales")
+
+    monkeypatch.setattr(mailer, "fetch_since", broken)
+    with pytest.raises(mailer.MailError):
+        crm_module.sync_mail(manager, cfg)
+    status = crm_module.sync_status(manager, cfg)
+    assert "credenciales" in status["error"] and status["error_at"] >= status["at"]
+
+
+def test_inbox_reads_the_mailbox_on_its_own(setup, monkeypatch):
+    queue, manager, lead = setup
+    cfg = mailer.MailConfig("smtp.x", 465, "hola@impablo.dev", "pw", "ssl", "Pablo <hola@impablo.dev>",
+                            "hola@impablo.dev", imap_host="imap.x", imap_user="hola@impablo.dev", imap_password="pw")
+    app = create_app(queue, load_settings(), transport=Outbox(), mail_cfg=cfg,
+                     outreach={**OUTREACH, "replies": {**OUTREACH["replies"], "sync_minutes": 10}},
+                     spawner=lambda args: None)
+    client = signed_in(app)  # crea la cuenta principal
+    assert "Se lee solo cada <span class=\"num\">10</span> min" in client.get("/lotes").data.decode()
+    reads = []
+    monkeypatch.setattr("review_web.sync_mail", lambda crm, cfg_: reads.append(cfg_) or {"stored": 0})
+    poll, last = app.extensions["tandem_poll_mail"], {}
+    assert len(poll(1000.0, last)) == 1  # la primera vez, enseguida
+    assert poll(1000.0 + 9 * 60, last) == []  # antes de los 10 minutos, no
+    assert len(poll(1000.0 + 10 * 60, last)) == 1
+    assert reads == [cfg, cfg]
+    off = create_app(queue, load_settings(), transport=Outbox(), mail_cfg=cfg,
+                     outreach={**OUTREACH, "replies": {**OUTREACH["replies"], "sync_minutes": 0}},
+                     spawner=lambda args: None)
+    assert off.extensions["tandem_poll_mail"](1000.0, {}) == []
+
+
+def test_inbox_pages_show_the_moved_address(setup):
+    queue, manager, lead = setup
+    manager.sync_draft(lead, "can-xumeu")
+    thread, msg = first_message(manager, lead)
+    manager.send(msg["id"], Outbox())
+    manager.record_inbound({"message_id": "<auto@canxumeu.es>", "in_reply_to": "<m1@impablo.dev>", "references": [],
+                            "from_email": "info@canxumeu.es", "to": ["hola@impablo.dev"], "subject": "Re: la carta",
+                            "date": "2026-12-01T10:00:00Z", "body": MOVED_BODY, "auto": True}, "cambio")
+    app = create_app(queue, load_settings(), transport=Outbox(), outreach=OUTREACH, spawner=lambda args: None)
+    client = signed_in(app)
+    today = client.get("/").data.decode()
+    assert "info@canxumeu.es ya no se usa" in today and "Ver conversación" in today
+    page = client.get(f"/hilo/{thread['id']}").data.decode()
+    assert "Cambio de dirección" in page and "Proponen reservas@canxumeu.es" in page
+    assert 'value="reservas@canxumeu.es"' in page
+    assert "Leer el buzón solo cada" in client.get("/ajustes/envio").data.decode()

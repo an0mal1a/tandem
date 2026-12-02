@@ -189,6 +189,9 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
                default=90, unit="días"),
             _f("ooo", "outreach", ("replies", "out_of_office_days"), "Respuesta de ausencia: aplazar seguimientos",
                lo=1, hi=60, default=7, unit="días"),
+            _f("sync_every", "outreach", ("replies", "sync_minutes"), "Leer el buzón solo cada", lo=0, hi=1440,
+               default=15, unit="min", help="Mientras la bandeja esté en marcha, aunque no la tengas abierta. "
+                                            "0 = solo con «Leer respuestas» en Lotes."),
         ]),
     ],
     "firma": [
