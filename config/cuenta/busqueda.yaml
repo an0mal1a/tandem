@@ -130,6 +130,9 @@ reviewer:
 lot:
   limit: 20
   max_api_calls: 15
+  # Con estas fichas o más sin revisar, el lote no busca nuevas: revisa las que ya hay,
+  # las que más puntúan primero. 0 = busca siempre (--discover / --no-discover mandan).
+  discover_below: 100
 
 search:
   listings_per_query: 100

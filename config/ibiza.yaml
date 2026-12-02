@@ -272,8 +272,11 @@ autopilot:
 # Lote por defecto: lo que usan «Lanzar lote» en la bandeja y el cron. --limit y
 # --max-api-calls en la línea de comandos mandan sobre esto.
 lot:
-  limit: 45                # webs a revisar por lote (las fichas fuera de perfil no cuentan)
-  max_api_calls: 45        # peticiones a DataForSEO por lote
+  limit: 100               # webs a revisar por lote (las fichas fuera de perfil no cuentan)
+  max_api_calls: 250       # peticiones a DataForSEO por lote
+  # Con estas fichas o más sin revisar, el lote no busca nuevas: revisa las que ya hay,
+  # las que más puntúan primero. 0 = busca siempre (--discover / --no-discover mandan).
+  discover_below: 100
 
 search:
   listings_per_query: 100

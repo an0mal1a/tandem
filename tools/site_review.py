@@ -27,7 +27,7 @@ import screenshot
 import social
 import stack
 from discovery import Business, DataForSEO, GENERIC_BRAND_WORDS, ProviderError, is_directory, website_url, words
-from llm import LLM, LLMError, parse_spec
+from llm import LLM, LLMError, infer_provider, parse_spec
 
 ERROR_PAGE = re.compile(r"\b(?:just a moment|attention required|access denied|403 forbidden|"
                         r"404 not found|page not found|p[aá]gina no encontrada|"
@@ -249,8 +249,9 @@ class Vision:
             if not provider:
                 return None
         if model and not provider:
-            # Compatibilidad: un modelo sin proveedor es de la API cuya clave esté configurada.
-            provider = "anthropic" if os.environ.get("ANTHROPIC_API_KEY") else "openai"
+            # Un modelo sin proveedor: el de vision.model si es de su familia; si no, la API con clave o
+            # tu sesión (sin clave). Nunca exige una clave que no hay.
+            provider = infer_provider(model, default)
         try:
             return cls(LLM.build("VISION", provider, model))
         except LLMError as exc:

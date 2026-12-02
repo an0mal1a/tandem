@@ -17,7 +17,8 @@ visual de las capturas durante el escaneo).
 
 Sin variables, cada papel usa lo que diga su configuración («proveedor/modelo», p. ej.
 reviewer.model en config/ibiza.yaml). El revisor, además, reutiliza PROSPECTING_VISION_* si
-existe; si no hay nada, claude-cli.
+existe; si no hay nada, claude-cli. Un modelo de visión sin proveedor lo deduce `infer_provider`
+(gpt-* con la sesión de Codex si no hay OPENAI_API_KEY, no al revés).
 
 TANDEM_ALLOW_CLI=0 desactiva claude-cli y codex-cli en esa instalación (p. ej. un servidor donde
 no debe correr tu sesión de Claude Code o Codex): solo quedan las APIs y no hay análisis
@@ -31,6 +32,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -41,9 +43,13 @@ from pathlib import Path
 
 import httpx
 
+LOG = logging.getLogger("prospecting")
+
 PROVIDERS = ("claude-cli", "codex-cli", "anthropic", "openai")
 CLI_PROVIDERS = ("claude-cli", "codex-cli")
 KEYS = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+# La sesión que hace lo mismo que cada API sin clave (solo en la cuenta principal).
+SESSION_FOR = {"anthropic": "claude-cli", "openai": "codex-cli"}
 DEFAULT_MODELS = {"claude-cli": "haiku", "anthropic": "claude-haiku-5-5"}
 # Para redactar, sin modelo configurado, uno que escriba mejor que el de clasificar.
 WRITER_MODELS = {"anthropic": "claude-sonnet-5-5"}
@@ -78,6 +84,39 @@ def api_provider(env: Mapping[str, str] | None = None) -> str:
     """La API cuya clave hay: anthropic antes que openai. Vacío si no hay ninguna."""
     env = os.environ if env is None else env
     return next((name for name in ("anthropic", "openai") if env.get(KEYS[name], "").strip()), "")
+
+
+CLAUDE_ALIASES = ("haiku", "sonnet", "opus")  # nombres cortos de Claude Code: solo valen con claude-cli
+
+
+def infer_provider(model: str, default: str = "", env: Mapping[str, str] | None = None) -> str:
+    """Proveedor de un modelo escrito sin él (p. ej. PROSPECTING_VISION_MODEL a secas).
+
+    El nombre dice la familia (Claude o OpenAI/Codex). Dentro de ella manda el proveedor de la
+    configuración del papel (`default`, «proveedor/modelo»); si no lo hay, la API si tiene clave y,
+    si no, tu sesión (claude-cli o codex-cli) donde se permita. Así la cuenta principal nunca necesita
+    una clave de API por haber escrito solo el modelo."""
+    env = os.environ if env is None else env
+    name = (model or "").strip().lower()
+    claude = name.startswith(("claude",) + CLAUDE_ALIASES)
+    cli, api = ("claude-cli", "anthropic") if claude else ("codex-cli", "openai")
+    configured = parse_spec(default)[0]
+    allowed = cli_allowed(env)
+    if configured == api or (configured == cli and allowed):
+        return configured
+    if allowed and (name in CLAUDE_ALIASES or not env.get(KEYS[api], "").strip()):
+        return cli
+    return api
+
+
+def keyless_session(provider: str, env: Mapping[str, str] | None = None) -> str:
+    """Si `provider` es una API sin su clave y aquí se permite tu sesión, la sesión equivalente
+    (openai -> codex-cli, anthropic -> claude-cli). Vacío si no aplica. Solo para la cuenta principal:
+    las demás cuentas llevan TANDEM_ALLOW_CLI=0 y siempre necesitan su clave."""
+    env = os.environ if env is None else env
+    if provider not in KEYS or env.get(KEYS[provider], "").strip() or not cli_allowed(env):
+        return ""
+    return SESSION_FOR[provider]
 
 
 def parse_spec(spec: str) -> tuple[str, str]:
@@ -135,7 +174,7 @@ class LLM:
             provider = env.get("PROSPECTING_VISION_PROVIDER", "").strip().lower()
             model = env.get("PROSPECTING_VISION_MODEL", "").strip()
             if model and not provider:
-                provider = "anthropic" if env.get("ANTHROPIC_API_KEY") else "openai"
+                provider = infer_provider(model, env=env)
         return cls.build(role, provider, model, cli_model, env)
 
     @classmethod
@@ -156,6 +195,11 @@ class LLM:
             raise LLMError(f"{prefix}PROVIDER debe ser uno de: {', '.join(allowed_providers(env=env))}.")
         if provider in CLI_PROVIDERS and not cli_allowed(env):
             raise LLMError(CLI_OFF_MESSAGE)
+        if installation and (session := keyless_session(provider, env)):
+            # La cuenta principal no necesita claves de API: sin la clave, tu sesión de la misma familia.
+            LOG.warning("%s: %s sin %s; uso %s (tu sesión, sin clave). Quita %sPROVIDER=%s del entorno "
+                        "para no ver este aviso.", role, provider, KEYS[provider], session, prefix, provider)
+            provider = session
         fallback = (WRITER_MODELS if role == "WRITER" else {}).get(provider) or DEFAULT_MODELS.get(provider, "")
         model = model or (cli_model if provider == "claude-cli" and cli_model else fallback)
         if not model and provider != "codex-cli":

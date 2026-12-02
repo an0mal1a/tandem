@@ -12,6 +12,8 @@ inbox/*
 .ruff_cache
 .impeccable
 .swarm
-.codex
+.codex/*
+!.codex/hooks.json
+!.codex/rules
 .claude-flow
 __pycache__

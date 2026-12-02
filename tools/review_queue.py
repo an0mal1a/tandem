@@ -13,6 +13,8 @@ from common import now_iso
 from discovery import Business, words
 
 DECISIONS = {"pending", "interested", "later", "discarded"}
+# Sin lot.discover_below en la configuración: con estas fichas o más sin revisar, el lote no busca nuevas.
+DISCOVER_BELOW = 100
 
 
 class ReviewQueue:
@@ -104,6 +106,14 @@ class ReviewQueue:
                 LIMIT ?
             """, (source, refresh, retry, recheck, -1 if limit is None else limit)).fetchall()
         return [(row["id"], Business(**json.loads(row["business"]))) for row in rows]
+
+    def unscanned(self, source: str = "dataforseo") -> int:
+        """Fichas pendientes que aún no se han evaluado nunca (lo que queda por revisar)."""
+        with closing(self.connect()) as conn:
+            return conn.execute("""
+                SELECT COUNT(*) FROM leads
+                WHERE decision = 'pending' AND assessment IS NULL AND json_extract(business, '$.source') = ?
+            """, (source,)).fetchone()[0]
 
     def name_counts(self) -> Counter:
         """Cuántas fichas comparten nombre: tres o más suelen ser una cadena."""

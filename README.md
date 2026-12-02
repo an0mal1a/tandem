@@ -332,7 +332,10 @@ de 9 a 20 y buzón cada 15 minutos en horario laboral:
 ```
 
 El bot guarda por dónde va cada búsqueda, así que cada semana trae fichas nuevas, y conserva
-tus decisiones aunque vuelva a encontrar el mismo negocio. Nada de esto envía emails: solo se
+tus decisiones aunque vuelva a encontrar el mismo negocio. Mientras queden `lot.discover_below`
+fichas o más sin revisar (100 por defecto), el lote no busca nuevas: revisa las que ya hay,
+empezando por las que más puntúan sin mirar la web. `run --discover` o `--no-discover` mandan
+sobre esa regla. Nada de esto envía emails: solo se
 envían desde la bandeja, con el botón.
 
 Otros subcomandos: `review` (pasa el revisor IA a lo ya puntuado; `--lead ID` para una ficha),
@@ -365,6 +368,14 @@ conversaciones, capturas, zonas, sectores, lotes, firma, perfil, claves y correo
 - **En producción** (HTTPS detrás de Coolify o Traefik): `TANDEM_SECRET_KEY`,
   `TANDEM_SECURE_COOKIE=1`, `TANDEM_PROXY=1` y `TANDEM_TRUSTED_HOSTS`. Ver
   [.env.example](.env.example).
+- **Datos en el contenedor**: monta `/app/pipeline`, `/app/prospects` y `/app/config` (Ajustes
+  escribe ahí), y `/root/.codex` para la sesión de Codex. Sin volúmenes, cada despliegue lo borra.
+  Con `config/` montado, los cambios de `config/` del repo no llegan solos: cópialos a mano.
+  La imagen trae Codex. O entras una vez desde la terminal del contenedor con
+  `codex login --device-auth`, o pones en `/root/.codex/config.toml` un `model_provider` que
+  apunte a tu proxy (p. ej. OpenCodex, con su clave en la variable de `env_key`). Si el proxy usa
+  una CA propia, monta su `.crt` en `/usr/local/share/ca-certificates/`. No hace falta Claude Code
+  salvo que el análisis use claude-cli.
 
 ## Antes de usarlo en serio (revisa esto)
 

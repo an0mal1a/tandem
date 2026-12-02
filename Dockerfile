@@ -1,13 +1,24 @@
+# Codex CLI: la cuenta principal hace el revisor IA, la valoración visual, «Redactar con IA» y el
+# análisis completo con codex-cli, sin clave de API: o con tu sesión de ChatGPT o, con un
+# config.toml en CODEX_HOME, a través de un proxy como OpenCodex. Node solo hace falta para lanzarlo.
+FROM node:22-bookworm-slim AS codex
+RUN npm install -g @openai/codex@latest && npm cache clean --force
+
 FROM python:3.12-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
-    TANDEM_HOST=0.0.0.0
+    TANDEM_HOST=0.0.0.0 \
+    CODEX_HOME=/root/.codex
 
 # libatomic1: el Node que trae Playwright la necesita para arrancar (antes de instalar --with-deps).
 RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=codex /usr/local/bin/node /usr/local/bin/node
+COPY --from=codex /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
+    && ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
@@ -16,8 +27,14 @@ RUN uv sync --frozen --no-dev --extra render \
     && rm -rf /var/lib/apt/lists/*
 
 COPY . .
+# El hook de observación pasiva (.codex/hooks.json) busca la raíz con git rev-parse, y .git no entra
+# en la imagen: un repo vacío basta para que la encuentre.
+RUN git init -q /app
 
 EXPOSE 8765
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
     CMD curl -fs http://127.0.0.1:8765/healthz || exit 1
+# Certificados propios (p. ej. la CA local de Caddy del proxy de OpenCodex): los .crt montados en
+# /usr/local/share/ca-certificates se añaden al almacén del sistema al arrancar, y Codex se fía de él.
+ENTRYPOINT ["sh", "-c", "update-ca-certificates >/dev/null 2>&1 || true; exec \"$@\"", "--"]
 CMD ["uv", "run", "--no-dev", "python", "tools/prospecting_bot.py", "serve"]

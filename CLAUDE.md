@@ -10,7 +10,8 @@ Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/
 
 `tools/prospecting_bot.py run` (o el cron) encadena:
 
-1. **Descubre** fichas en Ibiza (DataForSEO Business Listings).
+1. **Descubre** fichas en Ibiza (DataForSEO Business Listings), solo si quedan menos de
+   `lot.discover_below` sin revisar; si no, el lote revisa las pendientes, las mejores primero.
 2. **Escanea gratis**: descarta lo que no encaja con `config/ibiza.yaml` (sectores A/B/C,
    categorías excluidas), mira si tiene web propia o solo redes, lee la portada y las páginas de
    contacto y aviso legal (emails publicados, con su fuente) y hace capturas.

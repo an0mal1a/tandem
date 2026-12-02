@@ -42,7 +42,7 @@ from discovery import (BudgetReached, CategoryCache, DataForSEO, ProviderError, 
 from crm import CRM, pause_message as crm_pause_message
 from llm import LLM, LLMError, parse_spec
 from mailer import MailConfig, MailError
-from review_queue import ReviewQueue
+from review_queue import DISCOVER_BELOW, ReviewQueue
 from site_review import SiteReviewer, Vision
 
 LOG = logging.getLogger("prospecting")
@@ -141,6 +141,7 @@ def evaluate(queue: ReviewQueue, reviewer: SiteReviewer, provider: DataForSEO | 
     counts = {"skipped": 0, "reviewed": 0, "hot": 0, "warm": 0}
     names = queue.name_counts()
     chain_min = settings.get("scoring", {}).get("chain_min_listings", 3)
+    candidates = []
     for lead_id, business in queue.unassessed(None, refresh, source):
         chain = names[words(business.name)] >= chain_min
         pre = lead_score.prescreen(business, settings, chain)
@@ -148,8 +149,15 @@ def evaluate(queue: ReviewQueue, reviewer: SiteReviewer, provider: DataForSEO | 
             queue.assess(lead_id, lead_score.skipped(pre))
             counts["skipped"] += 1
             continue
+        candidates.append((pre["score"], lead_id, business, chain))
+    # Primero lo que más puntúa sin mirar la web (sector, actividad, contacto): con una cola larga,
+    # cada lote revisa lo mejor que queda. A igual puntuación, el orden de la cola (zonas y sectores
+    # alternados).
+    candidates.sort(key=lambda item: -item[0])
+    for position, (_, lead_id, business, chain) in enumerate(candidates):
         if counts["reviewed"] >= limit:
-            continue
+            counts["left"] = len(candidates) - position
+            break
         tasks.report(f"Revisando webs · {business.name}", counts["reviewed"], limit)
         try:
             review = asdict(reviewer.review(lead_id, business, provider, settings))
@@ -168,6 +176,21 @@ def evaluate(queue: ReviewQueue, reviewer: SiteReviewer, provider: DataForSEO | 
         counts[lead["band"]] = counts.get(lead["band"], 0) + 1
         LOG.info("%s · %s · %s/100 (%s)", business.name, review["status"], lead["score"], lead["band"])
     return counts
+
+
+def should_discover(args, queue: ReviewQueue, lot: dict) -> bool:
+    """Si este lote busca fichas nuevas. --discover / --no-discover mandan; si no, solo cuando quedan
+    menos de lot.discover_below fichas sin revisar (0 = siempre). Así la cola no crece más deprisa de
+    lo que se revisa y no se gasta DataForSEO en fichas que tardarías semanas en mirar."""
+    if getattr(args, "discover", None) is not None:
+        return args.discover
+    below = int(lot.get("discover_below", DISCOVER_BELOW) or 0)
+    waiting = queue.unscanned()
+    if below and waiting >= below:
+        LOG.info("No busco fichas nuevas: quedan %s sin revisar (se busca con menos de %s, lot.discover_below). "
+                 "Este lote revisa las que más puntúan.", waiting, below)
+        return False
+    return True
 
 
 def run_lot(args, queue: ReviewQueue, settings: dict) -> int:
@@ -197,19 +220,24 @@ def run_lot(args, queue: ReviewQueue, settings: dict) -> int:
         reviewer = SiteReviewer(client, queue.assets, browser, vision)
         failures = 0
         source = "csv" if args.csv else "dataforseo"
+        discovered = False
         if args.csv:
             queue.add(list(csv_businesses(args.csv, settings)))
-        else:
+        elif discovered := should_discover(args, queue, lot):
             categories = checked_categories(queue, provider, settings)
             failures = discover(queue, provider, settings, zones, sectors, categories)
         counts = evaluate(queue, reviewer, provider, settings, source, args.limit, args.refresh, crm)
+        left = f" Quedan {counts['left']} webs por revisar." if counts.get("left") else ""
+        if not discovered and not args.csv:
+            left += " Sin buscar fichas nuevas."
         tasks.note(f"{counts['reviewed']} webs revisadas: {counts.get('hot', 0)} calientes y "
-                   f"{counts.get('warm', 0)} templadas nuevas.")
+                   f"{counts.get('warm', 0)} templadas nuevas.{left}")
         summary = queue.summary(**thresholds(settings))
         LOG.info("Lote: %s webs revisadas, %s fichas fuera de perfil, %s calientes y %s templadas nuevas. "
-                 "%s por revisar en la bandeja.", counts["reviewed"], counts["skipped"], counts.get("hot", 0),
-                 counts.get("warm", 0), summary["pending"])
-        summary_out.update(counts)
+                 "%s webs quedan por revisar y %s fichas por decidir en la bandeja.", counts["reviewed"],
+                 counts["skipped"], counts.get("hot", 0), counts.get("warm", 0), counts.get("left", 0),
+                 summary["pending"])
+        summary_out.update(counts, discovered=discovered)
         if provider:
             LOG.info("DataForSEO: %s peticiones, USD %.4f informados por la API.", provider.calls, provider.cost)
             summary_out.update(api_calls=provider.calls, api_cost_usd=round(provider.cost, 4))
@@ -219,7 +247,7 @@ def run_lot(args, queue: ReviewQueue, settings: dict) -> int:
                                  for d in ("analizar", "descartar", "dudoso", "error")}
             if results:
                 tasks.note(f"{counts['reviewed']} webs revisadas, {counts.get('hot', 0)} calientes. Revisor IA: "
-                           f"{summary_out['ai']['analizar']} a analizar, {summary_out['ai']['dudoso']} dudosas.")
+                           f"{summary_out['ai']['analizar']} a analizar, {summary_out['ai']['dudoso']} dudosas.{left}")
         resources.close()
         if not args.no_analyze:
             done = work_jobs(queue, crm, settings)
@@ -581,6 +609,11 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--zone", action="append", help="Limita el descubrimiento a una zona. Se puede repetir")
     run.add_argument("--sector", action="append", help="Limita el descubrimiento a un sector. Se puede repetir")
     run.add_argument("--refresh", action="store_true", help="Incluye fichas evaluadas que sigan pendientes")
+    finding = run.add_mutually_exclusive_group()
+    finding.add_argument("--discover", dest="discover", action="store_true", default=None,
+                         help="Busca fichas nuevas aunque queden muchas por revisar")
+    finding.add_argument("--no-discover", dest="discover", action="store_false", default=None,
+                         help="No busques fichas nuevas: revisa solo las que ya hay, las mejores primero")
     run.add_argument("--no-browser", action="store_true", help="Consulta páginas sin capturas ni valoración visual")
     run.add_argument("--no-review", action="store_true", help="No pases el revisor IA")
     run.add_argument("--no-analyze", action="store_true", help="No encoles ni lances análisis completos")

@@ -61,7 +61,7 @@ from autopilot import ANALYSIS_OFF_MESSAGE, analysis_progress
 from crm import CRM, CRMError, MANUAL, OUTCOMES, STAGES, channel_of, manual_label, pause_message, sync_mail
 from discovery import CategoryCache, load_settings, website_url
 from llm import CLI_PROVIDERS, api_provider, cli_allowed
-from review_queue import DECISIONS, ReviewQueue
+from review_queue import DECISIONS, DISCOVER_BELOW, ReviewQueue
 
 PAGE_SIZE = 100
 SHEETS = {
@@ -241,7 +241,8 @@ def angle_text(angle: str | None) -> str:
 def role_model(role: str, default: str, fallback: str = "", effort: str = "", env=None) -> dict:
     """Proveedor y modelo de un papel tal y como los resolverá la herramienta (sin claves). `env` son
     las variables de la cuenta (por defecto, las del proceso)."""
-    from llm import DEFAULT_EFFORT, DEFAULT_MODELS, PROVIDERS, WRITER_MODELS, parse_spec
+    from llm import (DEFAULT_EFFORT, DEFAULT_MODELS, PROVIDERS, WRITER_MODELS, infer_provider, keyless_session,
+                     parse_spec)
     env = os.environ if env is None else env
     prefix = f"PROSPECTING_{role}_"
     provider = env.get(prefix + "PROVIDER", "").strip().lower()
@@ -255,15 +256,17 @@ def role_model(role: str, default: str, fallback: str = "", effort: str = "", en
             model = env.get("PROSPECTING_VISION_MODEL", "").strip()
             if provider or model:
                 origin = "variables de valoración visual"
-                provider = provider or ("anthropic" if env.get("ANTHROPIC_API_KEY") else "openai")
+                provider = provider or infer_provider(model, env=env)
         if not provider and role in ("REVIEWER", "WRITER") and not cli_allowed(env):
             # Sin modelo configurado y sin CLI: la API que tenga clave.
             provider = api_provider(env)
             model = (WRITER_MODELS if role == "WRITER" else {}).get(provider) or DEFAULT_MODELS.get(provider, "")
             origin = "tu clave de API" if provider else origin
     elif not provider:
-        provider = (("anthropic" if env.get("ANTHROPIC_API_KEY") else "openai")
-                    if role == "VISION" else "claude-cli")
+        provider = infer_provider(model, default or fallback, env) if role == "VISION" else "claude-cli"
+    if env is os.environ and (session := keyless_session(provider, env)):
+        # Igual que LLM.build: la cuenta principal usa su sesión cuando falta la clave de la API.
+        provider, origin = session, f"{origin}, sin clave de {provider}: tu sesión"
     effort_var = prefix + "EFFORT"
     chosen = env.get(effort_var, "").strip().lower()
     effort_origin = effort_var
@@ -888,9 +891,13 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         if not current.owner:
             models = [m for m in models if m[0] != "Análisis completo"]
         sectors = sorted((settings.get("sectors") or {}).items(), key=lambda item: (item[1].get("tier", "C"), item[0]))
+        lot = settings.get("lot") or {}
+        unscanned = queue.unscanned()
+        below = int(lot.get("discover_below", DISCOVER_BELOW) or 0)
         return page("crm/lotes.html", "lotes", **analysis_queue_context(), runs=crm.runs(), events=crm.events(limit=40),
                     sync=synced_at, can_sync=bool(mail_cfg and mail_cfg.can_receive), models=models,
-                    lot=settings.get("lot") or {}, zones=list(settings.get("zones") or {}), sector_list=sectors,
+                    lot=lot, zones=list(settings.get("zones") or {}), sector_list=sectors,
+                    unscanned=unscanned, will_discover=not below or unscanned < below,
                     reviewer=settings.get("reviewer") or {}, here_live=bool(task_rows(here=True)))
 
     def analysis_queue_context() -> dict:
@@ -1356,6 +1363,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 args.append(flag)
         if form.get("refrescar"):
             args.append("--refresh")
+        args.append("--discover" if form.get("descubrir") else "--no-discover")
         return args
 
     @app.post("/lotes/lanzar")

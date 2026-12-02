@@ -413,10 +413,14 @@ def test_custom_lot_and_reviewer_build_safe_arguments(setup, store):
     settings = load_settings()
     zones, sectors = list(settings["zones"]), list(settings["sectors"])
     form = {"token": token, "tipo": "lote_medida", "limite": "10", "api": "8", "zona": zones[:1], "sector": sectors,
-            "capturas": "1", "revisor": "1"}
+            "capturas": "1", "revisor": "1", "descubrir": "1"}
     client.post("/lotes/lanzar", data=form)
-    assert launched[-1] == ("run", "--limit", "10", "--max-api-calls", "8", "--zone", zones[0], "--no-analyze") \
+    assert launched[-1] == ("run", "--limit", "10", "--max-api-calls", "8", "--zone", zones[0], "--no-analyze",
+                            "--discover") \
         if len(zones) > 1 else launched[-1][:5] == ("run", "--limit", "10", "--max-api-calls", "8")
+    assert launched[-1][-1] == "--discover"
+    client.post("/lotes/lanzar", data={k: v for k, v in form.items() if k != "descubrir"})
+    assert launched[-1][-1] == "--no-discover"  # sin marcar: revisa solo lo que ya hay
     count = len(launched)
     client.post("/lotes/lanzar", data={**form, "limite": "9999"})
     client.post("/lotes/lanzar", data={**form, "zona": ["; rm -rf /"]})

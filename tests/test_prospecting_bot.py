@@ -135,6 +135,44 @@ def test_visual_issue_is_eligible_even_when_stack_is_current(tmp_path):
     assert "Contraste bajo en móvil." in result.evidence
 
 
+def test_lot_reviews_the_best_listings_first(tmp_path, settings, monkeypatch):
+    import lead_score
+    import prospecting_bot
+    points = {"Baja": 40, "Alta": 75, "Fuera": 0, "Media": 60}
+    queue = ReviewQueue(tmp_path)
+    queue.add([Business(name, "Eivissa", "salud", source="dataforseo", source_id=name) for name in points])
+    monkeypatch.setattr(lead_score, "prescreen", lambda business, settings, chain=False: {
+        "skip_reason": "" if points[business.name] else "Fuera de perfil.", "score": points[business.name], "pitch": ""})
+    monkeypatch.setattr(lead_score, "score", lambda *a: {"score": 50, "band": "warm", "pitch": ""})
+    seen = []
+
+    class Reviewer:
+        browser = None
+
+        def review(self, lead_id, business, provider, settings):
+            seen.append(business.name)
+            return Review("unverified", "baja", "", [])
+
+    counts = prospecting_bot.evaluate(queue, Reviewer(), None, settings, "dataforseo", 2, False)
+    assert seen == ["Alta", "Media"]
+    assert (counts["reviewed"], counts["skipped"], counts["left"]) == (2, 1, 1)
+    assert queue.unscanned() == 1  # «Baja» espera al próximo lote
+
+
+def test_lot_skips_discovery_while_the_backlog_is_long(tmp_path):
+    import argparse
+    import prospecting_bot
+    queue = ReviewQueue(tmp_path)
+    queue.add([Business(f"Negocio {i}", "Eivissa", "salud", source="dataforseo", source_id=str(i)) for i in range(3)])
+    auto = argparse.Namespace(discover=None)
+    assert not prospecting_bot.should_discover(auto, queue, {"discover_below": 3})
+    assert prospecting_bot.should_discover(auto, queue, {"discover_below": 4})
+    assert prospecting_bot.should_discover(auto, queue, {"discover_below": 0})  # 0 = siempre
+    assert prospecting_bot.should_discover(auto, queue, {})  # 3 < 100 por defecto: sí busca
+    assert prospecting_bot.should_discover(argparse.Namespace(discover=True), queue, {"discover_below": 1})
+    assert not prospecting_bot.should_discover(argparse.Namespace(discover=False), queue, {"discover_below": 0})
+
+
 def test_csv_then_provider_update_keeps_the_manual_decision(tmp_path, settings):
     queue = ReviewQueue(tmp_path)
     manual = Business("Consulta Ázul", "Eivissa", "salud")
@@ -161,22 +199,56 @@ def test_csv_then_provider_update_keeps_the_manual_decision(tmp_path, settings):
 
 def test_vision_from_env_picks_the_provider_with_a_key(monkeypatch):
     from site_review import Vision
-    for name in ("PROSPECTING_VISION_MODEL", "PROSPECTING_VISION_PROVIDER", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
+    for name in ("PROSPECTING_VISION_MODEL", "PROSPECTING_VISION_PROVIDER", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
+                 "TANDEM_ALLOW_CLI"):
         monkeypatch.delenv(name, raising=False)
     assert Vision.from_env() is None
+    # Un modelo sin proveedor ni clave: tu sesión de Codex, no una clave que no hay.
     monkeypatch.setenv("PROSPECTING_VISION_MODEL", "modelo-con-vision")
-    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
-        Vision.from_env()
+    assert (Vision.from_env().provider, Vision.from_env().key) == ("codex-cli", "")
+    # Lo mismo con el proveedor de vision.model si es de su familia.
+    assert Vision.from_env("codex-cli/gpt-6-luna").label == "codex-cli/modelo-con-vision"
     monkeypatch.setenv("OPENAI_API_KEY", "sk-prueba")
     vision = Vision.from_env()
     assert (vision.provider, vision.key, vision.model) == ("openai", "sk-prueba", "modelo-con-vision")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant")
+    assert Vision.from_env().provider == "openai"  # un modelo que no es de Claude no va a Anthropic
+    monkeypatch.setenv("PROSPECTING_VISION_MODEL", "claude-haiku-5-5")
     assert Vision.from_env().provider == "anthropic"
     monkeypatch.setenv("PROSPECTING_VISION_PROVIDER", "OpenAI")
     assert Vision.from_env().provider == "openai"
     monkeypatch.setenv("PROSPECTING_VISION_PROVIDER", "gemini")
     with pytest.raises(ValueError):
         Vision.from_env()
+    # Sin CLI (como las demás cuentas), un modelo sin proveedor ni clave sí pide la clave.
+    monkeypatch.delenv("PROSPECTING_VISION_PROVIDER")
+    monkeypatch.delenv("OPENAI_API_KEY")
+    monkeypatch.setenv("PROSPECTING_VISION_MODEL", "modelo-con-vision")
+    monkeypatch.setenv("TANDEM_ALLOW_CLI", "0")
+    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+        Vision.from_env()
+
+
+def test_main_account_never_needs_an_api_key(monkeypatch, caplog):
+    """PROSPECTING_<PAPEL>_PROVIDER=openai sin OPENAI_API_KEY: la cuenta principal usa su sesión."""
+    from llm import LLMError
+    from review_web import role_model
+    for name in ("PROSPECTING_VISION_MODEL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "TANDEM_ALLOW_CLI"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PROSPECTING_VISION_PROVIDER", "openai")
+    monkeypatch.setenv("PROSPECTING_VISION_MODEL", "gpt-6-luna")
+    vision = site_review.Vision.from_env("codex-cli/gpt-6-luna")
+    assert (vision.label, vision.key) == ("codex-cli/gpt-6-luna", "")
+    assert "PROSPECTING_VISION_PROVIDER=openai" in caplog.text
+    import os
+    shown = role_model("VISION", "codex-cli/gpt-6-luna", env=os.environ)
+    assert shown["provider"] == "codex-cli" and "tu sesión" in shown["origin"]
+    assert LLM.build("REVIEWER", "anthropic", "claude-haiku-5-5").provider == "claude-cli"
+    # Las demás cuentas (su propio entorno, sin CLI) siguen necesitando su clave.
+    with pytest.raises(LLMError, match="OPENAI_API_KEY"):
+        LLM.build("REVIEWER", "openai", "gpt-6-luna", env={"TANDEM_ALLOW_CLI": "0"})
+    assert role_model("VISION", "", env={"TANDEM_ALLOW_CLI": "0", "PROSPECTING_VISION_PROVIDER": "openai",
+                                         "PROSPECTING_VISION_MODEL": "x"})["provider"] == "openai"
 
 
 def test_openai_vision_sends_both_captures_and_reads_the_json(tmp_path, monkeypatch):

@@ -13,8 +13,13 @@
 <section class="launchers" aria-label="Lanzar procesos">
   <form method="post" action="{{ url_for('lanzar') }}" class="launcher">
     <input type="hidden" name="token" value="{{ token }}">
+    {% if will_discover %}
     <p class="launcher-title">{{ ui.icon('search') }}Buscar negocios nuevos</p>
-    <p class="launcher-text">Descubre fichas, escanea sus webs y puntúa: hasta <span class="num">{{ lot.limit or 45 }}</span> webs y <span class="num">{{ lot.max_api_calls or 45 }}</span> peticiones a DataForSEO. <a href="{{ url_for('ajustes_seccion', section='lotes') }}">Cambiar</a></p>
+    <p class="launcher-text">Descubre fichas, escanea sus webs y puntúa: hasta <span class="num">{{ lot.limit or 45 }}</span> webs y <span class="num">{{ lot.max_api_calls or 45 }}</span> peticiones a DataForSEO.{% if unscanned %} Quedan <span class="num">{{ unscanned }}</span> por revisar.{% endif %} <a href="{{ url_for('ajustes_seccion', section='lotes') }}">Cambiar</a></p>
+    {% else %}
+    <p class="launcher-title">{{ ui.icon('search') }}Revisar las descubiertas</p>
+    <p class="launcher-text">Quedan <span class="num">{{ unscanned }}</span> fichas sin revisar, así que no busca nuevas: escanea las <span class="num">{{ lot.limit or 45 }}</span> que más puntúan y las puntúa. <a href="{{ url_for('ajustes_seccion', section='lotes') }}">Cambiar</a></p>
+    {% endif %}
     <button class="btn primary sm" name="tipo" value="lote">Lanzar lote</button>
   </form>
   <form method="post" action="{{ url_for('lanzar') }}" class="launcher">
@@ -61,6 +66,7 @@
       </fieldset>
       <fieldset class="choice-set">
         <legend>Pasos</legend>
+        <label class="choice"><input type="checkbox" name="descubrir" value="1" {% if will_discover %}checked{% endif %}>Buscar fichas nuevas{% if unscanned %} <span class="fine">(quedan {{ unscanned }} sin revisar)</span>{% endif %}</label>
         <label class="choice"><input type="checkbox" name="capturas" value="1" checked>Capturas y valoración visual</label>
         <label class="choice"><input type="checkbox" name="revisor" value="1" checked>Revisor IA</label>
         {% if owner %}<label class="choice"><input type="checkbox" name="analisis" value="1" checked>Análisis completo de lo aprobado</label>{% endif %}

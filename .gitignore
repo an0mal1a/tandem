@@ -25,4 +25,7 @@ __pycache__/
 
 # Estado local de herramientas
 .swarm/
-.codex/
+# De .codex/ solo se sube la política de observación pasiva: el análisis con Codex no arranca sin ella.
+.codex/*
+!.codex/hooks.json
+!.codex/rules/

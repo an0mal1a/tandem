@@ -94,6 +94,10 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
                help="Las fichas que no encajan con los sectores se descartan sin descargar nada y no cuentan."),
             _f("lot_api", "ibiza", ("lot", "max_api_calls"), "Peticiones a DataForSEO por lote", lo=1, hi=500, default=45,
                help="Tope de gasto. Cada búsqueda de un sector en una zona es una petición."),
+            _f("lot_discover", "ibiza", ("lot", "discover_below"), "Buscar fichas nuevas solo si quedan menos de",
+               lo=0, hi=100000, default=100, unit="por revisar",
+               help="Con más fichas sin revisar, el lote no busca nuevas: revisa las que ya tienes, las que más "
+                    "puntúan primero. 0 = busca siempre."),
             _f("listings", "ibiza", ("search", "listings_per_query"), "Fichas por búsqueda", lo=10, hi=1000, default=100,
                help="Cuántas fichas pide cada petición. Más fichas, mismo número de peticiones."),
             _f("region", "ibiza", ("search", "region"), "Región o ciudad", "text", empty=True,
