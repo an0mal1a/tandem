@@ -116,7 +116,8 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
             _f("rev_auto", "ibiza", ("reviewer", "auto_analyze"), "Encolar el análisis completo de lo que aprueba", "bool",
                default=True, owner_only=True),
             _f("rev_daily", "ibiza", ("reviewer", "max_auto_analyses_per_day"), "Análisis automáticos al día", lo=0, hi=50,
-               default=4, help="Los que pides tú con «Analizar a fondo» no cuentan.", owner_only=True),
+               default=4, help="Lo aprobado que no cabe entra al día siguiente, solo. Los que pides tú con "
+                               "«Analizar a fondo» no cuentan.", owner_only=True),
         ]),
         ("Análisis completo", "/analyze en modo no interactivo. Nunca envía nada: deja la secuencia como borrador.", [
             _f("an_model", "ibiza", ("autopilot", "model"), "Modelo", "model", empty=True, providers=CLI_PROVIDERS,

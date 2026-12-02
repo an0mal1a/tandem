@@ -349,6 +349,21 @@ class CRM:
             self.log(conn, "cola", f"Análisis completo en cola ({origin}).", lead_id)
         return True
 
+    def approved_waiting(self, limit: int) -> list[str]:
+        """Lo que el revisor IA mandó analizar y nunca entró en la cola (p. ej. por el tope diario): sin
+        trabajo de análisis, sin análisis hecho y sin descartar ni aplazar. Confianza alta primero."""
+        if limit <= 0:
+            return []
+        with closing(self.connect()) as conn:
+            rows = conn.execute("""
+                SELECT r.lead_id FROM ai_reviews r JOIN leads l ON l.id = r.lead_id
+                WHERE r.decision = 'analizar' AND l.decision IN ('pending', 'interested')
+                  AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.lead_id = r.lead_id AND j.kind = 'analyze')
+                  AND NOT EXISTS (SELECT 1 FROM analyses a WHERE a.lead_id = r.lead_id)
+                ORDER BY json_extract(r.result, '$.confidence') != 'alta', l.priority DESC, r.reviewed_at
+                LIMIT ?""", (limit,)).fetchall()
+        return [row["lead_id"] for row in rows]
+
     def auto_jobs_today(self) -> int:
         start = datetime.combine(self.today(), datetime.min.time(), self.tz).astimezone(timezone.utc)
         with closing(self.connect()) as conn:

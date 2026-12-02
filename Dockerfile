@@ -1,8 +1,10 @@
 # Codex CLI: la cuenta principal hace el revisor IA, la valoración visual, «Redactar con IA» y el
 # análisis completo con codex-cli, sin clave de API: o con tu sesión de ChatGPT o, con un
 # config.toml en CODEX_HOME, a través de un proxy como OpenCodex. Node solo hace falta para lanzarlo.
+# Versión fija: para actualizar Codex, cambia CODEX_VERSION y solo se rehacen sus capas.
 FROM node:22-bookworm-slim AS codex
-RUN npm install -g @openai/codex@latest && npm cache clean --force
+ARG CODEX_VERSION=0.172.0
+RUN --mount=type=cache,target=/root/.npm npm install -g @openai/codex@${CODEX_VERSION}
 
 FROM python:3.12-slim-bookworm
 
@@ -15,17 +17,22 @@ ENV PYTHONUNBUFFERED=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy \
 # libatomic1: el Node que trae Playwright la necesita para arrancar (antes de instalar --with-deps).
 RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates libatomic1 \
     && rm -rf /var/lib/apt/lists/*
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+# uv con versión fija: con «latest», cada versión nueva de uv rehacía Chromium y todo lo de debajo.
+COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /usr/local/bin/uv
+
+# Lo pesado (paquetes y Chromium, ~1,5 GB) solo se rehace si cambian pyproject.toml o uv.lock, y aun
+# así los paquetes salen de la caché de uv.
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --extra render \
+    && uv run --no-dev playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
+
+# Codex después de lo pesado: actualizarlo no obliga a volver a bajar Chromium.
 COPY --from=codex /usr/local/bin/node /usr/local/bin/node
 COPY --from=codex /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
     && ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
-
-WORKDIR /app
-COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --extra render \
-    && uv run --no-dev playwright install --with-deps chromium \
-    && rm -rf /var/lib/apt/lists/*
 
 COPY . .
 # El hook de observación pasiva (.codex/hooks.json) busca la raíz con git rev-parse, y .git no entra

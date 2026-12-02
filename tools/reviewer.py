@@ -237,7 +237,15 @@ def run(queue, crm: CRM, settings: dict, llm: LLM | None = None, ids: list[str] 
     minimum = int(options.get("min_score", 85) if min_score is None else min_score)
     limit = int(limit or options.get("max_per_lot") or 40)
     pending = crm.for_review(minimum, limit, ids)
+    auto = options.get("auto_analyze", True) if enqueue is None else enqueue
+    if auto and save and not cli_allowed():
+        if pending:
+            LOG.info("Sin análisis completo en esta instalación (TANDEM_ALLOW_CLI=0): lo aprobado queda como "
+                     "«Aprobado por IA».")
+        auto = False
     if not pending:
+        if auto and save:
+            enqueue_approved(crm, settings)  # lo aprobado otros días que aún no cabía
         return []
     LOG.info("Revisor IA (%s): %s fichas.", llm.label, len(pending))
     results = []
@@ -258,16 +266,21 @@ def run(queue, crm: CRM, settings: dict, llm: LLM | None = None, ids: list[str] 
             if result["decision"] != "error":
                 LOG.info("%s · %s (%s) · %s", result.get("name"), result["decision"], result.get("confidence"),
                          result.get("summary", "")[:140])
-    auto = options.get("auto_analyze", True) if enqueue is None else enqueue
-    if auto and save and not cli_allowed():
-        LOG.info("Sin análisis completo en esta instalación (TANDEM_ALLOW_CLI=0): lo aprobado queda como «Aprobado por IA».")
-        auto = False
     if auto and save:
-        room = int(options.get("max_auto_analyses_per_day") or 4) - crm.auto_jobs_today()
-        for result in sorted((r for r in results if r["decision"] == "analizar"), key=lambda r: r.get("confidence") != "alta"):
-            if room <= 0:
-                LOG.info("Tope diario de análisis automáticos alcanzado: el resto queda como «Aprobado por IA».")
-                break
-            if crm.enqueue(result["lead_id"], "revisor"):
-                room -= 1
+        enqueue_approved(crm, settings)
     return results
+
+
+def enqueue_approved(crm: CRM, settings: dict) -> int:
+    """Encola lo aprobado por IA que aún no tiene análisis, hasta el tope diario de análisis automáticos
+    (reviewer.max_auto_analyses_per_day). Lo que hoy no cabe entra otro día sin pulsar nada."""
+    options = settings.get("reviewer") or {}
+    cap = options.get("max_auto_analyses_per_day")
+    room = (4 if cap is None or cap == "" else int(cap)) - crm.auto_jobs_today()
+    waiting = crm.approved_waiting(max(room, 0) + 1)  # uno de más: para saber si queda algo fuera
+    added = sum(1 for lead_id in waiting[:max(room, 0)] if crm.enqueue(lead_id, "revisor"))
+    if added:
+        LOG.info("Análisis completo en cola para %s fichas aprobadas por IA.", added)
+    if len(waiting) > added:
+        LOG.info("Tope diario de análisis automáticos alcanzado: lo aprobado que falta entra mañana.")
+    return added

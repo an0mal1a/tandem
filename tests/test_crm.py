@@ -358,6 +358,21 @@ def test_reviewer_saves_decision_and_enqueues_analysis(setup):
     assert reviewer.run(queue, manager, settings, llm) == []  # ya revisado
 
 
+def test_approved_over_the_daily_cap_enters_another_day(setup):
+    queue, manager, lead = setup
+    queue.forget_analysis(lead)
+    settings = load_settings()
+    settings["reviewer"] = {"min_score": 85, "max_per_lot": 10, "workers": 1, "auto_analyze": True,
+                            "max_auto_analyses_per_day": 0}
+    assert [r["decision"] for r in reviewer.run(queue, manager, settings, FakeLLM("analizar"))] == ["analizar"]
+    assert manager.next_job() is None  # tope 0: se queda como «Aprobado por IA»
+    assert manager.approved_waiting(5) == [lead]
+    settings["reviewer"]["max_auto_analyses_per_day"] = 1  # «otro día»: hay sitio
+    assert reviewer.run(queue, manager, settings, FakeLLM("analizar")) == []  # nada nuevo que revisar...
+    assert manager.next_job()["lead_id"] == lead  # ...pero lo aprobado entra en la cola sin pulsar nada
+    assert manager.approved_waiting(5) == []
+
+
 def test_without_cli_nothing_is_queued_for_analysis(setup, monkeypatch):
     queue, manager, lead = setup
     queue.forget_analysis(lead)

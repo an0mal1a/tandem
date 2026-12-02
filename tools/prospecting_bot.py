@@ -40,7 +40,7 @@ import tasks
 from discovery import (BudgetReached, CategoryCache, DataForSEO, ProviderError, csv_businesses, load_settings,
                        unknown_categories, words)
 from crm import CRM, pause_message as crm_pause_message
-from llm import LLM, LLMError, parse_spec
+from llm import LLM, LLMError, cli_allowed, parse_spec
 from mailer import MailConfig, MailError
 from review_queue import DISCOVER_BELOW, ReviewQueue
 from site_review import SiteReviewer, Vision
@@ -305,6 +305,8 @@ def worker_command(args, queue: ReviewQueue, settings: dict) -> int:
     crm = CRM(queue, settings=settings)
     try:
         with worker_lock(queue.root, timeout=5 if getattr(args, "wait", False) else 0):
+            if (settings.get("reviewer") or {}).get("auto_analyze", True) and cli_allowed():
+                ai_reviewer.enqueue_approved(crm, settings)  # lo aprobado que ayer no cabía en el tope
             results = work_jobs(queue, crm, settings, args.max)
     except RuntimeError as exc:
         LOG.info("%s Los trabajos en cola los recogerá ese proceso.", exc)
