@@ -34,6 +34,12 @@ COPY --from=codex /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
     && ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
 
+# El sandbox de Codex (bubblewrap) no puede crear espacios de nombres en un contenedor normal, y abrírselos
+# debilitaría el contenedor entero. Codex corre sin sandbox propio: el contenedor hace de sandbox, el hook
+# y las reglas siguen bloqueando lo activo, y si un análisis toca esos archivos se restauran al terminar.
+# (Aquí y no arriba: cambiar un ENV de arriba obliga a rehacer todas las capas pesadas.)
+ENV TANDEM_CODEX_SANDBOX=container
+
 COPY . .
 # El hook de observación pasiva (.codex/hooks.json) busca la raíz con git rev-parse, y .git no entra
 # en la imagen: un repo vacío basta para que la encuentre. prospects/ y pipeline/ son volúmenes (otro

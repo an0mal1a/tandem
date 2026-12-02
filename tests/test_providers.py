@@ -171,6 +171,26 @@ def test_codex_analysis_is_sandboxed_to_prospects(tmp_path, monkeypatch):
     assert "fase 2" in text and root.as_posix() in text
 
 
+def test_codex_in_a_container_runs_without_its_sandbox_and_guards_the_policy(tmp_path, monkeypatch):
+    monkeypatch.setattr(autopilot.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setenv("TANDEM_CODEX_SANDBOX", "container")
+    cmd = autopilot.codex_command("", "", tmp_path / "last.md")
+    assert cmd[cmd.index("--sandbox") + 1] == "danger-full-access"
+    assert "--add-dir" not in cmd and "--dangerously-bypass-hook-trust" in cmd
+    monkeypatch.delenv("TANDEM_CODEX_SANDBOX")
+    assert autopilot.codex_sandbox() == "workspace-write"
+    # Si el análisis toca la política, se deja como estaba y se dice qué cambió.
+    hook, extra = tmp_path / "hook.py", tmp_path / "nuevo.rules"
+    hook.write_text("bloquea", encoding="utf-8")
+    monkeypatch.setattr(autopilot, "POLICY_FILES", (hook, extra))
+    snapshot = autopilot.policy_snapshot()
+    assert autopilot.restore_policy(snapshot) == []
+    hook.write_text("deja pasar", encoding="utf-8")
+    extra.write_text("x", encoding="utf-8")
+    assert len(autopilot.restore_policy(snapshot)) == 2
+    assert hook.read_text(encoding="utf-8") == "bloquea" and not extra.exists()
+
+
 def test_codex_analysis_refuses_unexpected_project_hooks(tmp_path, monkeypatch):
     monkeypatch.setattr(autopilot.shutil, "which", lambda name: f"/bin/{name}")
     hooks = tmp_path / "hooks.json"

@@ -56,6 +56,9 @@ STRIPPED_ENV = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DATAFORSEO_USERNAME", "D
 CODEX_HOOK = 'python3 "$(git rev-parse --show-toplevel)/.claude/hooks/block_active_scanning.py"'
 CODEX_RULES = common.ROOT / ".codex" / "rules" / "passive.rules"
 CODEX_HOOKS = common.ROOT / ".codex" / "hooks.json"
+# Lo que bloquea las herramientas activas. Sin sandbox de Codex (en el contenedor), si un análisis
+# los toca se restauran al terminar y el análisis cuenta como fallido.
+POLICY_FILES = (CODEX_RULES, CODEX_HOOKS, common.ROOT / ".claude" / "hooks" / "block_active_scanning.py")
 ANALYSIS_OFF_MESSAGE = ("El análisis completo necesita claude-cli o codex-cli, desactivados en esta "
                         "instalación (TANDEM_ALLOW_CLI=0). Hazlo desde una instalación que los permita.")
 
@@ -208,6 +211,34 @@ def vet_codex_policy() -> None:
                            "admite el hook de observación pasiva del repo. Revísalo antes de seguir.")
 
 
+def codex_sandbox() -> str:
+    """El sandbox de Codex (bubblewrap) necesita crear espacios de nombres, y un contenedor Docker normal
+    no lo permite. Con TANDEM_CODEX_SANDBOX=container (lo pone el Dockerfile) Codex corre sin sandbox
+    propio: el contenedor hace de sandbox, el hook y las reglas siguen bloqueando lo activo y los archivos
+    de esa política se restauran si el análisis los toca (restore_policy)."""
+    return "danger-full-access" if os.environ.get("TANDEM_CODEX_SANDBOX", "").strip() == "container" \
+        else "workspace-write"
+
+
+def policy_snapshot() -> dict[Path, bytes | None]:
+    return {path: path.read_bytes() if path.is_file() else None for path in POLICY_FILES}
+
+
+def restore_policy(snapshot: dict[Path, bytes | None]) -> list[str]:
+    """Deja los archivos de la política como estaban antes del análisis y dice cuáles cambiaron."""
+    changed = []
+    for path, data in snapshot.items():
+        if (path.read_bytes() if path.is_file() else None) == data:
+            continue
+        changed.append(_shown(path))
+        if data is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+    return changed
+
+
 def codex_command(model: str, effort: str, last_message: Path) -> list[str]:
     binary = shutil.which("codex")
     if not binary:
@@ -215,12 +246,14 @@ def codex_command(model: str, effort: str, last_message: Path) -> list[str]:
     vet_codex_policy()
     root = common.ROOT
     (root / "prospects").mkdir(exist_ok=True)
-    cmd = [binary, "exec", "-C", str(root / "prospects"), "--sandbox", "workspace-write",
-           "-c", "sandbox_workspace_write.network_access=true", "--add-dir", str(root / "pipeline")]
-    uv_cache = Path(os.environ.get("UV_CACHE_DIR") or Path.home() / ".cache" / "uv")
-    for extra in (root / ".venv", uv_cache):
-        if extra.is_dir():
-            cmd += ["--add-dir", str(extra)]
+    sandbox = codex_sandbox()
+    cmd = [binary, "exec", "-C", str(root / "prospects"), "--sandbox", sandbox]
+    if sandbox == "workspace-write":
+        cmd += ["-c", "sandbox_workspace_write.network_access=true", "--add-dir", str(root / "pipeline")]
+        uv_cache = Path(os.environ.get("UV_CACHE_DIR") or Path.home() / ".cache" / "uv")
+        for extra in (root / ".venv", uv_cache):
+            if extra.is_dir():
+                cmd += ["--add-dir", str(extra)]
     # El hook del repo es de proyecto y Codex pide confianza para ejecutarlo: se concede solo a esta
     # ejecución después de comprobar (vet_codex_policy) que es el único hook del proyecto.
     cmd += ["--ephemeral", "--dangerously-bypass-hook-trust", "--color", "never", "--json", "-o", str(last_message)]
@@ -385,6 +418,8 @@ def analyze_one(queue, lead_id: str, business: Business, review: dict, settings:
     env = {key: value for key, value in os.environ.items() if key not in STRIPPED_ENV}
     timeout = int((settings.get("autopilot") or {}).get("timeout_minutes") or 30) * 60
     LOG.info("Análisis completo de %s (%s) con %s...", business.name, slug, provider)
+    guarded = provider == "codex-cli" and codex_sandbox() != "workspace-write"
+    snapshot = policy_snapshot() if guarded else {}
     try:
         if provider == "codex-cli":
             last_message.unlink(missing_ok=True)
@@ -411,6 +446,11 @@ def analyze_one(queue, lead_id: str, business: Business, review: dict, settings:
         output = {"is_error": True, "result": f"El análisis superó {timeout // 60} minutos."}
     except OSError as exc:
         output = {"is_error": True, "result": str(exc)}
+    if changed := restore_policy(snapshot):
+        LOG.warning("%s: el análisis cambió %s; restaurado. Revisa %s.", slug, ", ".join(changed),
+                    _shown(logs / f"{lead_id}.log"))
+        output = {"is_error": True, "result": f"El análisis cambió la política de observación pasiva "
+                                              f"({', '.join(changed)}). Se ha restaurado y el análisis no cuenta."}
     status, result = collect(slug, output)
     queue.finish_analysis(lead_id, status, result)
     LOG.info("%s · análisis %s · potencial %s · web %s", business.name,

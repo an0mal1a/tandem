@@ -375,7 +375,10 @@ conversaciones, capturas, zonas, sectores, lotes, firma, perfil, claves y correo
   `codex login --device-auth`, o pones en `/root/.codex/config.toml` un `model_provider` que
   apunte a tu proxy (p. ej. OpenCodex, con su clave en la variable de `env_key`). Si el proxy usa
   una CA propia, monta su `.crt` en `/usr/local/share/ca-certificates/`. No hace falta Claude Code
-  salvo que el análisis use claude-cli.
+  salvo que el análisis use claude-cli. En el contenedor, Codex corre sin su sandbox
+  (`TANDEM_CODEX_SANDBOX=container`): bubblewrap no puede crear espacios de nombres ahí y abrírselos
+  debilitaría el contenedor. El hook y las reglas siguen bloqueando lo activo, y si un análisis toca
+  esos archivos se restauran y el análisis no cuenta.
 
 ## Antes de usarlo en serio (revisa esto)
 
