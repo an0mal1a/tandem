@@ -9,7 +9,7 @@ Secciones (barra lateral):
     Conversaciones  hilos con respuesta o en marcha
     Enviados        registro de todo lo enviado
     Lotes           cola de análisis, lotes del bot (también a medida) y sincronización del correo
-    Ajustes         lotes, zonas, sectores, envío y firma (escribe en config/*.yaml)
+    Ajustes         lotes, zonas, sectores, envío, mensajes y firma (escribe en config/*.yaml)
 
 En la ficha se puede preparar el primer email sin análisis completo (a mano o con IA) y, si ya
 hay conversación, escribir un mensaje libre con su asunto y su firma.
@@ -1494,6 +1494,9 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             context["zones"] = store.zones()
         if section == "sectores":
             context["sec"] = store.sectors()
+        if section == "mensajes":
+            context["msg"] = store.messages()
+            context["max_goal"] = settings_store.MAX_GOAL
         if section == "perfil":
             context["profile_text"] = form.get("perfil", "") if form else store.read_profile()
             context["max_profile"] = settings_store.MAX_PROFILE

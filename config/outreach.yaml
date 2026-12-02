@@ -89,20 +89,31 @@ writer:
   cli_model: sonnet
   # Objetivo por defecto del primer contacto (una clave de «objectives»). En la ficha se puede
   # elegir otro para cada mensaje.
-  objective: contacto
+  objective: boceto
   # Orden de preferencia de canal para el primer contacto: se propone el primero para el que el
   # negocio publica una dirección (email; móvil en su ficha; Instagram o Facebook enlazado).
   # Si prefieres redes antes que WhatsApp para escribir a desconocidos, pon: [email, social, whatsapp].
   channels: [email, whatsapp, social]
 
 # Objetivos del primer contacto: qué busca quien redacta (la IA de la ficha y el agente
-# outreach-writer). Añade los tuyos con otra clave. Campos:
+# outreach-writer). Se editan en la bandeja (Ajustes › Mensajes) o aquí, con otra clave. Campos:
 #   label  nombre en la bandeja
 #   goal   qué buscas, en una o dos frases: lo lee quien redacta
 #   intro  true = puede presentarse al empezar («Soy Pablo, hago webs...»)
 #   words  longitudes propias (first, followup, whatsapp, social) en lugar de las de «words»
 # Las reglas de no ofender, sin seguridad ni cifras, valen para todos (las comprueba el lint).
 objectives:
+  boceto:
+    label: Mejoras y boceto gratis
+    goal: >-
+      Ir al grano. Cuenta lo que se puede mejorar de su web o su ficha (hasta 3 hechos probados,
+      encadenados y contados como lo ve su cliente) y ofrece prepararles un boceto gratis y sin
+      compromiso de cómo quedaría, que responda a eso mismo. Nada de «he apuntado unas cosas» ni de
+      mandar notas o listas: lo que ofreces es el boceto. Sin precios ni presupuestos.
+    words:
+      first: [40, 110]
+      whatsapp: [20, 60]
+      social: [20, 55]
   contacto:
     label: Contacto inicial
     goal: >-

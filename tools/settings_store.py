@@ -1,4 +1,4 @@
-"""Ajustes que se cambian desde la bandeja (Ajustes): lotes, zonas, sectores, envío y firma.
+"""Ajustes que se cambian desde la bandeja (Ajustes): lotes, zonas, sectores, envío, mensajes y firma.
 
 Escribe directamente en config/ibiza.yaml y config/outreach.yaml, así que el bot, el cron y la
 bandeja leen siempre lo mismo. Usa ruamel.yaml en modo ida y vuelta para conservar los
@@ -12,14 +12,15 @@ import io
 import os
 import re
 import tempfile
+import unicodedata
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import yaml
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
-from ruamel.yaml.scalarstring import (DoubleQuotedScalarString, LiteralScalarString, ScalarString,
-                                      SingleQuotedScalarString)
+from ruamel.yaml.scalarstring import (DoubleQuotedScalarString, FoldedScalarString, LiteralScalarString,
+                                      ScalarString, SingleQuotedScalarString)
 
 import common
 import sequence
@@ -37,6 +38,9 @@ ZONE_NAME = re.compile(r"[\wÁÉÍÓÚÜÑáéíóúüñ .'-]{2,40}\Z")
 COORDS = re.compile(r"(-?\d{1,2}(?:\.\d+)?),\s*(-?\d{1,3}(?:\.\d+)?),\s*(\d{1,3}(?:\.\d+)?)\Z")
 MODEL_NAME = re.compile(r"[\w.:\-]*\Z")
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d\Z")
+# Objetivos del primer contacto (Ajustes › Mensajes).
+MAX_OBJECTIVES = 10
+MAX_GOAL = 1200
 
 
 class SettingsError(ValueError):
@@ -76,6 +80,9 @@ SECTIONS = {
     "lotes": ("Lotes y revisor", "Lo que usan «Lanzar lote», el cron, el revisor IA y la cola de análisis."),
     "sectores": ("Sectores", "A quién se busca y cuánto encaja cada sector. Se aplica desde el próximo lote."),
     "envio": ("Envío", "Topes diarios y legales, calendario de la secuencia y avisos de respuesta."),
+    "mensajes": ("Mensajes", "Cómo prepara la IA el primer contacto: qué busca y qué ofrece cada objetivo, y cuál "
+                             "se usa por defecto. Lo leen «Redactar con IA» en la ficha y el análisis completo. Las "
+                             "reglas de no ofender, sin seguridad, sin cifras y una sola pregunta valen siempre."),
     "firma": ("Firma", "Lo que la bandeja añade debajo de cada email al enviarlo."),
     "perfil": ("Perfil", "Quién eres y qué vendes. Lo leen «Redactar con IA» y «Sugerir respuesta»: no se inventa "
                          "nada que no esté aquí."),
@@ -528,6 +535,8 @@ class Store:
         """(etiquetas cambiadas, errores por campo, avisos). Con errores no se escribe nada."""
         if section == "sectores":
             return self.apply_sectors(form)
+        if section == "mensajes":
+            return self.apply_messages(form)
         values, errors, warnings = {}, {}, []
         current = self.values(section)
         for f in self.fields(section):
@@ -685,6 +694,136 @@ class Store:
         if changed:
             self.save("ibiza", doc)
         return changed, {}, warnings
+
+
+    # --- mensajes: objetivos del primer contacto ------------------------------------------
+
+    def messages(self) -> dict:
+        """Objetivos del primer contacto de outreach.yaml (o los de serie) y la clave del de por defecto."""
+        cfg = self.plain("outreach")
+        return {"objectives": sequence.objectives(cfg), "default": sequence.objective(cfg)[0]}
+
+    def apply_messages(self, form) -> tuple[list[str], dict[str, str], list[str]]:
+        """Edita, quita y añade objetivos y elige el de por defecto (writer.objective). Las longitudes propias
+        (words) de cada objetivo no se tocan."""
+        errors: dict[str, str] = {}
+        current = self.messages()["objectives"]
+        objectives, dropped = {}, []
+        for key in current:
+            if form.get(f"o-{key}-drop"):
+                dropped.append(key)
+                continue
+            item, problems = _objective(form, f"o-{key}")
+            objectives[key] = item
+            errors.update({f"o-{key}-{k}": v for k, v in problems.items()})
+        new_label = " ".join(form.get("o-new-label", "").split())
+        if new_label or form.get("o-new-goal", "").strip():
+            item, problems = _objective(form, "o-new")
+            key = objective_key(new_label)
+            if "label" not in problems and not key:
+                problems["label"] = "El nombre tiene que llevar alguna letra o número."
+            elif "label" not in problems and key in current:
+                problems["label"] = "Ya hay un objetivo con ese nombre."
+            errors.update({f"o-new-{k}": v for k, v in problems.items()})
+            if not problems:
+                objectives[key] = item
+        seen: dict[str, str] = {}
+        for key, item in objectives.items():
+            name = item["label"].lower()
+            if name in seen and f"o-{key}-label" not in errors:
+                errors[f"o-{key}-label" if key in current else "o-new-label"] = "Ya hay otro objetivo con ese nombre."
+            seen.setdefault(name, key)
+        if not objectives:
+            errors["o-new-label"] = "Tiene que quedar al menos un objetivo."
+        elif len(objectives) > MAX_OBJECTIVES:
+            errors["o-new-label"] = f"Como mucho {MAX_OBJECTIVES} objetivos."
+        default = form.get("default", "").strip().lower()
+        if default in dropped:
+            errors["default"] = "Es el de por defecto: elige otro antes de quitarlo."
+        elif default not in objectives:
+            errors["default"] = "Elige uno de la lista."
+        if errors:
+            return [], errors, []
+        doc = self.load("outreach")
+        node = doc.get("objectives")
+        if not isinstance(node, CommentedMap):  # sin «objectives»: se escriben los de serie con los cambios
+            node = CommentedMap()
+            append_key(doc, "objectives", node)
+        changed = []
+        for key in dropped:
+            if key in node:
+                delete_key(node, key)
+            changed.append(f"Objetivo «{current[key].get('label') or key}» quitado")
+        for key, item in objectives.items():
+            if key not in node:
+                fresh = CommentedMap()
+                fresh["label"] = _scalar(item["label"])
+                fresh["goal"] = _folded(item["goal"])
+                if item["intro"]:
+                    fresh["intro"] = True
+                words = (current.get(key) or {}).get("words")
+                if isinstance(words, dict) and words:
+                    fresh["words"] = CommentedMap({k: _styled(None, list(v)) for k, v in words.items()})
+                append_key(node, key, fresh)
+                changed.append(f"Objetivo «{item['label']}»" + ("" if key in current else " añadido"))
+                continue
+            entry = node[key]
+            touched = set_value(entry, ("label",), item["label"])
+            if " ".join(str(entry.get("goal") or "").split()) != item["goal"]:
+                if "goal" in entry:
+                    entry["goal"] = _folded(item["goal"])
+                else:
+                    append_key(entry, "goal", _folded(item["goal"]))
+                touched = True
+            if item["intro"] != bool(entry.get("intro")):
+                if item["intro"]:
+                    set_value(entry, ("intro",), True)
+                else:
+                    delete_key(entry, "intro")
+                touched = True
+            if touched:
+                changed.append(f"Objetivo «{item['label']}»")
+        if set_value(doc, ("writer", "objective"), default):
+            changed.append("Objetivo por defecto")
+        if changed:
+            self.save("outreach", doc)
+        return changed, {}, []
+
+
+def objective_key(label: str) -> str:
+    """Clave de un objetivo a partir de su nombre: «Pedir una reunión» -> pedir_una_reunion."""
+    value = unicodedata.normalize("NFKD", label).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "_", value).strip("_")[:30].strip("_")
+
+
+def _objective(form, prefix: str) -> tuple[dict, dict]:
+    problems = {}
+    label = " ".join(form.get(f"{prefix}-label", "").split())
+    if not 2 <= len(label) <= 60:
+        problems["label"] = "Pon un nombre (de 2 a 60 caracteres)."
+    goal = " ".join(form.get(f"{prefix}-goal", "").split())
+    if len(goal) < 20:
+        problems["goal"] = "Cuenta en una o dos frases qué buscas y qué ofreces."
+    elif len(goal) > MAX_GOAL:
+        problems["goal"] = f"Máximo {MAX_GOAL} caracteres."
+    return {"label": label, "goal": goal, "intro": bool(form.get(f"{prefix}-intro"))}, problems
+
+
+def _folded(text: str, width: int = 92) -> FoldedScalarString:
+    """Texto largo en bloque plegado (>-), partido en líneas de unos `width` caracteres como los de serie."""
+    folded = FoldedScalarString(text)
+    breaks, start, last_space = [], 0, None
+    for i, char in enumerate(text):
+        if char != " ":
+            continue
+        if i - start > width and last_space is not None and last_space > start:
+            breaks.append(last_space)
+            start = last_space + 1
+        last_space = i
+    if len(text) - start > width and last_space is not None and last_space > start:
+        breaks.append(last_space)
+    folded.fold_pos = breaks
+    return folded
 
 
 def _sector(form, prefix: str) -> tuple[dict, dict]:

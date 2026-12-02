@@ -76,7 +76,7 @@
         <label><input type="radio" name="canal" value="whatsapp"{% if default_channel == 'whatsapp' %} checked{% endif %}{% if not business.phone %} disabled{% endif %}>{{ ui.icon('chat') }}WhatsApp</label>
         <label><input type="radio" name="canal" value="social"{% if default_channel == 'social' %} checked{% endif %}>{{ ui.icon('at') }}Redes</label>
       </fieldset>
-      <label class="field"><span>Objetivo</span>
+      <label class="field"><span>Objetivo · <a href="{{ url_for('ajustes_seccion', section='mensajes') }}">editar</a></span>
         <select name="objetivo">
           {% for key, label, goal in objective_options %}<option value="{{ key }}"{% if key == ((thread.objective if thread else '') or default_objective) %} selected{% endif %} title="{{ goal }}">{{ label }}</option>{% endfor %}
         </select>

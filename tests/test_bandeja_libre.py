@@ -388,6 +388,58 @@ def test_settings_sectors_add_edit_and_drop(store):
     assert "s-new-key" in store.apply("sectores", data)[1]
 
 
+def messages_form(store, **changes):
+    """Lo que enviaría Ajustes › Mensajes sin tocar nada, con `changes` encima."""
+    from werkzeug.datastructures import MultiDict
+    current = store.messages()
+    data = MultiDict({"default": current["default"]})
+    for key, item in current["objectives"].items():
+        data.add(f"o-{key}-label", item["label"])
+        data.add(f"o-{key}-goal", " ".join(str(item["goal"]).split()))
+        if item.get("intro"):
+            data.add(f"o-{key}-intro", "1")
+    for name, value in changes.items():
+        data.setlist(name, [value])
+    return data
+
+
+def test_messages_settings_edit_add_drop_and_default(store):
+    current = store.messages()
+    assert current["default"] == "boceto" and list(current["objectives"])[:3] == ["boceto", "contacto", "venta"]
+    before = store.paths["outreach"].read_text(encoding="utf-8")
+    assert store.apply("mensajes", messages_form(store)) == ([], {}, [])
+    assert store.paths["outreach"].read_text(encoding="utf-8") == before  # sin cambios no se reescribe
+
+    goal = "Ve al grano: lo que se puede mejorar y un boceto gratis de la portada, sin compromiso. " * 2
+    changed, errors, _ = store.apply("mensajes", messages_form(
+        store, **{"o-boceto-goal": goal, "o-new-label": "Pedir un café", "o-venta-drop": "1",
+                  "o-new-goal": "Propón un café de 15 minutos en su local para enseñarle lo que harías."}))
+    assert errors == {}, errors
+    assert "Objetivo «Pedir un café» añadido" in changed and "Objetivo «Venta directa» quitado" in changed
+    text = store.paths["outreach"].read_text(encoding="utf-8")
+    cfg = yaml.safe_load(text)
+    assert cfg["objectives"]["boceto"]["goal"] == goal.strip()
+    assert cfg["objectives"]["boceto"]["words"]["first"] == [40, 110]  # sus longitudes no se tocan
+    assert cfg["objectives"]["pedir_un_cafe"]["label"] == "Pedir un café" and "venta" not in cfg["objectives"]
+    assert "# Objetivos del primer contacto" in text and "goal: >-" in text  # comentarios y estilo conservados
+    assert max(len(line) for line in text.splitlines() if "Ve al grano" in line) < 110
+
+    changed, errors, _ = store.apply("mensajes", messages_form(store, default="pedir_un_cafe", **{
+        "o-contacto-intro": "1"}))
+    assert errors == {} and "Objetivo por defecto" in changed
+    cfg = yaml.safe_load(store.paths["outreach"].read_text(encoding="utf-8"))
+    assert sequence.objective(cfg)[0] == "pedir_un_cafe" and cfg["objectives"]["contacto"]["intro"] is True
+
+    # Lo que no vale no se guarda: quitar el de por defecto, nombres repetidos, objetivos vacíos.
+    bad = store.apply("mensajes", messages_form(store, **{"o-pedir_un_cafe-drop": "1"}))[1]
+    assert "default" in bad
+    bad = store.apply("mensajes", messages_form(store, **{"o-new-label": "contacto inicial",
+                                                          "o-new-goal": "Otra forma de abrir conversación."}))[1]
+    assert "o-new-label" in bad
+    assert "o-boceto-goal" in store.apply("mensajes", messages_form(store, **{"o-boceto-goal": "corto"}))[1]
+    assert sequence.objective(yaml.safe_load(store.paths["outreach"].read_text(encoding="utf-8")))[0] == "pedir_un_cafe"
+
+
 def test_web_settings_pages_save_and_reload(setup, store):
     queue, manager, _ = setup
     client, token = client_for(queue, store=store, config_path=store.paths["ibiza"])
@@ -396,6 +448,11 @@ def test_web_settings_pages_save_and_reload(setup, store):
         page = client.get(f"/ajustes/{section}")
         assert page.status_code == 200, section
     assert client.get("/ajustes/otra").status_code == 404
+    page = client.get("/ajustes/mensajes").data.decode()
+    assert "Mejoras y boceto gratis" in page and 'name="o-boceto-goal"' in page and "Añadir un objetivo" in page
+    saved = client.post("/ajustes/mensajes", data=messages_form(store, token=token, **{"o-new-label": "Pedir un café",
+                                                                                      "o-new-goal": "Un café de 15 minutos."}))
+    assert saved.status_code == 303 and "pedir_un_cafe" in store.messages()["objectives"]
     assert client.post("/ajustes/lotes", data=form_for(store, "lotes")).status_code == 403
     bad = client.post("/ajustes/lotes", data=form_for(store, "lotes", token=token, lot_limit="abc"))
     assert bad.status_code == 400 and "No se ha guardado nada".encode() in bad.data

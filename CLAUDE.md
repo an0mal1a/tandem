@@ -26,7 +26,8 @@ Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/
    «Enviar» (SMTP). Envíos, respuestas (IMAP, `sync`), seguimientos, bajas y rebotes quedan
    registrados en `pipeline/review/queue.sqlite3` (`tools/crm.py`). Desde la ficha se puede
    preparar el primer mensaje sin análisis (`tools/first_email.py`), por email o por WhatsApp,
-   con un objetivo (contacto inicial, venta directa... en `config/outreach.yaml`) e indicaciones
+   con un objetivo (mejoras y boceto gratis por defecto, contacto inicial, venta directa... en
+   `config/outreach.yaml`, editables en Ajustes › Mensajes) e indicaciones
    para la IA (mandan sobre el ángulo; lo que Pablo dice haber visto cuenta como comprobado y lo que
    no puede ir, p. ej. seguridad, se le dice en vez de ignorarlo), y escribir mensajes libres en
    cualquier conversación (tope de 3 emails al año sin respuesta, LSSI). **Sin email publicado y con móvil** (`tools/phones.py`),
@@ -99,9 +100,10 @@ ve anticuada. También compara lo que dice la web con lo que dice su ficha de Go
 11. **El email busca una respuesta y no puede ofender.** Se pueden señalar errores, pero solo
     los probados (`[V: ...]` en las notas internas) y contados como hechos que ve su cliente y
     como circunstancia, nunca como culpa: nada de «anticuada», «fea», «deberíais», «perdéis
-    clientes», comparaciones con la competencia, jerga, seguridad ni cifras. Con venta directa se pueden encadenar hasta 3 problemas probados
-    de esa web y la solución responde a cada uno. Una sola pregunta
-    de sí o no (notas, boceto o vídeo). Máximo 3 emails por secuencia (LSSI); por WhatsApp o
+    clientes», comparaciones con la competencia, jerga, seguridad ni cifras. Por defecto (objetivo
+    `boceto`) va al grano: hasta 3 problemas probados de esa web y un boceto gratis y sin compromiso
+    que responde a ellos (igual con venta directa). Lo que se ofrece lo decide el objetivo, que cada
+    cuenta edita en Ajustes › Mensajes. Una sola pregunta de sí o no. Máximo 3 emails por secuencia (LSSI); por WhatsApp o
     por redes, un solo mensaje, más corto y cerrado. Reglas en `playbooks/email-style.md`,
     `playbooks/whatsapp-style.md`, `playbooks/social-style.md`, `playbooks/sales-angles.md` y
     `playbooks/reader-profiles.md`.

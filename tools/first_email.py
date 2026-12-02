@@ -9,8 +9,9 @@ una idea para su caso.
 Dos canales: email (asuntos y cuerpo) o WhatsApp (un mensaje corto, cercano y con una pregunta
 cerrada; reglas en playbooks/whatsapp-style.md) o un mensaje directo por Instagram o Facebook (otro
 tono: de cuenta a cuenta, la primera frase habla de ellos; playbooks/social-style.md). Y un objetivo («objectives» en
-config/outreach.yaml): contacto inicial (abrir conversación sin vender) o venta directa (quién es
-Pablo y qué les propone), o los que se añadan.
+config/outreach.yaml, editable en Ajustes › Mensajes): por defecto, mejoras y boceto gratis (lo que se puede mejorar y
+un boceto sin compromiso); también contacto inicial (abrir conversación sin vender), venta directa (quién es Pablo y
+qué les propone) o los que añada cada cuenta.
 
 Pablo puede añadir indicaciones para ese mensaje («en inglés», «habla de las reservas», «la web está
 bien pero para un estudio de cocinas se queda corta»...). Mandan sobre el ángulo, el enfoque, el
@@ -127,12 +128,12 @@ def build_prompt(card: dict, ai: dict | None, cfg: dict, channel: str = "email",
                  "tu perfil ya enseña el resto.")
         task = (f"Escribe el primer mensaje directo por {network} para {business.name}. Es un mensaje de una cuenta a "
                 "otra: sin asunto, sin firma, sin despedida y sin hashtags. Empieza con «Hola» o «¡Hola!»." + intro
-                + f" Entre {lo} y {hi} palabras: un solo hecho o una sola idea y termina con UNA pregunta cerrada, de las "
-                "que se contestan con un sí (¿os enseño un boceto?, ¿os paso unas notas?, ¿os mando un vídeo corto?). "
-                "Ningún emoji o uno como mucho. No digas que has visto sus publicaciones, sus historias ni su perfil por "
-                f"dentro: no los has visto, y si {name} quiere mencionarlo lo añade. Sin enlaces, sin cifras, sin "
-                "seguridad ni temas legales, sin jerga técnica, sin juicios (anticuada, vieja, fea...), sin reproches, sin "
-                "comparaciones y sin criticar sus redes: muchas veces las lleva otra persona y lo va a leer. No añadas la "
+                + f" Entre {lo} y {hi} palabras: uno o dos hechos (o una sola idea) y termina con UNA pregunta cerrada, de "
+                "las que se contestan con un sí. Lo que ofreces lo decide el objetivo (por defecto, un boceto gratis y "
+                "sin compromiso). Ningún emoji o uno como mucho. No digas que has visto sus publicaciones, sus historias "
+                f"ni su perfil por dentro: no los has visto, y si {name} quiere mencionarlo lo añade. Sin enlaces, sin "
+                "cifras, sin seguridad ni temas legales, sin jerga técnica, sin juicios (anticuada, vieja, fea...), sin "
+                "reproches, sin comparaciones y sin criticar sus redes: muchas veces las lleva otra persona y lo va a leer. No añadas la "
                 "línea de «si no os interesa...»: la pone la herramienta. Si no hay ningún hecho comprobado claro, no "
                 "señales errores: di algo bueno y verdadero de su negocio y ofrece una idea concreta para su caso"
                 + pitch + ". En fact, el hecho que usas copiado de la lista, o «ninguno». En note, una línea para "
@@ -140,9 +141,9 @@ def build_prompt(card: dict, ai: dict | None, cfg: dict, channel: str = "email",
     elif whatsapp:
         task = (f"Escribe el primer WhatsApp para {business.name}. Es un WhatsApp, no un email: sin asunto, sin firma y "
                 f"sin despedida. Empieza con «Hola» y di quién escribe en media frase («soy {name}, {what}»), porque no "
-                f"hay firma. Entre {lo} y {hi} palabras: un solo hecho o una sola idea y termina con "
-                "UNA pregunta cerrada, de las que se contestan con un sí (¿os paso unas notas?, ¿os enseño un boceto?, "
-                "¿os mando un vídeo corto?). Nada de «¿qué tal?» ni otras preguntas. Ningún emoji o uno como mucho. "
+                f"hay firma. Entre {lo} y {hi} palabras: uno o dos hechos (o una sola idea) y termina con UNA pregunta "
+                "cerrada, de las que se contestan con un sí. Lo que ofreces lo decide el objetivo (por defecto, un boceto "
+                "gratis y sin compromiso). Nada de «¿qué tal?» ni otras preguntas. Ningún emoji o uno como mucho. "
                 "Sin enlaces, sin cifras, sin seguridad ni temas legales, sin jerga técnica, sin juicios (anticuada, "
                 "vieja, fea...), sin reproches ni comparaciones. No digas de dónde sacaste el número ni cómo pedir que "
                 "no les escribas: esa línea la añade la herramienta. Si no hay ningún hecho comprobado claro, no "
@@ -152,16 +153,17 @@ def build_prompt(card: dict, ai: dict | None, cfg: dict, channel: str = "email",
     else:
         intro = f" y en la primera frase di quién eres y qué haces («{intro_line}»)" if goal.get("intro") else ""
         task = (f"Escribe el email 1 para {business.name}. Empieza con «Hola, equipo de {business.name}:»{intro}. "
-                f"Entre {lo} y {hi} palabras. Una sola pregunta, de las que se contestan con un sí (¿os mando unas notas?, "
-                "¿os preparo un boceto?, ¿os grabo un vídeo corto?). Sin despedida ni firma ni línea de baja: las añade la "
-                "herramienta. Sin enlaces, sin cifras, sin seguridad ni temas legales, sin jerga técnica, sin juicios "
-                "(anticuada, vieja, fea...), sin reproches ni comparaciones. Si no hay ningún hecho comprobado claro, no "
-                "señales errores: di algo bueno y verdadero de su negocio y ofrece una idea concreta para su caso"
+                f"Entre {lo} y {hi} palabras. Una sola pregunta, de las que se contestan con un sí. Lo que ofreces lo "
+                "decide el objetivo (por defecto, un boceto gratis y sin compromiso). Sin despedida ni firma ni línea de "
+                "baja: las añade la herramienta. Sin enlaces, sin cifras, sin seguridad ni temas legales, sin jerga "
+                "técnica, sin juicios (anticuada, vieja, fea...), sin reproches ni comparaciones. Si no hay ningún hecho "
+                "comprobado claro, no señales errores: di algo bueno y verdadero de su negocio y ofrece una idea concreta para su caso"
                 + pitch + ". "
                 "Tres asuntos de 1 a 5 palabras, en minúscula, que nombren algo suyo. En fact, el hecho que usas copiado "
                 f"de la lista, o «ninguno». En note, una línea para {name}: qué ángulo has elegido y qué revisar.")
     task = (f"OBJETIVO DE ESTE MENSAJE: {goal.get('label') or key}. {' '.join(str(goal.get('goal') or '').split())}\n"
-            "El objetivo decide qué pides y cuánto vendes; las reglas de estilo y de no ofender mandan igual.\n\n" + task)
+            "El objetivo decide qué ofreces, qué pides y cuánto vendes, por encima de los ejemplos de las guías; las "
+            "reglas de estilo y de no ofender mandan igual.\n\n" + task)
     instructions = " ".join((instructions or "").split())[:MAX_INSTRUCTIONS]
     if instructions:
         task += "\n\n" + instructions_block(name, instructions)

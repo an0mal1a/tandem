@@ -1,7 +1,7 @@
 # Cómo escribe Pablo a un negocio que no le conoce
 
-La meta de la secuencia es una respuesta, no una venta. Quien contesta «vale, mándalo» ya
-está medio dentro: el boceto o las notas hacen el resto. Lo comprueba
+La meta de la secuencia es una respuesta, no una venta. Quien contesta «vale, prepáralo» ya
+está medio dentro: el boceto hace el resto. Lo comprueba
 `tools/lint_email.py`, y la bandeja no deja enviar lo que puede ofender.
 
 ## La regla que manda sobre todas
@@ -32,34 +32,42 @@ En la práctica:
 ## Objetivo del mensaje
 
 Cada primer contacto tiene un objetivo («objectives» en `config/outreach.yaml`; por defecto
-`writer.objective`, y en la ficha se elige otro). Va en la cabecera del archivo:
-`Objetivo: contacto`.
+`writer.objective`, y en la ficha se elige otro). Cada cuenta los edita en la bandeja, en
+Ajustes › Mensajes, y **el objetivo manda sobre los ejemplos de esta guía** en qué se ofrece y
+cuánto se vende. Va en la cabecera del archivo: `Objetivo: boceto`.
 
+- **Mejoras y boceto gratis** (`boceto`, el de serie): al grano. Cuentas lo que se puede mejorar
+  (hasta 3 hechos probados, encadenados, como lo ve su cliente) y ofreces un boceto gratis y sin
+  compromiso que responde a eso mismo (40-110 palabras). Nada de «he apuntado unas cosas» ni de
+  mandar notas: suena a excusa para escribir y no dice qué ganan.
 - **Contacto inicial** (`contacto`): abrir conversación sin vender todavía. Un hecho probado y
-  algo pequeño y útil (notas, vídeo). Es lo que describe esta guía.
+  algo pequeño y útil (notas, vídeo).
 - **Venta directa** (`venta`): que quede claro quién eres y qué les propones. Te presentas en la
   primera frase, cuentas lo que has visto, lo que harías tú y ofreces un boceto o una propuesta
   sin compromiso (50-120 palabras). Hablas de lo que harías, no de lo que está mal en lo suyo.
   Puedes encadenar hasta 3 problemas probados de esa web y la solución los responde en el mismo
   orden (ver «Cada caso es distinto» en `playbooks/sales-angles.md`).
 
-Se pueden añadir otros en ese archivo. Con cualquier objetivo valen las reglas de no ofender, sin
+Se pueden añadir otros (en Ajustes › Mensajes o en ese archivo). Con cualquier objetivo valen las reglas de no ofender, sin
 seguridad, sin cifras y una sola pregunta.
 
-## Estructura del email 1 (40-95 palabras sin firma)
+## Estructura del email 1 (40-110 palabras sin firma; la longitud la fija el objetivo)
 
 1. **Saludo.** «Hola, equipo de Can Xumeu:» o «Hola, Marta:» si consta el nombre.
 2. **Lo que has visto de bueno** (una frase, opcional si no hay nada verdadero).
-3. **El hecho**, en lenguaje de su cliente, con el lugar exacto: «al abrir la web en el móvil,
-   lo primero que sale es...». Uno, como mucho dos si son de la misma idea.
+3. **Lo que se puede mejorar**, en lenguaje de su cliente, con el lugar exacto: «al abrir la web
+   en el móvil, lo primero que sale es...». Con `boceto` o `venta`, hasta 3 hechos probados,
+   encadenados en una o dos frases (ver «Cada caso es distinto» en `sales-angles.md`); con
+   `contacto`, uno.
 4. **Por qué importa**, sin dramatizar y sin cifras: «y quien busca dónde cenar esa noche suele
    decidir con lo primero que ve».
-5. **Qué tienes preparado** y **una sola pregunta**, de las que se contestan con un «sí»:
-   «He apuntado otras dos cosas que se arreglan rápido. ¿Os las mando?» o «¿Os preparo un
-   boceto de cómo quedaría la portada?».
+5. **Lo que ofreces** y **una sola pregunta**, de las que se contestan con un «sí». Por
+   defecto, el boceto gratis y sin compromiso, que responde a lo que has contado: «¿Os preparo
+   un boceto gratis y sin compromiso de la portada, con la carta y el teléfono a la vista?». Lo
+   que ofreces lo decide el objetivo.
 
-Con el objetivo de contacto inicial, Pablo no se presenta al principio: la firma ya dice quién
-es. Si hace falta, media frase al final («soy de aquí, de Ibiza»). Con venta directa, sí: una
+Sin `intro` en el objetivo (`boceto`, `contacto`), Pablo no se presenta al principio: la firma
+ya dice quién es. Si hace falta, media frase al final («soy de aquí, de Ibiza»). Con venta directa, sí: una
 frase al empezar («Soy Pablo, hago webs y programas a medida en Ibiza»). Ni «Me llamo», ni «Espero que estéis bien», ni «Os escribo
 porque».
 
@@ -145,15 +153,17 @@ Cuerpo:
 
 ## Ejemplos
 
-**Restaurante, la carta no aparece en el móvil** (lector: dueño ocupado)
+**Restaurante, la carta no aparece en el móvil** (objetivo `boceto`, lector: dueño ocupado)
 
 > Hola, equipo de Can Xumeu:
 >
 > Vuestras reseñas hablan mucho del arroz de los domingos. Al abrir la web en el móvil, lo
-> primero que sale es una foto a pantalla completa, y la carta y el teléfono quedan bastante
-> más abajo. Pasa mucho con las plantillas que se pensaron para ordenador.
+> primero que sale es una foto a pantalla completa, la carta y el teléfono quedan bastante más
+> abajo y la carta es un PDF que en el móvil cuesta leer sin ampliar. Pasa mucho con las
+> plantillas que se pensaron para ordenador.
 >
-> He apuntado dos cambios que lo dejan a la vista sin rehacer nada. ¿Os los mando?
+> ¿Os preparo un boceto gratis y sin compromiso con la carta legible en el móvil y el teléfono
+> a la vista nada más entrar?
 
 **Asesoría, papeles por email** (software, lector: socia analítica)
 
@@ -177,8 +187,8 @@ Cuerpo:
 
 > Hola:
 >
-> Os escribo por última vez sobre esto. Si en algún momento queréis ver las ideas para la
-> web, me escribís y os las paso. Que vaya muy bien la temporada.
+> Os escribo por última vez sobre esto. Si en algún momento queréis ver el boceto, me
+> escribís y os lo preparo. Que vaya muy bien la temporada.
 
 ## Base: skills `cold-email` y `prospecting`
 

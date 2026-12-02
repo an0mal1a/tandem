@@ -2,9 +2,9 @@
 
 Cómo pasar lo que sale del análisis a una frase que el dueño reconoce en un segundo y que no
 le duele leer. Lo usan `outreach-writer`, el revisor IA (`angle`) y `assessment.json`
-(`top_reasons`). **Contacto inicial: una idea principal por email** (la segunda va al email 2).
-Con **venta directa** se pueden encadenar hasta 3 problemas reales de esa web (ver «Cada caso es
-distinto»).
+(`top_reasons`). Con los objetivos **boceto** (el de serie) y **venta directa** se pueden
+encadenar hasta 3 problemas reales de esa web (ver «Cada caso es distinto»). Con **contacto
+inicial**, una idea principal por email (la segunda va al email 2).
 
 Cada ángulo necesita su prueba en `analysis.md` (`[V: ...]`: captura abierta, texto de
 `derived/`, ficha de Google). Sin prueba no hay ángulo.
@@ -28,12 +28,13 @@ W1 y W2 son los más fuertes: el dueño los comprueba en un segundo y entiende q
 que le llega de Google se desaprovecha. W7 es el más delicado: úsalo solo comparando con algo
 suyo que esté mejor.
 
-## Cada caso es distinto: hasta 3 problemas (venta directa)
+## Cada caso es distinto: hasta 3 problemas (boceto y venta directa)
 
 Un negocio rara vez tiene un solo problema. Lo normal es una web difícil de recorrer, con una
-parte del negocio que no se ve y distinta de lo que dice Google. Con el objetivo `venta`, el
-email lo cuenta entero pero ordenado, con los problemas que de verdad tiene ESA web, y la
-solución responde a cada uno. Con `contacto` se mantiene un solo hecho.
+parte del negocio que no se ve y distinta de lo que dice Google. Con los objetivos `boceto` y
+`venta`, el email lo cuenta entero pero ordenado, con los problemas que de verdad tiene ESA web,
+y la solución (o el boceto que ofreces) responde a cada uno. Con `contacto` se mantiene un solo
+hecho.
 
 1. **Reúne los problemas que sí tiene.** Del análisis (`renewal.json`, `assessment.json`):
    dimensiones con puntuación 2 o 3, `business_lines` con `visible` distinto de `yes` e
@@ -90,16 +91,19 @@ escribe (lo filtra el revisor IA).
 | «Estáis perdiendo reservas» | «Quien busca dónde cenar esa noche suele decidir con lo primero que ve.» |
 | «Mejoraría vuestro SEO» | (no se promete: no lo puedes probar) |
 
-## Qué tiene preparado Pablo (la oferta de la pregunta)
+## Qué ofrece Pablo (la oferta de la pregunta)
 
-Elige una por email, la que mejor encaje con el lector (`playbooks/reader-profiles.md`):
+La decide el objetivo del mensaje (`objectives` en `config/outreach.yaml`; cada cuenta lo cambia
+en Ajustes › Mensajes). Una por mensaje:
 
-- **Notas**: «He apuntado otras dos cosas que se arreglan rápido. ¿Os las mando?» La más
-  ligera y la que mejor funciona en frío: no compromete a nada y no vende nada todavía.
-- **Boceto**: «¿Os preparo un boceto de cómo quedaría la portada?» Para quien es visual o
-  cuando el cambio es grande (W7, W8).
+- **Boceto gratis y sin compromiso** (por defecto): «¿Os preparo un boceto gratis y sin
+  compromiso de la portada, con la reserva a la vista?». Responde a lo que has contado: si
+  dijiste que la carta no se lee en el móvil, el boceto es la carta legible en el móvil. En
+  software, de la pantalla clave (área de clientes, reserva, parte de trabajo).
 - **Vídeo corto**: «Grabé un vídeo de 2 minutos enseñando lo que vi en el móvil. ¿Os lo
   paso?» Solo si de verdad está grabado.
+- **Notas**: solo si el objetivo lo pide (p. ej. `contacto`). Nunca «he apuntado unas cosas»
+  como gancho de serie: suena a excusa para escribir y no dice qué ganan.
 
 Nunca una reunión de media hora en el primer email.
 

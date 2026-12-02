@@ -1,7 +1,7 @@
 # Secuencia de contacto: {{empresa}}
 
 Para: {{email publicado por el negocio, o vacío}}
-Objetivo: {{clave de «objectives» en config/outreach.yaml: contacto, venta...}}
+Objetivo: {{clave de «objectives» en config/outreach.yaml: boceto (por defecto), contacto, venta...}}
 Ángulo: {{el hecho principal en una línea, p. ej. «la carta no se ve en el móvil»}}
 Lector: {{perfil de playbooks/reader-profiles.md}}
 
@@ -15,10 +15,12 @@ Cuerpo:
 Hola, equipo de {{empresa}}:
 
 {{Una frase con algo bueno y verdadero de su negocio (reseñas, años, una foto). Opcional.}}
-{{El hecho, en lenguaje de su cliente y con el lugar exacto. La circunstancia, no la culpa.}}
+{{Lo que se puede mejorar, en lenguaje de su cliente y con el lugar exacto (con boceto o venta,
+hasta 3 hechos probados encadenados). La circunstancia, no la culpa.}}
 {{Por qué importa, sin cifras ni dramas.}}
 
-{{Lo que tienes preparado + UNA pregunta de sí o no.}}
+{{Lo que ofrece el objetivo + UNA pregunta de sí o no. Por defecto: ¿os preparo un boceto
+gratis y sin compromiso de ...? Nunca «he apuntado unas cosas».}}
 
 ## Email 2 · día 4
 Cuerpo:

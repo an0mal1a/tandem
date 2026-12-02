@@ -56,7 +56,7 @@ mensaje.
 
 | | Email 1 | WhatsApp | Redes |
 |---|---|---|---|
-| Longitud | 40-95 palabras | 15-50 | 12-45 |
+| Longitud | 40-110 palabras | 15-60 | 12-55 (según el objetivo) |
 | Primera línea | saludo al equipo | hola y quién eres | algo suyo (es lo único que se ve) |
 | Quién escribe | la firma | media frase al principio | tu perfil; media frase después, opcional |
 | Asunto | tres opciones | no hay | no hay |
@@ -67,15 +67,16 @@ mensaje.
 | Emojis | no | ninguno o uno | ninguno o uno |
 | Cómo sale | «Enviar» (SMTP) | se abre con el texto puesto | se abre el chat y el texto se pega |
 
-Con el objetivo «Venta directa» (`intro: true`) sí te presentas al empezar (20-55 palabras).
+Con el objetivo «Venta directa» (`intro: true`) sí te presentas al empezar. Con «Mejoras y
+boceto gratis» (el de serie) y «Venta directa», 20-55 palabras.
 
 ## Estructura (tres frases)
 
 1. **¡Hola! y algo suyo**, concreto y verdadero, en lenguaje de su cliente.
-2. **Lo que has visto** (un solo hecho probado, con el lugar exacto) o una idea concreta para
-   su caso, y quién eres en media frase.
-3. **Una pregunta cerrada**, de las que se contestan con un sí: «¿Os lo paso?», «¿Os enseño un
-   boceto?», «¿Os mando un vídeo corto?».
+2. **Lo que se puede mejorar** (uno o dos hechos probados, con el lugar exacto) o una idea
+   concreta para su caso, y quién eres en media frase.
+3. **Una pregunta cerrada**, de las que se contestan con un sí, con lo que ofrece el objetivo.
+   Por defecto, el boceto: «¿Os preparo un boceto gratis, sin compromiso?».
 
 No escribas la línea de «si no os interesa...»: la añade la bandeja (`sender.social_footer`).
 
@@ -131,8 +132,8 @@ Lector: dueño que lleva la web él mismo
 **Restaurante, carta en PDF** (hecho probado)
 
 > ¡Hola! Vuestro arroz negro sale en casi todas las reseñas de Google, y la carta de la web es
-> un PDF que en el móvil cuesta leer. Soy Pablo, de Ibiza: os he apuntado cómo dejarla fácil.
-> ¿Os lo paso?
+> un PDF que en el móvil cuesta leer. Soy Pablo, de Ibiza: ¿os preparo un boceto gratis, sin
+> compromiso, con la carta fácil de leer?
 
 **Sin web, reservas por teléfono** (sin errores que señalar: algo bueno y una idea)
 

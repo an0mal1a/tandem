@@ -75,6 +75,14 @@ SOCIAL_FOOTER = "Si no os interesa, decídmelo y no vuelvo a escribiros."
 # «objectives». Cada uno: label, goal (instrucciones para quien redacta), intro (puede presentarse
 # al empezar) y words (longitudes que sustituyen a las generales: first, followup, whatsapp).
 DEFAULT_OBJECTIVES = {
+    "boceto": {
+        "label": "Mejoras y boceto gratis",
+        "goal": "Ir al grano. Cuenta lo que se puede mejorar de su web o su ficha (hasta 3 hechos probados, "
+                "encadenados y contados como lo ve su cliente) y ofrece prepararles un boceto gratis y sin compromiso "
+                "de cómo quedaría, que responda a eso mismo. Nada de «he apuntado unas cosas» ni de mandar notas o "
+                "listas: lo que ofreces es el boceto. Sin precios ni presupuestos.",
+        "words": {"first": [40, 110], "whatsapp": [20, 60], "social": [20, 55]},
+    },
     "contacto": {
         "label": "Contacto inicial",
         "goal": "Conseguir una respuesta y abrir conversación, sin vender todavía. Cuenta un hecho probado de su web "

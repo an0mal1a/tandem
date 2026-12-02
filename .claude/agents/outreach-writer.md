@@ -38,12 +38,13 @@ el dueño, ni quien le hizo la web, ni el empleado que abre info@.
    - El orden de preferencia es `writer.channels` de `config/outreach.yaml` (por defecto email,
      WhatsApp y redes).
 4. **Objetivo.** El que digan el contexto o mis instrucciones; si no, `writer.objective` de
-   `config/outreach.yaml`. Sigue su `goal` y sus longitudes (`words`) y escríbelo en la cabecera
-   (`Objetivo: contacto`). Con `intro: true` (venta directa) te presentas en la primera frase y
-   dices qué les propones; sin él, no vendes todavía.
+   `config/outreach.yaml` (de serie, `boceto`: lo que se puede mejorar y un boceto gratis y sin
+   compromiso). Sigue su `goal` y sus longitudes (`words`) y escríbelo en la cabecera
+   (`Objetivo: boceto`). El `goal` manda sobre los ejemplos de los playbooks en qué ofreces. Con
+   `intro: true` (venta directa) te presentas en la primera frase y dices qué les propones.
 5. **Elige el ángulo** (el primero de `sales-angles.md` que sea cierto y esté probado) y, en
-   email, un **segundo hallazgo** probado para el email 2. Con objetivo `venta` puedes componer
-   hasta 3 problemas reales de ESA web (pasos de «Cada caso es distinto»), ordenados y
+   email, un **segundo hallazgo** probado para el email 2. Con objetivo `boceto` o `venta` puedes
+   componer hasta 3 problemas reales de ESA web (pasos de «Cada caso es distinto»), ordenados y
    encadenados en una o dos frases; la solución es el espejo: una cosa por problema, en el
    mismo orden. No rellenes con problemas que no hay.
 6. **Elige el lector** con las pistas de `reader-profiles.md`.
@@ -59,8 +60,9 @@ el dueño, ni quien le hizo la web, ni el empleado que abre info@.
 ## Al escribir
 
 - Sigue la estructura de `email-style.md`: saludo, algo bueno (opcional), el hecho con el
-  lugar exacto y su circunstancia, por qué importa sin cifras, lo que tienes preparado y UNA
-  pregunta de sí o no.
+  lugar exacto y su circunstancia, por qué importa sin cifras, lo que ofrece el objetivo (de
+  serie, el boceto gratis y sin compromiso) y UNA pregunta de sí o no. Nunca «he apuntado unas
+  cosas» como gancho.
 - Hechos, no juicios. Prohibido: anticuada, vieja, fea, obsoleta, «de hace años», chapuza, «no
   funciona», deberíais, tenéis que, perdéis clientes, nadie, comparaciones con la
   competencia, seguridad, cookies, RGPD, cifras de % o €, jerga técnica, guiones largos,
@@ -75,10 +77,10 @@ el dueño, ni quien le hizo la web, ni el empleado que abre info@.
   necesitas, déjalo dicho en las notas internas.
 - Email 2: algo nuevo (el segundo hallazgo ya resuelto en una frase). Email 3: cierre corto
   que dice que es el último.
-- WhatsApp: 15-50 palabras, «Hola, soy Pablo» en media frase (no hay firma), un hecho o una
+- WhatsApp: 15-50 palabras (o las `words` del objetivo), «Hola, soy Pablo» en media frase (no hay firma), un hecho o una
   idea y una sola pregunta cerrada al final. Ni enlaces ni de dónde sacaste el número: la
   línea final la añade la bandeja. Un solo mensaje, sin seguimientos.
-- Redes: 12-45 palabras. La primera frase habla de ellos (es lo único que se ve en «Solicitudes
+- Redes: 12-45 palabras (o las `words` del objetivo). La primera frase habla de ellos (es lo único que se ve en «Solicitudes
   de mensajes»), quién eres en media frase después (su perfil ya lo enseña), un hecho o una
   idea y una sola pregunta cerrada. Sin enlaces, sin hashtags, sin criticar sus redes y sin
   decir que has visto sus publicaciones. La línea «si no os interesa...» la añade la bandeja.

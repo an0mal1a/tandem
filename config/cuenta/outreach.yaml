@@ -49,10 +49,21 @@ replies:
 # si has puesto su clave (claude-sonnet-5-5); si no, OpenAI (pon el modelo).
 writer:
   model: ""
-  objective: contacto
+  objective: boceto
   channels: [email, whatsapp, social]
 
 objectives:
+  boceto:
+    label: Mejoras y boceto gratis
+    goal: >-
+      Ir al grano. Cuenta lo que se puede mejorar de su web o su ficha (hasta 3 hechos probados,
+      encadenados y contados como lo ve su cliente) y ofrece prepararles un boceto gratis y sin
+      compromiso de cómo quedaría, que responda a eso mismo. Nada de «he apuntado unas cosas» ni de
+      mandar notas o listas: lo que ofreces es el boceto. Sin precios ni presupuestos.
+    words:
+      first: [40, 110]
+      whatsapp: [20, 60]
+      social: [20, 55]
   contacto:
     label: Contacto inicial
     goal: >-

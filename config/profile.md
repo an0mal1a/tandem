@@ -45,13 +45,15 @@ problemas. Una sola petición por mensaje. Reglas completas en `playbooks/email-
 
 ## Qué ofrezco en el primer email (la única pregunta)
 
-Una de estas, la que mejor encaje con el lector (`playbooks/reader-profiles.md`):
+Voy al grano: cuento lo que se puede mejorar (hechos probados) y ofrezco:
 
-- **Boceto gratis** de la portada (o de la pantalla clave si es software: área de clientes,
-  reserva, parte de trabajo). Para lectores visuales o cambios grandes. Por defecto.
+- **Boceto gratis y sin compromiso** de la portada (o de la pantalla clave si es software: área
+  de clientes, reserva, parte de trabajo), que responde a lo que he contado. Por defecto.
 - **Vídeo corto** enseñando lo que vi. Solo si está grabado de verdad.
 - Plazo para entregar el boceto: [días]. Si está vacío, no se promete ninguno.
-- **Notas**: «He apuntado otras dos cosas que se arreglan rápido. ¿Os las mando?»
+
+Nada de «he apuntado unas cosas para mejorar» como gancho. El objetivo de cada mensaje (Ajustes ›
+Mensajes) puede cambiar lo que se ofrece.
 
 Nunca una reunión en el primer email. Si contestan con interés, entonces sí: dos horarios
 concretos (`playbooks/reply-handling.md`).

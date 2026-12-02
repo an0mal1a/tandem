@@ -150,6 +150,48 @@
   {% endfor %}
   {% if owner %}<p class="set-intro">La cuenta principal usa las variables de entorno del servidor: se cambian allí y se reinicia la bandeja. Aquí nunca se enseñan sus valores.</p>{% endif %}
 
+  {% elif section == 'mensajes' %}
+  <section class="set-group" aria-labelledby="g-default">
+    <header class="set-head"><h2 id="g-default">Por defecto</h2><p class="fine">El que sale elegido al preparar el primer mensaje en la ficha y el que usa el análisis completo. En cada mensaje puedes elegir otro.</p></header>
+    <div class="set-row{% if errors.get('default') %} has-error{% endif %}">
+      <div class="set-label"><label for="f-default">Objetivo</label></div>
+      <div class="set-control">
+        {% set d = fv('default', msg.default) %}
+        <select id="f-default" name="default">{% for key, o in msg.objectives.items() %}<option value="{{ key }}"{% if key == d %} selected{% endif %}>{{ o.label or key }}</option>{% endfor %}</select>
+        {{ error('default') }}
+      </div>
+    </div>
+  </section>
+
+  <section class="set-group" aria-labelledby="g-objectives">
+    <header class="set-head"><h2 id="g-objectives">Objetivos</h2><p class="fine">Escribe lo que buscas como se lo dirías a alguien que escribe por ti: qué contar, qué ofrecer y qué no decir. La IA solo cuenta como hecho lo comprobado y el lint sigue marcando lo que puede ofender.</p></header>
+    <div class="sectors">
+      {% for key, o in msg.objectives.items() %}
+      {% set p = 'o-' ~ key %}
+      {% set bad = errors.keys()|select('startswith', p ~ '-')|list %}
+      <details class="sector"{% if bad %} open{% endif %}>
+        <summary>{{ ui.icon('chevron', 'disclosure-icon') }}<span class="sector-name">{{ o.label or key }}</span>{% if key == msg.default %}{{ ui.chip('Por defecto', 'emerald', False) }}{% endif %}{% if o.intro %}{{ ui.chip('Se presenta', 'slate', False) }}{% endif %}<span class="mono faint">{{ key }}</span></summary>
+        <div class="sector-body">
+          <label class="field"><span>Nombre (en la ficha)</span><input type="text" name="{{ p }}-label" value="{{ fv(p ~ '-label', o.label) }}" maxlength="60">{{ error(p ~ '-label') }}</label>
+          <label class="field"><span>Qué busca y qué ofrece</span><textarea name="{{ p }}-goal" rows="4" maxlength="{{ max_goal }}">{{ fv(p ~ '-goal', (o.goal or '')|trim) }}</textarea>{{ error(p ~ '-goal') }}</label>
+          <label class="check"><input type="checkbox" name="{{ p }}-intro" value="1"{% if (form.get(p ~ '-intro') if form else o.intro) %} checked{% endif %}>Se presenta en la primera frase (quién eres y qué haces). Sin marcar, lo dice la firma.</label>
+          {% if o.words %}<p class="fine">Longitud propia: {% for ch, w in o.words.items() %}{{ {'first': 'email 1', 'followup': 'seguimientos', 'whatsapp': 'WhatsApp', 'social': 'redes'}.get(ch, ch) }} {{ w[0] }}-{{ w[1] }} palabras{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+          <label class="check danger-check"><input type="checkbox" name="{{ p }}-drop" value="1"{% if form and form.get(p ~ '-drop') %} checked{% endif %}>Quitar este objetivo al guardar</label>
+        </div>
+      </details>
+      {% endfor %}
+      {% set bad = errors.keys()|select('startswith', 'o-new')|list %}
+      <details class="sector is-new"{% if bad %} open{% endif %}>
+        <summary>{{ ui.icon('chevron', 'disclosure-icon') }}<span class="sector-name">Añadir un objetivo</span></summary>
+        <div class="sector-body">
+          <label class="field"><span>Nombre</span><input type="text" name="o-new-label" value="{{ fv('o-new-label') }}" maxlength="60" placeholder="Pedir un café">{{ error('o-new-label') }}</label>
+          <label class="field"><span>Qué busca y qué ofrece</span><textarea name="o-new-goal" rows="4" maxlength="{{ max_goal }}" placeholder="Cuenta lo que has visto que se puede mejorar y propón tomar un café de 15 minutos en su local para enseñárselo. Sin precios.">{{ fv('o-new-goal') }}</textarea>{{ error('o-new-goal') }}</label>
+          <label class="check"><input type="checkbox" name="o-new-intro" value="1"{% if form and form.get('o-new-intro') %} checked{% endif %}>Se presenta al empezar</label>
+        </div>
+      </details>
+    </div>
+  </section>
+
   {% elif section == 'sectores' %}
   <section class="set-group" aria-labelledby="g-tiers">
     <header class="set-head"><h2 id="g-tiers">Puntos por nivel</h2><p class="fine">Lo que suma el sector en la puntuación (máximo 35). A encaja de lleno, B encaja, C solo con mucha actividad.</p></header>

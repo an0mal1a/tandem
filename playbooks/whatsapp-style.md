@@ -21,7 +21,7 @@ comercial igual que el email, y WhatsApp bloquea los números que la gente denun
 
 | | Email 1 | WhatsApp |
 |---|---|---|
-| Longitud | 40-95 palabras | 15-50 palabras |
+| Longitud | 40-110 palabras (según el objetivo) | 15-60 palabras (según el objetivo) |
 | Quién escribe | lo dice la firma | lo dices tú en media frase: «soy Pablo, hago webs aquí en Ibiza» |
 | Asunto | tres opciones | no hay |
 | Pregunta | una, de sí o no | una, cerrada, y es lo último del mensaje |
@@ -32,10 +32,11 @@ comercial igual que el email, y WhatsApp bloquea los números que la gente denun
 ## Estructura (tres frases)
 
 1. **Hola y quién eres**, en media frase: «Hola, soy Pablo, hago webs aquí en Ibiza.»
-2. **Lo que has visto**, en lenguaje de su cliente y con el lugar exacto (un solo hecho
-   probado), o algo bueno y verdadero de su negocio y una idea concreta para su caso.
-3. **Una pregunta cerrada**, de las que se contestan con un sí: «¿Os paso unas notas?»,
-   «¿Os enseño un boceto?», «¿Os mando un vídeo corto?».
+2. **Lo que se puede mejorar**, en lenguaje de su cliente y con el lugar exacto (uno o dos
+   hechos probados), o algo bueno y verdadero de su negocio y una idea concreta para su caso.
+3. **Una pregunta cerrada**, de las que se contestan con un sí, con lo que ofrece el objetivo.
+   Por defecto, el boceto: «¿Os preparo un boceto gratis, sin compromiso?». Nada de «os he
+   apuntado unas cosas».
 
 **Cercano**: de vosotros (o de tú si está claro que es una persona), palabras de la calle,
 como escribirías a alguien de aquí. Nada de «Estimados», «Disculpad la molestia» ni «¿qué tal?»
@@ -86,8 +87,8 @@ Con email publicado van los tres emails y, si además hay móvil, una sección �
 **Restaurante, carta en PDF** (hecho probado)
 
 > Hola, soy Pablo, hago webs aquí en Ibiza. Vuestras reseñas hablan mucho del arroz de los
-> domingos, y la carta está en un PDF que en el móvil cuesta leer sin ampliar. Os he apuntado
-> cómo dejarla fácil de leer. ¿Os lo paso?
+> domingos, y la carta está en un PDF que en el móvil cuesta leer sin ampliar. ¿Os preparo un
+> boceto gratis, sin compromiso, con la carta fácil de leer en el móvil?
 
 **Sin web, reservas por teléfono** (sin errores que señalar: algo bueno y una idea)
 

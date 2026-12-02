@@ -181,7 +181,9 @@ El bot hace la parte que da pereza y te deja solo lo que necesita tu criterio. C
      (`limits.cold_max_per_year`, 3 por defecto por la LSSI).
    - **Ajustes** edita `config/ibiza.yaml` y `config/outreach.yaml` sin perder sus comentarios:
      lote por defecto (`lot.limit`, `lot.max_api_calls`), zonas, revisor, modelos, sectores,
-     topes, calendario y firma (texto y, si quieres, HTML). En **Lotes** también puedes lanzar un
+     topes, calendario, firma (texto y, si quieres, HTML) y **Mensajes**: los objetivos del primer
+     contacto (qué cuenta y qué ofrece la IA; de serie, «Mejoras y boceto gratis») y cuál va por
+     defecto, cada cuenta los suyos. En **Lotes** también puedes lanzar un
      lote o un revisor a medida sin tocar la configuración.
 
 ### Primer lote

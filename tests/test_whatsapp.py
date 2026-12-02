@@ -310,9 +310,13 @@ DIRECT = ("Hola, equipo de Apartamentos del Rey:\n\nSoy Pablo, hago webs y progr
 
 
 def test_objectives_resolve_by_key_label_and_default():
-    assert sequence.objective(OUTREACH)[0] == "contacto"
+    # El de serie va al grano: mejoras probadas y un boceto gratis y sin compromiso.
+    assert sequence.objective(OUTREACH)[0] == "boceto"
+    assert "boceto gratis" in sequence.objective(OUTREACH)[1]["goal"]
+    assert sequence.with_objective(OUTREACH, "boceto")["words"]["first"] == [40, 110]
     assert sequence.objective(OUTREACH, "Venta directa")[0] == "venta"
-    assert sequence.objective(OUTREACH, "otro")[0] == "contacto"
+    assert sequence.objective(OUTREACH, "otro")[0] == "boceto"
+    assert sequence.objective({**OUTREACH, "writer": {"objective": "contacto"}})[0] == "contacto"
     cfg = {**OUTREACH, "writer": {"objective": "venta"}}
     assert sequence.objective(cfg)[0] == "venta"
     assert sequence.with_objective(OUTREACH, "venta")["words"]["first"] == [50, 120]
@@ -345,7 +349,10 @@ def test_objective_is_kept_in_the_thread_and_used_by_the_inbox(setup):
     assert manager.current_thread(lead)["objective"] == "venta"
     assert manager.lint_problems(manager.message(mid)) == ([], [])
     manager.start_draft(lead, subjects=["vuestra web"], body=DIRECT)
-    assert manager.current_thread(lead)["objective"] == "contacto"
+    assert manager.current_thread(lead)["objective"] == "boceto"
+    hard, soft = manager.lint_problems(manager.messages(manager.current_thread(lead)["id"])[0])
+    assert not hard and any("Empieza hablando de ti" in w for w in soft)
+    manager.start_draft(lead, subjects=["vuestra web"], body=DIRECT, objective="contacto", replace=True)
     hard, soft = manager.lint_problems(manager.messages(manager.current_thread(lead)["id"])[0])
     assert not hard and any("máximo 95" in e for e in soft)
 
@@ -358,6 +365,7 @@ def test_objective_is_kept_in_the_thread_and_used_by_the_inbox(setup):
     client, token = client_for(queue, drafter=drafter)
     page = client.get(f"/lead/{lead}").data.decode()
     assert 'name="objetivo"' in page and "Venta directa" in page and "Contacto inicial" in page
+    assert "Mejoras y boceto gratis" in page and "/ajustes/mensajes" in page
     assert client.post(f"/lead/{lead}/preparar", data={"token": token, "modo": "ia", "objetivo": "subasta"}).status_code == 400
     client.post(f"/lead/{lead}/preparar", data={"token": token, "modo": "ia", "objetivo": "venta", "canal": "email"})
     assert calls == [{"channel": "email", "instructions": "", "objective": "venta"}]
@@ -373,6 +381,8 @@ def test_writer_prompt_follows_the_objective(setup):
     venta = first_email.build_prompt(card, None, OUTREACH, "email", "", "venta")
     assert "OBJETIVO DE ESTE MENSAJE: Venta directa" in venta and "primera frase di quién eres" in venta
     assert "Entre 50 y 120" in venta
-    contacto = first_email.build_prompt(card, None, OUTREACH)
-    assert "OBJETIVO DE ESTE MENSAJE: Contacto inicial" in contacto and "primera frase di quién eres" not in contacto
-    assert "Entre 40 y 95" in contacto
+    boceto = first_email.build_prompt(card, None, OUTREACH)
+    assert "OBJETIVO DE ESTE MENSAJE: Mejoras y boceto gratis" in boceto and "primera frase di quién eres" not in boceto
+    assert "Entre 40 y 110" in boceto and "boceto gratis y sin compromiso" in boceto
+    contacto = first_email.build_prompt(card, None, OUTREACH, "email", "", "contacto")
+    assert "OBJETIVO DE ESTE MENSAJE: Contacto inicial" in contacto and "Entre 40 y 95" in contacto

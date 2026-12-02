@@ -39,8 +39,10 @@ Cercano, de tú a tú o de «vosotros» si es un equipo. Frases cortas. Hechos, 
 
 ## Qué ofrezco en el primer mensaje (la única pregunta)
 
-- **Notas**: «He apuntado otras dos cosas que se arreglan rápido. ¿Os las mando?»
-- **Boceto gratis** de la portada o de la pantalla clave.
+- **Boceto gratis y sin compromiso** de la portada o de la pantalla clave, que responde a lo que
+  has visto que se puede mejorar. Por defecto.
 - **Vídeo corto** enseñando lo que vi (solo si lo vas a grabar de verdad).
+
+Lo que se ofrece en cada mensaje lo decide su objetivo (Ajustes › Mensajes).
 
 Nunca una reunión en el primer mensaje.

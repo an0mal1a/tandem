@@ -22,14 +22,16 @@ La secuencia la redacta `outreach-writer` y la envía Pablo desde la bandeja
 
 ## Qué debe tener
 
-Con objetivo venta, hasta 3 problemas probados de esa web y una solución espejo (`sales-angles.md`).
+Con objetivo `boceto` (el de serie) o `venta`, hasta 3 problemas probados de esa web y una solución
+espejo (`sales-angles.md`). El objetivo lo elige cada cuenta en Ajustes › Mensajes.
 
 Ver `playbooks/email-style.md` (estructura y tono), `playbooks/sales-angles.md` (de hecho
 probado a frase) y `playbooks/reader-profiles.md` (quién lo lee):
 
 - Hechos probados (`[V: ...]` en las notas), contados como circunstancia, nunca como culpa.
 - Algo bueno y verdadero si lo hay. Ningún juicio sobre la web ni sobre quien la hizo.
-- Una sola pregunta de sí o no: notas, boceto o vídeo.
+- Una sola pregunta de sí o no con lo que ofrece el objetivo (de serie, un boceto gratis y sin
+  compromiso). Nada de «he apuntado unas cosas».
 - 3 emails como máximo (email 1, uno con valor nuevo, cierre). Sin firma ni baja en el
   cuerpo: las pone la bandeja.
 - `uv run python tools/lint_email.py <slug>` en OK antes de darlo por bueno.
