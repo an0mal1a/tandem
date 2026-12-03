@@ -155,3 +155,6 @@ sin estilos. El navegador sale por `tools/egress.py`, que solo deja conectar con
 Si el escaneo no encontró su web (p. ej. la ficha enlaza a Facebook), en la ficha de la bandeja se pone
 la buena («¿No es su web?»): se guarda aparte (`manual_url`) y `prospecting_bot.py scan --lead ID` la
 vuelve a escanear. Descartar en la bandeja saca su borrador de «Para enviar» (se guarda).
+**Briefing**: si la conversación está en «Interesado», «Boceto» o «Ganado» (o ya hay algo apuntado), la ficha
+enseña las preguntas de `config/briefing.yaml` (antes del boceto y antes de presupuestar) para apuntar
+respuestas y notas, con avisos, servicios aparte y las pendientes para copiar (`tools/briefing.py`). No envía nada.

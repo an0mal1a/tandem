@@ -1,0 +1,86 @@
+{# Briefing de un negocio interesado (tools/briefing.py). Se incluye en la ficha con `brief` en el contexto. #}
+<section class="card brief" aria-labelledby="briefing-title" id="briefing">
+  <header class="card-head">
+    <h2 id="briefing-title">{{ ui.icon('check') }}Briefing</h2>
+    <span class="card-meta">{% for p in brief.phases %}{{ p.label }} <b class="num">{{ p.done }}/{{ p.total }}</b>{% if not loop.last %} · {% endif %}{% endfor %}{% if brief.updated_at %} · guardado {{ ago(brief.updated_at) }}{% endif %}</span>
+  </header>
+  <div class="card-body">
+    <p class="fine brief-intro">Lo que hay que saber para que el boceto y la web salgan bien a la primera. Pregúntalo en una llamada o pega las pendientes en un mensaje, y apunta aquí lo que te digan. No se envía nada. Las preguntas están en <span class="mono">config/briefing.yaml</span>.</p>
+
+    {% if brief.warns or brief.extras %}
+    <div class="brief-flags">
+      {% if brief.warns %}
+      <div class="brief-flag is-warn">
+        <p class="brief-flag-title">{{ ui.icon('alert') }}Ojo</p>
+        <ul>{% for w in brief.warns %}<li>{{ w }}</li>{% endfor %}</ul>
+      </div>
+      {% endif %}
+      {% if brief.extras %}
+      <div class="brief-flag">
+        <p class="brief-flag-title">{{ ui.icon('layers') }}Aparte, a presupuestar</p>
+        <ul>{% for x in brief.extras %}<li>{{ x }}</li>{% endfor %}</ul>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('guardar_briefing', lead_id=card.id) }}" class="brief-form">
+      <input type="hidden" name="token" value="{{ token }}">
+      {% for p in brief.phases %}
+      <details class="brief-phase"{% if p.key == brief.focus %} open{% endif %}>
+        <summary>
+          {{ ui.icon('chevron', 'disclosure-icon') }}<span class="brief-phase-title">{{ p.label }}</span>
+          <span class="brief-count num">{{ p.done }} de {{ p.total }}</span>
+          {{ ui.meter(p.done, p.total, 'emerald' if p.done == p.total else 'accent', p.done ~ ' de ' ~ p.total ~ ' respondidas') }}
+        </summary>
+        <div class="brief-phase-body">
+          {% for g in p.groups %}
+          <fieldset class="brief-group">
+            <legend>{{ g.title }}</legend>
+            {% for q in g.questions %}
+            <div class="brief-q{% if q.done %} is-done{% endif %}">
+              <p class="brief-q-head">
+                <span class="brief-mark" aria-hidden="true">{% if q.done %}{{ ui.icon('check') }}{% endif %}</span>
+                <label for="bt-{{ q.key }}"><b>{{ q.label }}</b><span class="brief-ask">{{ q.ask }}</span></label>
+              </p>
+              {% if q.why %}<p class="fine brief-why">{{ q.why }}</p>{% endif %}
+              <div class="brief-fields">
+                {% if q.options %}
+                <select name="c_{{ q.key }}" aria-label="{{ q.label }}: respuesta">
+                  <option value="">Sin respuesta</option>
+                  {% for o in q.options %}<option value="{{ o.label }}"{% if o.label == q.choice %} selected{% endif %}>{{ o.label }}{% if o.extra %} · aparte{% endif %}</option>{% endfor %}
+                  {% if q.stale %}<option value="{{ q.choice }}" selected>{{ q.choice }} (ya no está en la lista)</option>{% endif %}
+                </select>
+                {% endif %}
+                <textarea id="bt-{{ q.key }}" name="t_{{ q.key }}" rows="{{ 2 if q.text else 1 }}" maxlength="{{ 4000 }}" placeholder="{{ 'Detalles y notas' if q.options else 'Su respuesta y tus notas' }}">{{ q.text }}</textarea>
+              </div>
+            </div>
+            {% endfor %}
+          </fieldset>
+          {% endfor %}
+          {% if p.pending_text %}
+          <details class="disclosure flat brief-copy">
+            <summary>{{ ui.icon('chevron', 'disclosure-icon') }}Las {{ p.total - p.done }} pendientes, para copiar en un mensaje</summary>
+            <label class="visually-hidden" for="pend-{{ p.key }}">Preguntas pendientes de «{{ p.label }}»</label>
+            <textarea id="pend-{{ p.key }}" class="copy-text" readonly rows="{{ [p.total - p.done + 2, 14]|min }}">{{ p.pending_text }}</textarea>
+            <p class="fine">Mejor en una llamada. Por escrito, manda solo las que necesites ya: una lista larga no se contesta.</p>
+          </details>
+          {% endif %}
+          <p class="brief-save"><button class="btn sm">{{ ui.icon('check') }}Guardar</button></p>
+        </div>
+      </details>
+      {% endfor %}
+
+      <label class="field brief-notes"><span>Notas generales</span><textarea name="notas" rows="3" maxlength="20000" placeholder="Lo que no encaja arriba: cómo fue la llamada, a quién enseñar el boceto, fechas que te han dado…">{{ brief.notes }}</textarea></label>
+      <p class="brief-actions"><button class="btn primary">{{ ui.icon('check') }}Guardar el briefing</button><span class="fine">Se guarda en la bandeja y queda en el historial.</span></p>
+    </form>
+
+    {% if brief.summary_text %}
+    <details class="disclosure brief-summary">
+      <summary>{{ ui.icon('chevron', 'disclosure-icon') }}Resumen de lo respondido, para copiar (propuesta o boceto)</summary>
+      <label class="visually-hidden" for="brief-resumen">Resumen del briefing</label>
+      <textarea id="brief-resumen" class="copy-text" readonly rows="{{ [brief.summary_text.count('\n') + 2, 28]|min }}">{{ brief.summary_text }}</textarea>
+    </details>
+    {% endif %}
+  </div>
+</section>

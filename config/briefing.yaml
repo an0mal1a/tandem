@@ -1,0 +1,302 @@
+# Briefing: lo que hay que preguntar a un negocio interesado para que el boceto y el proyecto
+# salgan bien a la primera. La bandeja lo enseña en la ficha cuando la conversación está marcada
+# como «Interesado», «Boceto» o «Ganado» (y siempre que ya haya algo apuntado). Ahí se apuntan las
+# respuestas y las notas, y se copian las preguntas pendientes para una llamada o un mensaje.
+#
+# Fases (cada pregunta tiene una; si no la pone, la de su sección):
+#   boceto    hace falta antes de preparar el boceto gratis
+#   proyecto  hace falta antes de presupuestar o de empezar la web
+#
+# Secciones: key, title, phase y questions.
+# Preguntas:
+#   key      identificador. No lo cambies si ya hay respuestas guardadas: dejarían de verse.
+#   label    nombre corto en la bandeja
+#   ask      cómo se lo preguntas al cliente. Sale tal cual en «Preguntas pendientes».
+#   why      para qué te sirve. Solo lo ves tú.
+#   phase    boceto o proyecto (opcional)
+#   options  respuestas cerradas (opcional). Cada una con:
+#              label  el texto
+#              extra  servicio aparte que hay que presupuestar (sale en «Aparte, a presupuestar»)
+#              warn   aviso para ti (sale arriba, en «Ojo»)
+# Todas tienen además un cuadro libre para la respuesta y tus notas.
+
+sections:
+  - key: negocio
+    title: El negocio y qué tiene que conseguir la web
+    phase: boceto
+    questions:
+      - key: objetivo
+        label: Objetivo de la web
+        ask: >-
+          Cuando alguien entra en vuestra web, ¿qué queréis que haga: reservar, llamar o
+          escribir por WhatsApp, pedir presupuesto, comprar…?
+        why: Decide el botón principal de la portada. Si dicen «de todo», pide que elijan uno.
+        options:
+          - label: Reservar o pedir cita
+          - label: Llamar o escribir por WhatsApp
+          - label: Pedir presupuesto
+          - label: Comprar online
+            extra: Tienda online (catálogo, pagos, envíos y condiciones de venta)
+          - label: Informarse y venir al local
+      - key: destacar
+        label: Qué destacar
+        ask: ¿Qué servicios o productos queréis que se vean primero? ¿Cuál os interesa más vender?
+        why: Orden de la portada y del menú. Arriba va lo que más les interesa vender, no lo que más tienen.
+      - key: diferencia
+        label: Por qué les eligen
+        ask: >-
+          ¿Por qué os eligen vuestros clientes y no a otro de la zona? ¿Qué dicen cuando os
+          recomiendan?
+        why: >-
+          El titular y los argumentos salen de aquí, no de frases genéricas. Contrástalo con sus
+          reseñas de Google.
+      - key: web_actual
+        label: Su web actual
+        ask: >-
+          De la web que tenéis ahora, ¿qué os gusta, qué os molesta y os llega algún cliente por
+          ella?
+        why: >-
+          Lo que funciona se conserva y sus quejas son el encargo real. Si no tienen web, pregunta
+          cómo les encuentran hoy.
+      - key: decide
+        label: Quién decide
+        ask: ¿Quién decide sobre la web y quién nos va a pasar el material?
+        why: Enseña el boceto a quien decide. Si hay socios, que lo vean todos a la vez.
+
+  - key: publico
+    title: Público y búsquedas (SEO)
+    phase: proyecto
+    questions:
+      - key: publico
+        label: Público
+        phase: boceto
+        ask: >-
+          ¿A quién queréis llegar: gente de la isla, turistas, empresas…? ¿Qué cliente es el que
+          más os interesa?
+        why: Marca el tono, las fotos y los idiomas, y qué busca cada uno en Google.
+      - key: idiomas
+        label: Idiomas
+        ask: ¿En qué idiomas tiene que estar la web? ¿Quién hace o revisa las traducciones?
+        why: Cada idioma suma textos, revisión y SEO propio. En Ibiza, el inglés casi siempre.
+        options:
+          - label: Solo español
+          - label: Español e inglés
+          - label: Tres idiomas o más
+            warn: >-
+              Tres idiomas o más: cuenta los textos, la traducción y el SEO de cada uno en el
+              presupuesto.
+      - key: zona
+        label: Zona
+        ask: "¿Qué zona cubrís: un pueblo, toda Ibiza, también Formentera, a domicilio…?"
+        why: >-
+          SEO local: la web y la ficha de Google tienen que decir lo mismo (zona, dirección y
+          horario).
+      - key: busquedas
+        label: Cómo les buscan
+        ask: Si alguien os buscara en Google sin saber vuestro nombre, ¿qué escribiría?
+        why: Primeras palabras clave. Luego se contrastan con datos (España y español).
+      - key: temporada
+        label: Temporada
+        ask: ¿Abrís todo el año? ¿Cuándo empieza vuestra temporada fuerte?
+        why: La web tiene que estar publicada y posicionando antes de la temporada, no en julio.
+
+  - key: marca
+    title: Marca y material
+    phase: boceto
+    questions:
+      - key: logo
+        label: Logo
+        ask: >-
+          ¿Tenéis logo? ¿Lo tenéis en el archivo original (SVG, AI, EPS o PDF) o solo como
+          imagen?
+        why: El original lo tiene quien lo diseñó o la imprenta que hizo sus tarjetas o el rótulo.
+        options:
+          - label: Sí, en vectorial
+          - label: Solo imagen (PNG o JPG)
+            warn: >-
+              Logo solo en imagen: pide el original a quien lo diseñó o a la imprenta. Si no
+              aparece, hay que redibujarlo.
+          - label: No tienen o hay que rehacerlo
+            extra: Branding (logo, colores y tipografías)
+      - key: colores
+        label: Colores y tipografías
+        ask: ¿Tenéis colores y tipografías definidos o un manual de marca?
+        why: Si no, se sacan del logo y se proponen en el boceto.
+        options:
+          - label: Manual de marca
+          - label: Colores sueltos
+          - label: Nada definido
+            warn: >-
+              Sin colores ni tipografías: se proponen en el boceto. Si tampoco hay logo, van en el
+              branding.
+      - key: fotos
+        label: Fotos
+        ask: >-
+          ¿Tenéis fotos propias y recientes del local, del equipo y de lo que hacéis? ¿Las hizo un
+          fotógrafo?
+        why: Las fotos venden más que el diseño. Bancos de imágenes, solo de apoyo.
+        options:
+          - label: Profesionales y recientes
+          - label: Del móvil o antiguas
+            warn: Fotos del móvil o antiguas, valen para el boceto. Para la web, propón una sesión.
+          - label: No tienen
+            extra: Sesión de fotos
+      - key: tono
+        label: Tono
+        ask: "¿Cómo queréis sonar: cercanos, de lujo, familiares, técnicos…? ¿De tú o de usted?"
+        why: Marca el estilo del boceto y de los textos.
+      - key: referencias
+        label: Webs de referencia
+        ask: >-
+          ¿Qué webs os gustan, sean o no de vuestro sector? ¿Y alguna que no? ¿Qué os gusta de
+          cada una?
+        why: Ahorra rondas de cambios. Pide el porqué, no solo el enlace.
+      - key: textos
+        label: Textos
+        phase: proyecto
+        ask: "¿Quién escribe los textos: los tenéis, los escribís vosotros o os los preparo yo?"
+        why: Los textos son lo que más retrasa una web.
+        options:
+          - label: Los dan ellos
+            warn: Los textos los da el cliente, pon fecha de entrega en la propuesta.
+          - label: Aprovechar los de la web actual
+          - label: Los preparo yo
+            extra: Redacción de textos
+
+  - key: contenido
+    title: Contenido y funciones
+    phase: proyecto
+    questions:
+      - key: paginas
+        label: Páginas
+        ask: >-
+          ¿Qué tiene que haber en la web: servicios, carta o precios, galería, equipo, opiniones,
+          blog, contacto…?
+        why: Es el mapa de la web y el alcance del presupuesto.
+      - key: reservas
+        label: Reservas y citas
+        ask: >-
+          ¿Usáis ya algún sistema de reservas, citas o pedidos (TheFork, CoverManager, Booking,
+          Calendly…)? ¿Queréis seguir con él?
+        why: Si ya lo tienen y les va bien, se integra, no se rehace.
+        options:
+          - label: Tienen uno y se queda
+          - label: Quieren uno nuevo
+            extra: Reservas o citas online (herramienta o a medida)
+          - label: No hace falta
+      - key: actualizar
+        label: Qué actualizan ellos
+        ask: "¿Qué vais a cambiar vosotros y cada cuánto: carta, precios, horarios, eventos, ofertas…?"
+        why: Decide qué se hace editable. Lo que cambia cada semana no puede depender de ti.
+      - key: contacto
+        label: Contacto
+        ask: >-
+          ¿Por dónde queréis que os contacten: teléfono, WhatsApp, email, formulario? ¿Quién
+          contesta y en qué horario?
+        why: Si nadie atiende el WhatsApp, no va como botón principal.
+      - key: procesos
+        label: Trabajo a mano
+        ask: >-
+          ¿Hay algo que hagáis a mano cada día: reservas por WhatsApp, presupuestos en Excel,
+          papeles de clientes…?
+        why: Posible software a medida (ángulos S de playbooks/sales-angles.md). Aquí se pregunta, no se vende.
+
+  - key: tecnico
+    title: Dominio, correo y accesos
+    phase: proyecto
+    questions:
+      - key: dominio
+        label: Dominio
+        ask: Vuestro dominio (lo de .com o .es), ¿a nombre de quién está y quién tiene las claves?
+        why: Sin acceso al dominio no se publica. Tiene que estar a nombre del negocio, no de un proveedor.
+        options:
+          - label: Lo tienen ellos, con acceso
+          - label: Lo lleva otra persona o empresa
+            warn: Dominio en manos de otro, consigue el acceso (o la transferencia) antes de empezar.
+          - label: No tienen dominio
+            warn: Sin dominio, que lo registren a nombre del negocio.
+      - key: correo
+        label: Correo
+        ask: >-
+          ¿Usáis correo con vuestro dominio (info@…)? ¿Dónde está: Google Workspace, Microsoft
+          365, el hosting…?
+        why: >-
+          Cambiar de hosting o tocar los DNS puede dejarles sin correo. Apunta dónde está antes de
+          mover nada.
+        options:
+          - label: Google Workspace o Microsoft 365
+          - label: En el hosting de la web
+            warn: >-
+              Correo en el hosting: si cambia el hosting, hay que mover el correo antes, sin que
+              nadie se quede sin email.
+          - label: No usan correo propio
+      - key: hosting
+        label: Hosting
+        ask: >-
+          ¿Dónde está alojada la web actual, hasta cuándo está pagada y hay permanencia con alguna
+          empresa?
+        why: >-
+          Marca cuándo se puede cambiar. Antes del cambio, lista las páginas que reciben visitas
+          para redirigirlas.
+      - key: accesos
+        label: Accesos de Google
+        ask: >-
+          ¿Tenéis acceso a vuestra ficha de Google, a Google Analytics y a Search Console? ¿Quién
+          los lleva?
+        why: >-
+          Pide que te añadan como administrador, nunca sus contraseñas. En búsquedas locales, la
+          ficha pesa tanto como la web.
+
+  - key: legal
+    title: Datos legales
+    phase: proyecto
+    questions:
+      - key: empresa
+        label: Datos del aviso legal
+        ask: "¿Qué datos van en el aviso legal: nombre o razón social, NIF o CIF y dirección fiscal?"
+        why: La LSSI los pide en cualquier web de un negocio.
+      - key: privacidad
+        label: Privacidad y cookies
+        ask: >-
+          ¿Tenéis ya los textos de privacidad y cookies, de vuestra gestoría o de una consultora de
+          protección de datos?
+        why: Son responsabilidad del negocio. Tú montas el aviso de cookies.
+        options:
+          - label: Los tienen
+          - label: Los prepara su gestoría o consultora
+          - label: No tienen nada
+            warn: Sin textos legales, que los encarguen a su gestoría o a una consultora antes de publicar.
+      - key: derechos
+        label: Derechos del material
+        ask: >-
+          Las fotos, vídeos, música y textos que nos paséis, ¿son vuestros o tenéis permiso para
+          usarlos?
+        why: Fotos sacadas de Google o de otra web pueden traer reclamaciones.
+        options:
+          - label: Son suyos o tienen permiso
+          - label: Hay material de otros
+            warn: Material de otros, no se publica sin permiso. Sustitúyelo o pide autorización por escrito.
+
+  - key: plazos
+    title: Plazos, presupuesto y después
+    phase: proyecto
+    questions:
+      - key: plazo
+        label: Plazo
+        ask: ¿Para cuándo la necesitáis y por qué esa fecha (temporada, apertura, un evento…)?
+        why: Se planifica hacia atrás desde esa fecha. Si no la hay, ponla tú en la propuesta.
+      - key: presupuesto
+        label: Presupuesto
+        ask: ¿Tenéis un presupuesto pensado, aunque sea aproximado?
+        why: Para proponer lo que cabe, no lo ideal. Nunca en el primer contacto.
+      - key: mantenimiento
+        label: Mantenimiento
+        ask: Cuando esté publicada, ¿quién se encarga de actualizarla y de que siga funcionando?
+        why: >-
+          Sin mantenimiento, una web se estropea con el tiempo (actualizaciones, copias,
+          renovación del dominio).
+        options:
+          - label: Ellos mismos
+          - label: Conmigo, con mantenimiento mensual
+            extra: Mantenimiento mensual
+          - label: Sin decidir

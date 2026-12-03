@@ -73,6 +73,9 @@ CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, started_at TEXT, finished_at TEXT, summary TEXT
 );
 CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS briefings (
+    lead_id TEXT PRIMARY KEY, answers TEXT NOT NULL DEFAULT '{}', notes TEXT, updated_at TEXT
+);
 """
 # Columnas añadidas después: se crean en las bases de datos que ya existían.
 #   messages.html       versión HTML enviada (solo si la firma tiene HTML)
@@ -93,6 +96,7 @@ CLOSED_OUTCOMES = ("baja", "rebote", "no_interesa", "perdido")
 STAGES = {
     "baja": "Baja",
     "ganado": "Ganado",
+    "boceto": "En boceto",
     "perdido": "Perdido",
     "respondio": "Respondió",
     "cambio_email": "Cambió de email",
@@ -115,7 +119,7 @@ STAGES = {
 }
 STAGE_ORDER = {key: i for i, key in enumerate(STAGES)}
 OUTCOMES = {
-    "": "", "interesado": "Interesado", "no_ahora": "Ahora no", "no_interesa": "No le interesa",
+    "": "", "interesado": "Interesado", "boceto": "Boceto", "no_ahora": "Ahora no", "no_interesa": "No le interesa",
     "ganado": "Ganado", "perdido": "Perdido", "baja": "Baja", "rebote": "Rebotado",
     "sin_respuesta": "Sin respuesta", "cambio": "Cambió de email",
 }
@@ -855,7 +859,7 @@ class CRM:
 
     def has_replied(self, thread: dict, to: str = "") -> bool:
         """Si ese negocio ya ha contestado (por email o marcado a mano): entonces ya no es un envío en frío."""
-        if (thread.get("outcome") or "") in ("interesado", "no_ahora", "ganado") or thread.get("status") == "replied":
+        if (thread.get("outcome") or "") in ("interesado", "boceto", "no_ahora", "ganado") or thread.get("status") == "replied":
             return True
         with closing(self.connect()) as conn:
             return conn.execute("""SELECT 1 FROM messages WHERE direction = 'in' AND kind = 'respuesta'
@@ -1124,7 +1128,7 @@ class CRM:
             status = "closed" if closed else ("replied" if thread["status"] == "replied" else thread["status"])
             conn.execute("UPDATE threads SET outcome = ?, remind_at = ?, status = ?, updated_at = ? WHERE id = ?",
                          (outcome, remind_at if outcome == "no_ahora" else None, status, common.now_iso(), thread_id))
-            if closed or outcome in ("interesado", "no_ahora"):
+            if closed or outcome in ("interesado", "boceto", "no_ahora"):
                 conn.execute("UPDATE messages SET status = 'skipped' WHERE thread_id = ? AND status = 'draft' AND step > 1", (thread_id,))
             if outcome == "baja":
                 if thread["to_addr"]:
@@ -1132,6 +1136,28 @@ class CRM:
                 self.suppress_lead(conn, thread["lead_id"])
             self.log(conn, "estado", f"Marcado como «{OUTCOMES[outcome] or 'sin estado'}»"
                      + (f", recordar el {remind_at}" if outcome == "no_ahora" else "") + ".", thread["lead_id"], thread_id)
+
+    # --- briefing de un negocio interesado (preguntas en config/briefing.yaml, ver tools/briefing.py) ----
+
+    def briefing(self, lead_id: str) -> dict:
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT * FROM briefings WHERE lead_id = ?", (lead_id,)).fetchone()
+        if not row:
+            return {"answers": {}, "notes": "", "updated_at": None}
+        return {"answers": _json(row["answers"]), "notes": row["notes"] or "", "updated_at": row["updated_at"]}
+
+    def save_briefing(self, lead_id: str, answers: dict, notes: str, detail: str = "") -> bool:
+        """Guarda respuestas y notas. Devuelve False (y no deja rastro en el historial) si no cambia nada."""
+        before = self.briefing(lead_id)
+        if before["answers"] == answers and before["notes"] == notes:
+            return False
+        with closing(self.connect()) as conn, conn:
+            conn.execute("""INSERT INTO briefings(lead_id, answers, notes, updated_at) VALUES (?, ?, ?, ?)
+                            ON CONFLICT(lead_id) DO UPDATE SET answers = excluded.answers, notes = excluded.notes,
+                                updated_at = excluded.updated_at""",
+                         (lead_id, json.dumps(answers, ensure_ascii=False), notes, common.now_iso()))
+            self.log(conn, "briefing", detail or "Briefing guardado.", lead_id)
+        return True
 
     def pause(self, thread_id: int, paused: bool) -> None:
         thread = self.thread(thread_id)
@@ -1361,6 +1387,8 @@ class CRM:
             return "perdido"
         if outcome == "cambio":
             return "cambio_email"
+        if outcome == "boceto":
+            return "boceto"
         if status == "replied" or outcome in ("interesado", "no_ahora"):
             return "respondio"
         if status in ("active", "paused"):
@@ -1478,7 +1506,7 @@ class CRM:
             bounces = conn.execute("""SELECT COUNT(*) FROM messages WHERE direction = 'in' AND classification = 'rebote'
                                       AND received_at >= ?""", (since,)).fetchone()[0]
             optouts = conn.execute("SELECT COUNT(*) FROM suppressions WHERE reason = 'baja' AND created_at >= ?", (since,)).fetchone()[0]
-            interested = conn.execute("SELECT COUNT(*) FROM threads WHERE outcome IN ('interesado', 'ganado') AND updated_at >= ?",
+            interested = conn.execute("SELECT COUNT(*) FROM threads WHERE outcome IN ('interesado', 'boceto', 'ganado') AND updated_at >= ?",
                                       (since,)).fetchone()[0]
         first, total = self.sent_today()
         return {"days": days, "started": started, "sent": sent, "replied": replied, "bounces": bounces,

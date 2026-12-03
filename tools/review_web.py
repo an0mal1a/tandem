@@ -51,6 +51,7 @@ from werkzeug.local import LocalProxy
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import accounts as accounts_module
+import briefing
 import common
 import lead_score
 import mailer
@@ -170,12 +171,13 @@ PHASES = (
     ("borrador", "Borrador", ("listo", "sin_email"), "teal"),
     ("secuencia", "En secuencia", ("secuencia", "cerrado"), "amber"),
     ("respondio", "Respondió", ("respondio",), "emerald"),
+    ("boceto", "Boceto", ("boceto",), "lime"),
     ("ganado", "Ganado", ("ganado",), "navy"),
 )
 PHASE_STAGES = {key: stages for key, _, stages, _ in PHASES}
 CLOSED_STAGES = ("perdido", "baja", "descartado_ia", "descartado", "fuera", "descubierto")
 STAGE_TONES = {
-    "baja": "rose", "ganado": "navy", "perdido": "slate", "respondio": "emerald", "cambio_email": "amber",
+    "baja": "rose", "ganado": "navy", "boceto": "lime", "perdido": "slate", "respondio": "emerald", "cambio_email": "amber",
     "secuencia": "amber",
     "cerrado": "slate", "listo": "teal", "sin_email": "amber", "analizando": "violet", "en_cola": "violet",
     "analisis_fallido": "rose", "analizado": "slate", "aprobado": "indigo", "dudoso": "amber",
@@ -188,7 +190,7 @@ THREAD_FILTERS = {"": "Todas", "replied": "Con respuesta", "active": "En secuenc
 THREAD_LABELS = {"draft": "Borrador", "active": "En secuencia", "replied": "Respondió", "paused": "Pausada",
                  "closed": "Cerrada"}
 THREAD_TONES = {"draft": "slate", "active": "amber", "replied": "emerald", "paused": "slate", "closed": "slate"}
-OUTCOME_TONES = {"interesado": "emerald", "no_ahora": "amber", "no_interesa": "slate", "ganado": "navy",
+OUTCOME_TONES = {"interesado": "emerald", "boceto": "lime", "no_ahora": "amber", "no_interesa": "slate", "ganado": "navy",
                  "perdido": "slate", "baja": "rose", "rebote": "rose", "sin_respuesta": "slate", "cambio": "amber"}
 VERDICTS = {
     "no_website": "Sin web propia",
@@ -687,7 +689,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         return {"sheets": SHEETS, "nav": ADMIN_NAV if current.account.admin else NAV, "icons": ICONS, "token": token(),
                 "stages": STAGES, "account": current.account, "owner": current.owner, "brand_sub": brand_sub(),
                 "stage_tones": STAGE_TONES, "ai_tones": AI_TONES, "thread_filters": THREAD_FILTERS,
-                "thread_labels": THREAD_LABELS, "thread_tones": THREAD_TONES, "outcome_tones": OUTCOME_TONES, "outcomes": OUTCOMES, "verdicts": VERDICTS,
+                "thread_labels": THREAD_LABELS, "thread_tones": THREAD_TONES, "outcome_tones": OUTCOME_TONES, "outcomes": OUTCOMES, "briefing_outcomes": briefing.OUTCOMES, "verdicts": VERDICTS,
                 "ai_labels": AI_LABELS, "band_labels": BAND_LABELS, "thresholds": current.thresholds,
                 "mail_ready": current.transport is not None,
                 "test_mode": bool(cfg and cfg.test_to), "mail_from": cfg.from_email if cfg else "",
@@ -1032,6 +1034,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 analysis_draft = found.name if found else None
         row = next((r for r in crm.lead_rows() if r["id"] == lead_id), {})
         context["lead_live"] = bool(task_rows(lead_id))
+        context.update(briefing_context(lead_id, thread, card["business"].get("name") or ""))
         return page("crm/lead.html", "prospectos", **context, messages=messages, analysis_html=analysis_html,
                     events=crm.events(lead_id), stage=row.get("stage", ""), row=row, analysis_draft=analysis_draft,
                     here=request.full_path.rstrip("?"), default_channel=crm.default_channel(lead_id),
@@ -1155,6 +1158,46 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                if draft else "Descartado.",
                "pending": "Ha vuelto a pendiente."}[action])
         return redirect(next_url(url_for("lead", lead_id=lead_id)), code=303)
+
+    def briefing_context(lead_id: str, thread: dict | None, name: str) -> dict:
+        """El briefing de la ficha: cuando la conversación está en «Interesado», «Boceto» o «Ganado», o ya
+        hay algo apuntado (así no se pierde de vista si luego cambia el estado)."""
+        saved = crm.briefing(lead_id)
+        outcome = (thread or {}).get("outcome") or ""
+        if outcome not in briefing.OUTCOMES and not (saved["answers"] or saved["notes"]):
+            return {"brief": None, "brief_error": ""}
+        try:
+            sections = briefing.load()
+        except briefing.BriefingError as exc:
+            return {"brief": None, "brief_error": str(exc)}
+        if not sections:
+            return {"brief": None, "brief_error": "No hay preguntas: falta config/briefing.yaml."}
+        view = briefing.state(sections, saved, name)
+        view["focus"] = briefing.focus(view, outcome)
+        return {"brief": view, "brief_error": ""}
+
+    @app.post("/lead/<lead_id>/briefing")
+    def guardar_briefing(lead_id: str):
+        """Respuestas y notas del briefing. Solo se guardan en la bandeja: no se envía nada."""
+        check_token()
+        if not LEAD_PATTERN.fullmatch(lead_id):
+            abort(404)
+        card = queue.card(lead_id) or abort(404)
+        try:
+            sections = briefing.load()
+        except briefing.BriefingError as exc:
+            flash(f"No se ha guardado: {exc}")
+            return redirect(url_for("lead", lead_id=lead_id) + "#briefing", code=303)
+        before = crm.briefing(lead_id)
+        answers = briefing.clean(sections, request.form, before["answers"])
+        notes = briefing.clean_notes(request.form.get("notas", ""))
+        view = briefing.state(sections, {"answers": answers, "notes": notes}, card["business"].get("name") or "")
+        done = briefing.progress(view)
+        if crm.save_briefing(lead_id, answers, notes, f"Briefing guardado: {done}."):
+            flash(f"Briefing guardado: {done}.")
+        else:
+            flash("El briefing no tenía cambios.")
+        return redirect(url_for("lead", lead_id=lead_id) + "#briefing", code=303)
 
     @app.post("/lead/<lead_id>/analizar")
     def analyze(lead_id: str):
@@ -1402,7 +1445,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             abort(400)
         try:
             crm.set_outcome(thread_id, outcome, remind)
-            flash(f"Marcado: {OUTCOMES.get(outcome) or 'sin estado'}.")
+            flash(f"Marcado: {OUTCOMES.get(outcome) or 'sin estado'}."
+                  + (" En su ficha tienes el briefing con lo que hay que preguntarle." if outcome in briefing.OUTCOMES else ""))
         except CRMError as exc:
             flash(str(exc))
         return redirect(next_url(url_for("hilo", thread_id=thread_id)), code=303)

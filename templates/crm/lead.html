@@ -38,6 +38,8 @@
 
 <div class="detail">
   <div class="detail-main">
+    {% if brief %}{% include "crm/_briefing.html" %}
+    {% elif brief_error %}<p class="note pad">{{ ui.icon('alert') }}<span>El briefing no se puede enseñar: {{ brief_error }}</span></p>{% endif %}
     <section class="card" aria-labelledby="ia">
       <header class="card-head"><h2 id="ia">{{ ui.icon('sparkles') }}Revisor IA</h2>{% if ai %}<span class="card-meta">{{ ai.model }}{% if ai.cost %} · USD {{ '%.4f'|format(ai.cost) }}{% endif %} · {{ fmt(ai.reviewed_at) }}</span>{% endif %}</header>
       <div class="card-body">

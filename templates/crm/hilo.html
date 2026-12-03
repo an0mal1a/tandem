@@ -21,6 +21,7 @@
       </div>
       <div class="actions">
         <a class="btn" href="{{ url_for('lead', lead_id=thread.lead_id) }}">{{ ui.icon('file') }}Ficha</a>
+        {% if thread.outcome in briefing_outcomes %}<a class="btn" href="{{ url_for('lead', lead_id=thread.lead_id) }}#briefing">{{ ui.icon('check') }}Briefing</a>{% endif %}
         {% if thread.status in ['active', 'paused'] and not (wa or dm) %}
         <form method="post" action="{{ url_for('pausa', thread_id=thread.id) }}">
           <input type="hidden" name="token" value="{{ token }}">
@@ -37,7 +38,7 @@
       <input type="hidden" name="token" value="{{ token }}">
       <span class="decision-label">Marcar como</span>
       <span class="segmented">
-        {% for key, label in [('interesado', 'Interesado'), ('no_interesa', 'No le interesa'), ('ganado', 'Ganado'), ('perdido', 'Perdido'), ('baja', 'Baja')] + ([('sin_respuesta', 'Sin respuesta')] if (wa or dm) else []) %}
+        {% for key, label in [('interesado', 'Interesado'), ('boceto', 'Boceto'), ('no_interesa', 'No le interesa'), ('ganado', 'Ganado'), ('perdido', 'Perdido'), ('baja', 'Baja')] + ([('sin_respuesta', 'Sin respuesta')] if (wa or dm) else []) %}
         <button name="outcome" value="{{ key }}" aria-pressed="{{ 'true' if thread.outcome == key else 'false' }}">{{ label }}</button>
         {% endfor %}
       </span>

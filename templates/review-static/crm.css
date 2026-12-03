@@ -49,6 +49,7 @@
 .t-emerald { --tone-bg: #e9f8ee; --tone-fg: #15803d; --tone-dot: #22c55e; }
 .t-amber   { --tone-bg: #fdf5e1; --tone-fg: #935606; --tone-dot: #f59e0b; }
 .t-rose    { --tone-bg: #fdedf0; --tone-fg: #b91c3c; --tone-dot: #f43f5e; }
+.t-lime    { --tone-bg: #f1f8e4; --tone-fg: #4d7c0f; --tone-dot: #84cc16; }
 .t-navy    { --tone-bg: #e7ebf3; --tone-fg: #1e293b; --tone-dot: #1e293b; }
 .t-accent  { --tone-bg: var(--accent-tint); --tone-fg: var(--accent-ink); --tone-dot: var(--accent-bright); }
 .t-ink     { --tone-bg: #f0f3f7; --tone-fg: #334155; --tone-dot: #64748b; }
@@ -918,3 +919,57 @@ body.taskframe { min-height: 0; margin: 0; padding: 1px; background: transparent
 .key-row { width: 100%; max-width: 560px; }
 .key-row input[type="password"] { flex: 1 1 260px; min-width: 0; }
 .profile-text { width: 100%; min-height: 420px; padding: 10px 12px; font: 13px/1.55 var(--mono); }
+
+/* --- briefing de un negocio interesado (ficha) ------------------------------------------ */
+
+.brief { border-top: 0; }
+.brief-intro { max-width: 82ch; margin-bottom: 14px; }
+.brief-flags { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.brief-flag { padding: 10px 14px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--raise); font-size: 12.5px; color: var(--ink-2); }
+.brief-flag.is-warn { border-color: #f3dca6; background: #fdf8ea; }
+.brief-flag-title { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-weight: 650; color: var(--ink); }
+.brief-flag-title .icon { width: 14px; height: 14px; color: var(--muted); }
+.brief-flag.is-warn .brief-flag-title .icon { color: #b26a00; }
+.brief-flag ul { padding-left: 18px; }
+.brief-flag li + li { margin-top: 3px; }
+
+.brief-form { display: grid; gap: 10px; }
+.brief-phase { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.brief-phase > summary { display: flex; align-items: center; gap: 8px; padding: 10px 14px; list-style: none; cursor: pointer; }
+.brief-phase > summary::-webkit-details-marker { display: none; }
+.brief-phase > summary:hover .brief-phase-title { color: var(--accent-ink); }
+.brief-phase-title { font-size: 13px; font-weight: 650; color: var(--ink); }
+.brief-count { margin-left: auto; font-size: 12px; color: var(--muted); }
+.brief-phase > summary .meter { flex: 0 0 120px; height: 5px; }
+.brief-phase[open] > summary { border-bottom: 1px solid var(--line-soft); }
+.brief-phase-body { display: grid; gap: 4px; padding: 4px 14px 12px; }
+
+.brief-group { min-width: 0; margin: 0; padding: 0; border: 0; }
+.brief-group legend { padding: 12px 0 4px; font-size: 11.5px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); }
+.brief-q { display: grid; gap: 4px; padding: 9px 0 10px; border-top: 1px solid var(--line-soft); }
+.brief-group legend + .brief-q { border-top: 0; }
+.brief-q-head { display: flex; align-items: baseline; gap: 8px; }
+.brief-q-head label { font-size: 13px; color: var(--ink-2); }
+.brief-q-head b { margin-right: 6px; font-weight: 650; color: var(--ink); }
+.brief-mark { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 16px;
+  border: 1.5px solid #cbd5e1; border-radius: 99px; transform: translateY(3px); }
+.brief-mark .icon { width: 11px; height: 11px; stroke-width: 2.5; color: #fff; }
+.brief-q.is-done .brief-mark { border-color: #22c55e; background: #22c55e; }
+.brief-why { max-width: 82ch; padding-left: 24px; }
+.brief-fields { display: flex; align-items: flex-start; gap: 8px; padding-left: 24px; }
+.brief-fields select { flex: 0 1 260px; max-width: 260px; }
+.brief-fields textarea { flex: 1 1 auto; min-width: 0; min-height: 32px; padding: 6px 10px; line-height: 1.45; resize: vertical; }
+.brief-copy { margin-top: 8px; }
+.brief-copy .fine { margin-top: 6px; }
+.copy-text { display: block; width: 100%; padding: 10px 12px; background: var(--raise); font: 400 13px/1.6 var(--font); color: var(--ink-2); resize: vertical; }
+.brief-save { margin-top: 6px; }
+.brief-notes textarea { width: 100%; padding: 8px 10px; line-height: 1.5; resize: vertical; }
+.brief-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.brief-summary { margin-top: 14px; border: 1px solid var(--line); border-radius: 9px; }
+.brief-summary .copy-text { border: 0; border-top: 1px solid var(--line-soft); border-radius: 0 0 9px 9px; }
+@media (max-width: 860px) {
+  .brief-fields { flex-direction: column; align-items: stretch; padding-left: 0; }
+  .brief-fields select { flex: none; max-width: none; }
+  .brief-why { padding-left: 0; }
+  .brief-phase > summary .meter { display: none; }
+}
