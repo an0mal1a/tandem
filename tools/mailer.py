@@ -89,8 +89,10 @@ class MailConfig:
 
 
 def build(cfg: MailConfig, to: str, subject: str, body: str, in_reply_to: str = "",
-          references: list[str] | None = None, html: str = "") -> EmailMessage:
-    """Texto plano y, si hay `html` (firma HTML), una alternativa HTML con el mismo contenido."""
+          references: list[str] | None = None, html: str = "",
+          attachments: list[tuple[str, bytes, str]] | tuple = ()) -> EmailMessage:
+    """Texto plano y, si hay `html` (firma HTML), una alternativa HTML con el mismo contenido.
+    `attachments`: (nombre, contenido, tipo MIME) de cada archivo adjunto."""
     msg = EmailMessage(policy=email.policy.SMTP)
     real_to = to
     if cfg.test_to:
@@ -114,6 +116,11 @@ def build(cfg: MailConfig, to: str, subject: str, body: str, in_reply_to: str = 
     msg.set_content(body, subtype="plain", charset="utf-8", cte="quoted-printable")
     if html:
         msg.add_alternative(html, subtype="html", charset="utf-8", cte="quoted-printable")
+    for name, data, mime in attachments:
+        maintype, _, subtype = (mime or "").partition("/")
+        if not maintype or not subtype:
+            maintype, subtype = "application", "octet-stream"
+        msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=name)
     return msg
 
 

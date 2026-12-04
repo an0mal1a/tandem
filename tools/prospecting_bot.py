@@ -722,6 +722,13 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     try:
+        copied = common.seed_config()
+    except OSError as exc:  # config/ de solo lectura: config_file() sigue leyendo los de la imagen
+        LOG.warning("No se pudieron copiar a config/ los archivos nuevos de la imagen: %s", exc)
+    else:
+        if copied:
+            LOG.info("Archivos nuevos copiados a config/ desde la imagen: %s", ", ".join(copied))
+    try:
         if args.cuenta and args.action in ("serve", "cuentas"):
             raise RuntimeError("La bandeja y «cuentas» son de todas las cuentas: lánzalos sin --cuenta.")
         if args.action == "cuentas" or args.cuenta or args.action == "serve":

@@ -14,15 +14,38 @@ ROOT = Path(os.environ.get("PROSPECTING_ROOT") or Path(__file__).resolve().paren
 PROSPECTS = ROOT / "prospects"
 PIPELINE = ROOT / "pipeline" / "index.csv"
 CONFIG = ROOT / "config"
+# Copia de config/ que trae la imagen de Docker fuera del volumen (ver Dockerfile). Con config/ montado
+# como volumen, los archivos nuevos del repo (p. ej. briefing.yaml) solo llegan por aquí.
+CONFIG_BASE = Path(os.environ["TANDEM_CONFIG_BASE"]) if os.environ.get("TANDEM_CONFIG_BASE", "").strip() else None
 
 
 def config_file(name: str) -> Path:
     """Un archivo de configuración de la cuenta que lanzó el proceso (TANDEM_CONFIG_DIR, lo pone la
-    bandeja) o, si no hay o no lo tiene, el de config/."""
+    bandeja) o, si no hay o no lo tiene, el de config/ (y si config/ tampoco, el de la imagen)."""
     custom = os.environ.get("TANDEM_CONFIG_DIR", "").strip()
     if custom and (Path(custom) / name).is_file():
         return Path(custom) / name
+    if not (CONFIG / name).is_file() and CONFIG_BASE and (CONFIG_BASE / name).is_file():
+        return CONFIG_BASE / name
     return CONFIG / name
+
+
+def seed_config(base: Path | None = None, target: Path | None = None) -> list[str]:
+    """Copia a config/ los archivos de la imagen que le faltan (nunca pisa uno que ya está: los de Ajustes
+    se quedan como los dejaste). Devuelve las rutas copiadas, relativas a config/."""
+    import shutil
+
+    base, target = base or CONFIG_BASE, target or CONFIG
+    if base is None or not base.is_dir() or base.resolve() == target.resolve():
+        return []
+    copied = []
+    for source in sorted(base.rglob("*")):
+        destination = target / source.relative_to(base)
+        if source.is_file() and not destination.exists():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination)
+            copied.append(source.relative_to(base).as_posix())
+    return copied
 
 PIPELINE_FIELDS = [
     "slug", "name", "url", "status", "potential", "opportunity_score",

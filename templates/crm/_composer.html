@@ -13,7 +13,7 @@
   </header>
   {% if draft and draft.note %}<p class="note">{{ ui.icon('sparkles') }}Sugerencia: {{ draft.note }}</p>{% endif %}
   {% if draft and draft.status == 'failed' %}<p class="note bad-text">{{ ui.icon('alert') }}No salió: {{ draft.error or 'error del servidor de correo' }}. Sigue aquí para reintentarlo.</p>{% endif %}
-  <form method="post" action="{{ url_for('responder', thread_id=thread.id) }}" class="mail-form">
+  <form method="post" action="{{ url_for('responder', thread_id=thread.id) }}" class="mail-form" enctype="multipart/form-data">
     <input type="hidden" name="token" value="{{ token }}">
     {% if from_lead %}<input type="hidden" name="next" value="lead">{% endif %}
     <div class="mail-fields">
@@ -32,6 +32,7 @@
       {% for e in draft.soft %}<li class="is-soft">{{ ui.icon('info') }}<span>{{ e }}</span></li>{% endfor %}
     </ul>
     {% endif %}
+    {% with files=(draft.attachments if draft else []) or [], editable=True, remove_action='' %}{% include "crm/_attachments.html" %}{% endwith %}
     {% if draft and draft.preview %}
     <details class="disclosure">
       <summary>{{ ui.icon('chevron', 'disclosure-icon') }}Ver exactamente lo que se envía{% if draft.preview.html %} (texto y HTML){% endif %}</summary>

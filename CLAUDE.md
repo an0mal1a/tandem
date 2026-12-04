@@ -83,7 +83,10 @@ ve anticuada. También compara lo que dice la web con lo que dice su ficha de Go
    herramienta son EE. UU./inglés y dan datos que no sirven.
 6. **Ningún agente ni el bot envían ni programan emails o mensajes.** Solo escriben borradores en
    `outreach/`. Envía únicamente Pablo, con el botón «Enviar» de la bandeja, que comprueba
-   bajas, topes diarios y el lint antes de usar el SMTP y lo registra todo. Los WhatsApp y los
+   bajas, topes diarios y el lint antes de usar el SMTP y lo registra todo. Pablo puede marcar
+   «Sin restricciones» para saltarse el lint, los topes y el descarte en ese envío (queda en el
+   registro); las bajas, los rebotes y las conversaciones cerradas bloquean siempre. Los emails
+   pueden llevar adjuntos (`<datos de la cuenta>/adjuntos/`, tabla `attachments`). Los WhatsApp y los
    mensajes por Instagram o Facebook no salen nunca de la bandeja ni de una API: Pablo los envía
    desde su móvil o su cuenta. Nada de leer Instagram o Facebook con programas.
 7. **Hallazgos de seguridad no son un gancho comercial.** Van a la sección 8 del análisis y se
@@ -109,7 +112,7 @@ ve anticuada. También compara lo que dice la web con lo que dice su ficha de Go
     `playbooks/whatsapp-style.md`, `playbooks/social-style.md`, `playbooks/sales-angles.md` y
     `playbooks/reader-profiles.md`.
     Antes de entregar: `uv run python tools/lint_email.py <slug>` (la bandeja no deja enviar lo
-    que el lint marca como ofensivo).
+    que el lint marca como ofensivo salvo que Pablo marque «Sin restricciones»).
 
 ## Estilo
 

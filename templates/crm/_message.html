@@ -61,7 +61,7 @@
   </form>
   {% elif editable %}
   {% if msg.note and msg.step == 1 %}<p class="note mail-note">{{ ui.icon('sparkles') }}<span>{{ msg.note }}</span></p>{% endif %}
-  <form method="post" action="{{ url_for('send_message', message_id=msg.id) }}" class="mail-form">
+  <form method="post" action="{{ url_for('send_message', message_id=msg.id) }}" class="mail-form" enctype="multipart/form-data">
     <input type="hidden" name="token" value="{{ token }}">
     {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
     <div class="mail-fields">
@@ -85,6 +85,7 @@
       {% for e in msg.soft %}<li class="is-soft">{{ ui.icon('info') }}<span>{{ e }}</span></li>{% endfor %}
     </ul>
     {% endif %}
+    {% with files=msg.attachments or [], editable=True, remove_action=url_for('save_message', message_id=msg.id) %}{% include "crm/_attachments.html" %}{% endwith %}
     <details class="disclosure">
       <summary>{{ ui.icon('chevron', 'disclosure-icon') }}Ver exactamente lo que se envía (firma y pie incluidos{% if msg.preview and msg.preview.html %}, texto y HTML{% endif %})</summary>
       <pre class="mail-body">{{ msg.preview.body if msg.preview else '' }}</pre>
@@ -95,13 +96,16 @@
       {% if msg.step and msg.step > 1 %}<button class="btn ghost" formaction="{{ url_for('skip_message', message_id=msg.id) }}">No enviar este</button>{% endif %}
       <span class="spacer"></span>
       {% if not mail_ready %}<span class="muted">Configura el correo para poder enviar.</span>{% endif %}
+      <label class="check force-check"><input type="checkbox" name="sin_restricciones" value="1">Sin restricciones</label>
       <button class="btn primary" {% if not mail_ready %}disabled{% endif %}>{{ ui.icon('send') }}Enviar ahora</button>
     </footer>
+    {% if msg.hard or msg.step == 1 %}<p class="fine force-hint">{% if msg.hard %}Lo marcado en rojo bloquea el envío. {% endif %}«Sin restricciones» salta el lint, los topes diarios y anual, el bloqueo de emails gratuitos y el descarte, y queda apuntado en el registro. Las bajas, los rebotes y las conversaciones cerradas bloquean siempre.</p>{% endif %}
   </form>
   {% else %}
   <div class="mail-read">
     {% if msg.subject %}<p class="mail-subject">{{ msg.subject }}</p>{% endif %}
     <pre class="mail-body">{{ msg.body }}</pre>
+    {% with files=msg.attachments or [], editable=False, remove_action='' %}{% include "crm/_attachments.html" %}{% endwith %}
     {% if msg.html %}<a class="card-link mail-html-link" href="{{ url_for('message_html', message_id=msg.id) }}" target="_blank" rel="noopener">{{ ui.icon('code') }}Ver la versión HTML que se envió<span class="visually-hidden"> (se abre en otra pestaña)</span></a>{% endif %}
   </div>
   {% endif %}

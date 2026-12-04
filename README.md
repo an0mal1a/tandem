@@ -87,6 +87,8 @@ flowchart LR
 > [!IMPORTANT]
 > Ningún agente ni el bot envían emails. Solo escriben borradores; envía únicamente la persona,
 > con el botón de la bandeja, que comprueba bajas, topes diarios y el lint antes de usar el SMTP.
+> «Sin restricciones» salta el lint y los topes en ese envío (queda en el registro); las bajas y
+> los rebotes bloquean siempre.
 
 ## Puesta en marcha
 
@@ -174,7 +176,15 @@ El bot hace la parte que da pereza y te deja solo lo que necesita tu criterio. C
    - Desde la ficha puedes **preparar el primer email** aunque no haya análisis completo o el
      revisor IA lo haya descartado: «Redactar con IA» (usa `writer.model` de
      `config/outreach.yaml` con lo que hay en la ficha) o «Escribirlo yo». Pasa por el mismo
-     lint, firma, pie y topes.
+     lint, firma, pie y topes. Si sabes lo que haces, **«Sin restricciones»** (al lado de «Enviar
+     ahora») lo envía aunque el lint o los topes lo frenen: salta el lint, los topes diarios y
+     anual, el bloqueo de emails gratuitos y el descarte, y lo apunta en el registro. Las bajas, los
+     rebotes y las conversaciones cerradas no se saltan nunca.
+   - **Adjuntos**: cualquier email (el primero, los seguimientos o un mensaje libre) puede llevar
+     archivos: PDF, imágenes, documentos de Office o LibreOffice, texto, CSV, ZIP o vídeo, hasta
+     10 y 15 MB entre todos. Se guardan con el borrador (`<datos de la cuenta>/adjuntos/`), pasan
+     al nuevo email 1 si lo vuelves a redactar y se descargan desde la ficha. En un primer
+     contacto el lint avisa de que los adjuntos pueden ir a spam, pero no lo bloquea.
    - En cualquier conversación (ficha o hilo) puedes **escribir un mensaje libre**: eliges Para,
      asunto y firma. Con el asunto del hilo va como respuesta; con otro, como email nuevo. Mientras
      el negocio no haya contestado lleva el pie legal y cuenta para el tope anual
@@ -378,7 +388,10 @@ conversaciones, capturas, zonas, sectores, lotes, firma, perfil, claves y correo
   [.env.example](.env.example).
 - **Datos en el contenedor**: monta `/app/pipeline`, `/app/prospects` y `/app/config` (Ajustes
   escribe ahí), y `/root/.codex` para la sesión de Codex. Sin volúmenes, cada despliegue lo borra.
-  Con `config/` montado, los cambios de `config/` del repo no llegan solos: cópialos a mano.
+  Con `config/` montado, los archivos nuevos de `config/` del repo (p. ej. `briefing.yaml`) llegan
+  solos: la imagen guarda una copia en `/opt/tandem-config` (`TANDEM_CONFIG_BASE`) y, al arrancar,
+  copia a `config/` los que falten, sin pisar ninguno. Los cambios en archivos que ya están en el
+  volumen sí hay que pasarlos a mano (o desde Ajustes).
   La imagen trae Codex. O entras una vez desde la terminal del contenedor con
   `codex login --device-auth`, o pones en `/root/.codex/config.toml` un `model_provider` que
   apunte a tu proxy (p. ej. OpenCodex, con su clave en la variable de `env_key`). Si el proxy usa

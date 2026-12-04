@@ -1,0 +1,26 @@
+{# Adjuntos de un email. Variables: files (lista de crm.attachments), editable (borrador: se pueden quitar y
+   añadir), remove_action (formaction del botón «Quitar»; sin él, la acción del propio formulario). #}
+{% import "crm/_ui.html" as ui with context %}
+{% if files or editable %}
+<div class="attachments">
+  {% if files %}
+  <ul class="attach-list" aria-label="Adjuntos">
+    {% for a in files %}
+    <li class="attach-item">
+      {{ ui.icon('paperclip') }}
+      <a href="{{ url_for('attachment', attachment_id=a.id) }}" download>{{ a.name }}</a>
+      <span class="muted num">{{ a.size_label }}</span>
+      {% if editable %}<button class="chip-btn attach-remove" name="quitar_adjunto" value="{{ a.id }}"{% if remove_action %} formaction="{{ remove_action }}"{% endif %} formnovalidate>{{ ui.icon('x') }}Quitar<span class="visually-hidden"> {{ a.name }}</span></button>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if editable %}
+  <label class="attach-add">
+    <span class="attach-label">{{ ui.icon('paperclip') }}Adjuntar archivos</span>
+    <input type="file" name="adjuntos" multiple accept="{{ attach_accept }}">
+    <span class="fine">{{ attach_limits }} Se guardan al pulsar «Guardar» o «Enviar».</span>
+  </label>
+  {% endif %}
+</div>
+{% endif %}

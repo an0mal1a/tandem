@@ -41,6 +41,10 @@ RUN ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
 ENV TANDEM_CODEX_SANDBOX=container
 
 COPY . .
+# config/ suele ser un volumen (Ajustes escribe ahí) y tapa el de la imagen: los archivos nuevos del repo
+# no llegarían. Se guarda una copia fuera y, al arrancar, se pasan a config/ los que falten (sin pisar nada).
+RUN cp -a /app/config /opt/tandem-config
+ENV TANDEM_CONFIG_BASE=/opt/tandem-config
 # El hook de observación pasiva (.codex/hooks.json) busca la raíz con git rev-parse, y .git no entra
 # en la imagen: un repo vacío basta para que la encuentre. prospects/ y pipeline/ son volúmenes (otro
 # sistema de archivos), así que git tiene que poder cruzar ese límite (GIT_DISCOVERY_ACROSS_FILESYSTEM).

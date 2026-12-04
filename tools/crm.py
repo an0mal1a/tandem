@@ -19,12 +19,16 @@ Comparte la base de datos de la cola de prospección (pipeline/review/queue.sqli
 from __future__ import annotations
 
 import json
+import mimetypes
 import re
+import secrets
 import sqlite3
 import threading
+import time
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import common
@@ -76,6 +80,11 @@ CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS briefings (
     lead_id TEXT PRIMARY KEY, answers TEXT NOT NULL DEFAULT '{}', notes TEXT, updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER NOT NULL, name TEXT NOT NULL, stored TEXT NOT NULL,
+    mime TEXT, size INTEGER NOT NULL DEFAULT 0, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS attachments_message ON attachments(message_id);
 """
 # Columnas añadidas después: se crean en las bases de datos que ya existían.
 #   messages.html       versión HTML enviada (solo si la firma tiene HTML)
@@ -92,6 +101,13 @@ MANUAL = "bandeja"
 # De dónde sale el número de un WhatsApp (la línea final del mensaje lo dice).
 PHONE_SOURCE = "vuestra ficha de Google"
 CLOSED_OUTCOMES = ("baja", "rebote", "no_interesa", "perdido")
+# Adjuntos de los emails: se guardan en <datos de la cuenta>/adjuntos/ y salen con el mensaje al enviarlo.
+ATTACH_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".txt", ".csv", ".doc", ".docx",
+                     ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp", ".zip", ".mp4", ".mov"}
+ATTACH_MAX_FILES = 10
+# Entre todos los de un email. La codificación del correo los engorda un tercio: así quedan por debajo de
+# los 25 MB que aceptan Gmail y Outlook.
+ATTACH_MAX_BYTES = 15 * 1024 * 1024
 
 STAGES = {
     "baja": "Baja",
@@ -206,6 +222,23 @@ def _json(raw: str | None, default=None):
         return {} if default is None else default
 
 
+def attachment_name(raw: str) -> str:
+    """Nombre con el que sale un adjunto: sin carpetas, sin caracteres de control ni los que Windows no
+    acepta, y de largo razonable (conserva tildes y espacios)."""
+    name = (raw or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = re.sub(r'[\x00-\x1f\x7f<>:"|?*]', "", name).strip(" .")
+    if len(name) > 120:
+        stem, dot, ext = name.rpartition(".")
+        name = (stem[:110] + dot + ext[:9]) if dot else name[:120]
+    return name or "adjunto"
+
+
+def size_label(size: int) -> str:
+    if size >= 1024 * 1024:
+        return f"{size / (1024 * 1024):.1f} MB".replace(".", ",")
+    return f"{max(1, round(size / 1024))} KB"
+
+
 @dataclass
 class Limits:
     first: int
@@ -234,6 +267,7 @@ class CRM:
                          (ANALYSIS_PAUSE,))
             conn.commit()
         self.tasks = Tasks(self.connect)
+        self.prune_attachments()
 
     def connect(self) -> sqlite3.Connection:
         return self.queue.connect()
@@ -543,10 +577,15 @@ class CRM:
         with closing(self.connect()) as conn:
             rows = conn.execute("""SELECT * FROM messages WHERE thread_id = ?
                                    ORDER BY COALESCE(sent_at, received_at, '9999'), id""", (thread_id,)).fetchall()
+            files: dict[int, list[dict]] = {}
+            for att in conn.execute("""SELECT * FROM attachments WHERE message_id IN
+                                       (SELECT id FROM messages WHERE thread_id = ?) ORDER BY id""", (thread_id,)):
+                files.setdefault(att["message_id"], []).append({**dict(att), "size_label": size_label(att["size"])})
         out = []
         for row in rows:
             item = dict(row)
             item["subjects"] = _json(row["subjects"], [])
+            item["attachments"] = files.get(row["id"], [])
             out.append(item)
         return out
 
@@ -555,7 +594,116 @@ class CRM:
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
         if not row:
             return None
-        return {**dict(row), "subjects": _json(row["subjects"], [])}
+        return {**dict(row), "subjects": _json(row["subjects"], []), "attachments": self.attachments(message_id)}
+
+    # --- adjuntos ---------------------------------------------------------------------
+
+    @property
+    def attachment_dir(self) -> Path:
+        return self.queue.root / "adjuntos"
+
+    def attachments(self, message_id: int) -> list[dict]:
+        with closing(self.connect()) as conn:
+            rows = conn.execute("SELECT * FROM attachments WHERE message_id = ? ORDER BY id", (message_id,)).fetchall()
+        return [{**dict(row), "size_label": size_label(row["size"])} for row in rows]
+
+    def attachment(self, attachment_id: int) -> dict | None:
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT * FROM attachments WHERE id = ?", (attachment_id,)).fetchone()
+        return {**dict(row), "path": self.attachment_dir / row["stored"]} if row else None
+
+    def add_attachments(self, message_id: int, files: list[tuple[str, bytes]]) -> list[str]:
+        """Adjunta archivos (nombre, contenido) a un email en borrador. Devuelve los nombres guardados.
+        Solo emails (WhatsApp y redes se envían fuera), tipos de ATTACH_EXTENSIONS y, entre todos los del
+        mensaje, como mucho ATTACH_MAX_FILES archivos y ATTACH_MAX_BYTES."""
+        if not files:
+            return []
+        msg = self.message(message_id)
+        if not msg or msg["direction"] != "out" or msg["status"] not in ("draft", "failed"):
+            raise CRMError("Ese mensaje ya no es un borrador: no se le pueden añadir adjuntos.")
+        if msg["kind"] in sequence.MANUAL_CHANNELS:
+            raise CRMError("Los adjuntos solo van en emails: por WhatsApp o redes los mandas tú desde allí.")
+        ready = []
+        for raw_name, data in files:
+            name = attachment_name(raw_name)
+            ext = Path(name).suffix.lower()
+            if ext not in ATTACH_EXTENSIONS:
+                raise CRMError(f"«{name}»: ese tipo de archivo no se adjunta. Valen PDF, imágenes, documentos de "
+                               "Office o LibreOffice, texto, CSV, ZIP y vídeo (MP4 o MOV).")
+            if not data:
+                raise CRMError(f"«{name}» está vacío.")
+            ready.append((name, ext, data))
+        have = msg["attachments"]
+        if len(have) + len(ready) > ATTACH_MAX_FILES:
+            raise CRMError(f"Como mucho {ATTACH_MAX_FILES} adjuntos por email.")
+        total = sum(a["size"] for a in have) + sum(len(data) for _, _, data in ready)
+        if total > ATTACH_MAX_BYTES:
+            raise CRMError(f"Los adjuntos suman {size_label(total)} y el máximo por email es "
+                           f"{size_label(ATTACH_MAX_BYTES)}. Para algo más grande, mejor un enlace.")
+        self.attachment_dir.mkdir(parents=True, exist_ok=True)
+        now = common.now_iso()
+        with closing(self.connect()) as conn, conn:
+            for name, ext, data in ready:
+                stored = f"{secrets.token_hex(12)}{ext}"
+                (self.attachment_dir / stored).write_bytes(data)
+                conn.execute("""INSERT INTO attachments(message_id, name, stored, mime, size, created_at)
+                                VALUES (?, ?, ?, ?, ?, ?)""",
+                             (message_id, name, stored, mimetypes.guess_type(name)[0] or "application/octet-stream",
+                              len(data), now))
+        return [name for name, _, _ in ready]
+
+    def remove_attachment(self, message_id: int, attachment_id: int) -> str:
+        """Quita un adjunto de un borrador y borra su archivo. Devuelve su nombre."""
+        msg = self.message(message_id)
+        if not msg or msg["status"] not in ("draft", "failed"):
+            raise CRMError("Ese mensaje ya no es un borrador.")
+        item = self.attachment(attachment_id)
+        if not item or item["message_id"] != message_id:
+            raise CRMError("Ese adjunto no es de este mensaje.")
+        with closing(self.connect()) as conn, conn:
+            conn.execute("DELETE FROM attachments WHERE id = ?", (attachment_id,))
+        item["path"].unlink(missing_ok=True)
+        return item["name"]
+
+    def attachment_files(self, message_id: int) -> list[tuple[str, bytes, str]]:
+        """(nombre, contenido, tipo MIME) de los adjuntos de un mensaje, para el envío."""
+        out = []
+        for item in self.attachments(message_id):
+            try:
+                data = (self.attachment_dir / item["stored"]).read_bytes()
+            except OSError as exc:
+                raise CRMError(f"No encuentro el archivo de «{item['name']}»: quítalo y vuelve a adjuntarlo.") from exc
+            out.append((item["name"], data, item["mime"] or "application/octet-stream"))
+        return out
+
+    def prune_attachments(self, min_age: float = 3600) -> None:
+        """Limpia los adjuntos de borradores que ya no existen y los archivos que no son de ningún mensaje
+        (con `min_age` segundos de margen, por si otro proceso está adjuntando en ese momento)."""
+        with closing(self.connect()) as conn, conn:
+            conn.execute("DELETE FROM attachments WHERE message_id NOT IN (SELECT id FROM messages)")
+            keep = {row[0] for row in conn.execute("SELECT stored FROM attachments")}
+        if not self.attachment_dir.is_dir():
+            return
+        now = time.time()
+        for path in self.attachment_dir.iterdir():
+            try:
+                if path.is_file() and path.name not in keep and now - path.stat().st_mtime > min_age:
+                    path.unlink()
+            except OSError:
+                pass
+
+    @staticmethod
+    def _first_draft_attachments(conn: sqlite3.Connection, thread_id: int) -> list[int]:
+        """Adjuntos del email 1 en borrador, para pasarlos al nuevo cuando se rehace el borrador."""
+        return [row[0] for row in conn.execute("""SELECT a.id FROM attachments a JOIN messages m ON m.id = a.message_id
+                                                  WHERE m.thread_id = ? AND m.step = 1
+                                                  AND m.status IN ('draft', 'failed')""", (thread_id,))]
+
+    @staticmethod
+    def _move_attachments(conn: sqlite3.Connection, ids: list[int], message_id: int | None) -> None:
+        if ids and message_id:
+            conn.execute(f"UPDATE attachments SET message_id = ? WHERE id IN ({','.join('?' * len(ids))})",
+                         (message_id, *ids))
 
     def sync_draft(self, lead_id: str, slug: str, force: bool = False) -> bool:
         """Importa (o actualiza) la secuencia que dejó el análisis si es más nueva que la guardada y
@@ -596,9 +744,11 @@ class CRM:
         objective = sequence.objective(self.cfg, seq.objective)[0]
         max_steps = int((self.cfg.get("sequence") or {}).get("max_steps") or 3)
         now = common.now_iso()
+        kept: list[int] = []
         with closing(self.connect()) as conn, conn:
             if thread:
                 thread_id = thread["id"]
+                kept = self._first_draft_attachments(conn, thread_id)
                 conn.execute("DELETE FROM messages WHERE thread_id = ? AND status IN ('draft', 'failed')", (thread_id,))
                 conn.execute("""UPDATE threads SET slug = ?, to_addr = ?, angle = ?, reader = ?, source_label = ?, whatsapp = ?,
                                 channel = ?, objective = ?, draft_file = ?, draft_mtime = ?, updated_at = ? WHERE id = ?""",
@@ -618,11 +768,15 @@ class CRM:
                          lead_id, thread_id)
                 return True
             for step in seq.steps[:max_steps]:
-                conn.execute("""INSERT INTO messages(thread_id, direction, step, kind, status, subject, subjects, body,
-                                to_addr, day_offset, created_at) VALUES (?, 'out', ?, ?, 'draft', ?, ?, ?, ?, ?, ?)""",
-                             (thread_id, step.number, "cierre" if step.closing else "secuencia",
-                              step.subjects[0] if step.subjects else "", json.dumps(step.subjects, ensure_ascii=False),
-                              step.body, to, step.day, now))
+                new_id = conn.execute("""INSERT INTO messages(thread_id, direction, step, kind, status, subject, subjects,
+                                         body, to_addr, day_offset, created_at)
+                                         VALUES (?, 'out', ?, ?, 'draft', ?, ?, ?, ?, ?, ?)""",
+                                      (thread_id, step.number, "cierre" if step.closing else "secuencia",
+                                       step.subjects[0] if step.subjects else "",
+                                       json.dumps(step.subjects, ensure_ascii=False), step.body, to, step.day,
+                                       now)).lastrowid
+                if step.number == 1:
+                    self._move_attachments(conn, kept, new_id)
             self.log(conn, "borrador", f"Secuencia importada de {path.name} ({_n(min(len(seq.steps), max_steps), 'email', 'emails')}).",
                      lead_id, thread_id)
         return True
@@ -667,9 +821,11 @@ class CRM:
             subjects = [" ".join(s.split()) for s in subjects or [] if s and s.strip()][:3]
         body = body.replace("\r\n", "\n").strip()
         now = common.now_iso()
+        kept: list[int] = []
         with closing(self.connect()) as conn, conn:
             if thread:
                 thread_id = thread["id"]
+                kept = self._first_draft_attachments(conn, thread_id)
                 conn.execute("DELETE FROM messages WHERE thread_id = ? AND status IN ('draft', 'failed')", (thread_id,))
                 conn.execute("""UPDATE threads SET angle = ?, source_label = ?, channel = ?, objective = ?, to_addr = ?,
                                 instructions = ?, draft_file = ?, draft_mtime = 0, updated_at = ? WHERE id = ?""",
@@ -686,6 +842,8 @@ class CRM:
                                       (thread_id, channel if channel in sequence.MANUAL_CHANNELS else "secuencia",
                                        subjects[0] if subjects else "", json.dumps(subjects, ensure_ascii=False),
                                        body, to, note or None, now)).lastrowid
+            if channel not in sequence.MANUAL_CHANNELS:  # por WhatsApp o redes no van: se limpian solos
+                self._move_attachments(conn, kept, message_id)
             what = f"Primer mensaje por {manual_label(channel, to)}" if channel in sequence.MANUAL_CHANNELS else "Primer email"
             self.log(conn, "borrador", f"{what} preparado en la bandeja" + (f" ({note[:120]})" if note else "") + ".",
                      lead_id, thread_id)
@@ -753,9 +911,13 @@ class CRM:
             return ["Lo descartaste: quita la decisión en la ficha si quieres enviarlo."]
         return []
 
-    def check_send(self, msg: dict, thread: dict, to: str) -> list[str]:
-        """Motivos que impiden enviar. Lista vacía = se puede."""
-        problems = self.discarded_problem(thread)
+    def check_send(self, msg: dict, thread: dict, to: str, force: bool = False) -> list[str]:
+        """Motivos que impiden enviar. Lista vacía = se puede.
+
+        Con `force` («Enviar sin restricciones») solo cuentan los que no se pueden saltar: asunto, cuerpo y
+        dirección válida, bajas y rebotes, conversaciones cerradas y secuencias paradas porque ya
+        contestaron. Se saltan el descarte, los topes diarios y anual y el bloqueo de emails gratuitos."""
+        problems = [] if force else self.discarded_problem(thread)
         if msg.get("step") == 1 and not (msg.get("subject") or "").strip():
             problems.append("Falta el asunto.")
         if not (msg.get("body") or "").strip():
@@ -770,6 +932,8 @@ class CRM:
             problems.append(f"La conversación está cerrada ({OUTCOMES[thread['outcome']].lower()}).")
         if msg["direction"] == "out" and msg["step"] and msg["step"] > 1 and thread["status"] == "replied":
             problems.append("Ya han respondido: la secuencia se paró. Contesta desde la conversación.")
+        if force:
+            return problems
         first, total = self.sent_today()
         limits = self.limits()
         if msg.get("step") == 1 and first >= limits.first:
@@ -920,7 +1084,18 @@ class CRM:
                 "in_reply_to": last["message_id"] if last else "", "references": refs}
 
     def lint_problems(self, msg: dict) -> tuple[list[str], list[str]]:
-        """(errores que bloquean el envío, avisos) del cuerpo según tools/lint_email.py."""
+        """(errores que bloquean el envío, avisos) del cuerpo según tools/lint_email.py, más un aviso si un
+        primer contacto lleva adjuntos."""
+        hard, soft = self._lint_body(msg)
+        files = msg["attachments"] if "attachments" in msg else self.attachments(msg["id"])
+        if files and msg["kind"] not in sequence.MANUAL_CHANNELS:
+            thread = self.thread(msg["thread_id"]) or {}
+            if not self.has_replied(thread, msg["to_addr"] or thread.get("to_addr") or ""):
+                soft = soft + ["Lleva adjuntos y aún no te ha contestado: algunos filtros de spam desconfían de "
+                               "los primeros emails con archivos. Cuanto menos pesen, mejor."]
+        return hard, soft
+
+    def _lint_body(self, msg: dict) -> tuple[list[str], list[str]]:
         import lint_email
         thread = self.thread(msg["thread_id"]) or {}
         key, goal = sequence.objective(self.cfg, thread.get("objective"))
@@ -944,8 +1119,12 @@ class CRM:
         soft = [e for e in result["errors"] if e not in hard] + result["warnings"]
         return hard, soft
 
-    def send(self, message_id: int, transport) -> dict:
-        """Envía un borrador. `transport(to, subject, body, in_reply_to, references) -> (message_id, from)`."""
+    def send(self, message_id: int, transport, force: bool = False) -> dict:
+        """Envía un borrador. `transport(to, subject, body, in_reply_to, references, html[, attachments=])
+        -> (message_id, from)`; `attachments` (nombre, contenido, tipo MIME) solo se pasa si los hay.
+
+        `force` («Enviar sin restricciones») salta el lint y los topes (ver check_send); lo saltado queda
+        apuntado en el registro. Bajas, rebotes y direcciones no válidas bloquean siempre."""
         msg = self.message(message_id)
         if not msg or msg["direction"] != "out" or msg["status"] not in ("draft", "failed"):
             raise CRMError("Ese mensaje no está pendiente de envío.")
@@ -954,14 +1133,20 @@ class CRM:
                            "envíalo tú desde allí y márcalo como enviado.")
         thread = self.thread(msg["thread_id"])
         out = self.preview(message_id)
-        problems = self.check_send(msg, thread, out["to"])
+        problems = self.check_send(msg, thread, out["to"], force=force)
         hard, _ = self.lint_problems(msg)
-        problems += hard
+        skipped: list[str] = []
+        if force:
+            skipped = [p for p in self.check_send(msg, thread, out["to"]) if p not in problems] + hard
+        else:
+            problems += hard
         if problems:
             raise CRMError(" ".join(problems))
+        files = self.attachment_files(message_id)
+        out["attachments"] = [name for name, _, _ in files]
         try:
             mid, sender = transport(out["to"], out["subject"], out["body"], out["in_reply_to"], out["references"],
-                                    out["html"])
+                                    out["html"], **({"attachments": files} if files else {}))
         except Exception as exc:
             with closing(self.connect()) as conn, conn:
                 conn.execute("UPDATE messages SET status = 'failed', error = ? WHERE id = ?", (str(exc)[:500], message_id))
@@ -991,7 +1176,13 @@ class CRM:
             conn.execute("UPDATE threads SET status = ?, outcome = ?, to_addr = ?, updated_at = ? WHERE id = ?",
                          (status, outcome, out["to"], now, thread["id"]))
             label = f"Email {msg['step']}" if msg["step"] else "Mensaje"
-            self.log(conn, "enviado", f"{label} enviado a {out['to']}: «{out['subject']}».", thread["lead_id"], thread["id"])
+            detail = f"{label} enviado a {out['to']}: «{out['subject']}»."
+            if files:
+                detail += f" Adjuntos: {', '.join(out['attachments'])}."
+            if skipped:
+                detail += f" Sin restricciones (se saltó: {' '.join(skipped)})"
+            self.log(conn, "enviado", detail[:2000], thread["lead_id"], thread["id"])
+        out["forced"] = skipped
         return out
 
     def mark_whatsapp_sent(self, message_id: int) -> dict:
@@ -1106,11 +1297,13 @@ class CRM:
                                 (thread_id, subject, body, to, signature, note or None, common.now_iso())).lastrowid
 
     def reply(self, thread_id: int, body: str, transport, subject: str | None = None, to: str | None = None,
-              signature: str | None = None) -> dict:
-        """Envía el mensaje escrito a mano dentro de una conversación."""
+              signature: str | None = None, files: list[tuple[str, bytes]] | None = None) -> dict:
+        """Envía el mensaje escrito a mano dentro de una conversación, con los adjuntos que ya tuviera el
+        borrador más `files`."""
         if len(body.strip()) < 2:
             raise CRMError("El mensaje está vacío.")
         message_id = self.save_reply_draft(thread_id, body, subject=subject, to=to, signature=signature)
+        self.add_attachments(message_id, files or [])
         return self.send(message_id, transport)
 
     def set_outcome(self, thread_id: int, outcome: str, remind_at: str = "") -> None:

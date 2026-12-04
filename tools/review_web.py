@@ -42,11 +42,11 @@ from email.utils import parseaddr
 from html import escape
 from pathlib import Path
 
-from flask import (Flask, abort, flash, g, make_response, redirect, render_template, request, send_from_directory,
-                   session, url_for)
+from flask import (Flask, abort, flash, g, make_response, redirect, render_template, request, send_file,
+                   send_from_directory, session, url_for)
 from markdown_it import MarkdownIt
 from markupsafe import Markup
-from werkzeug.exceptions import SecurityError
+from werkzeug.exceptions import RequestEntityTooLarge, SecurityError
 from werkzeug.local import LocalProxy
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -62,8 +62,8 @@ import settings_store
 import social
 from accounts import AccountError, Accounts
 from autopilot import ANALYSIS_OFF_MESSAGE, analysis_progress
-from crm import (CRM, CRMError, MANUAL, OUTCOMES, STAGES, channel_of, manual_label, pause_message, sync_mail,
-                 sync_status)
+from crm import (ATTACH_EXTENSIONS, ATTACH_MAX_BYTES, ATTACH_MAX_FILES, CRM, CRMError, MANUAL, OUTCOMES, STAGES,
+                 channel_of, manual_label, pause_message, size_label, sync_mail, sync_status)
 from discovery import CategoryCache, is_directory, load_settings, website_url
 from llm import CLI_PROVIDERS, api_provider, cli_allowed
 from review_queue import DECISIONS, DISCOVER_BELOW, ReviewQueue
@@ -91,6 +91,9 @@ ICONS = {"hoy": "sun", "prospectos": "users", "enviar": "send", "seguimientos": 
 # Lo que se ve sin haber entrado.
 PUBLIC = {"entrar", "registro", "configurar", "healthz", "static", "favicon"}
 SESSION_DAYS = 14
+# Formularios que pueden llevar adjuntos: aceptan peticiones de hasta este tamaño (el resto, MAX_CONTENT_LENGTH).
+UPLOAD_ENDPOINTS = {"send_message", "save_message", "responder"}
+UPLOAD_MAX = ATTACH_MAX_BYTES + 2 * 1024 * 1024
 # Cada cuánto se lee el buzón solo si config/outreach.yaml no dice nada (replies.sync_minutes; 0 = nunca).
 SYNC_MINUTES = 15
 LOG = logging.getLogger("prospecting")
@@ -317,8 +320,8 @@ def smtp_transport(env=None):
     if cfg is None:
         return None, None
 
-    def transport(to, subject, body, in_reply_to, references, html=""):
-        message = mailer.build(cfg, to, subject, body, in_reply_to, references, html)
+    def transport(to, subject, body, in_reply_to, references, html="", attachments=()):
+        message = mailer.build(cfg, to, subject, body, in_reply_to, references, html, attachments)
         return mailer.send(cfg, message), cfg.from_email
 
     return transport, cfg
@@ -636,6 +639,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
     def gate():
         """Quién ha entrado y su espacio. Sin sesión válida, solo se ven las páginas de entrada."""
         g.account = g.space = None
+        if request.endpoint in UPLOAD_ENDPOINTS:
+            request.max_content_length = UPLOAD_MAX
         if isinstance(request.routing_exception, SecurityError):
             # Un dominio que no está en TANDEM_TRUSTED_HOSTS: sin rutas, url_for daba un 500.
             return "Este dominio no está permitido (TANDEM_TRUSTED_HOSTS).", 400
@@ -653,6 +658,22 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 return redirect(url_for("entrar", next=target) if target not in ("/", "") else url_for("entrar"))
             return redirect(url_for("entrar"), code=303)
         return None
+
+    @app.errorhandler(RequestEntityTooLarge)
+    def too_large(_exc):
+        """Adjuntos que se pasan: vuelve al mensaje con el aviso en vez de una página de error."""
+        if g.get("account") is None or request.endpoint not in UPLOAD_ENDPOINTS:
+            return "La petición es demasiado grande.", 413
+        flash(f"No se ha guardado nada: los adjuntos pasan de {size_label(ATTACH_MAX_BYTES)} entre todos. "
+              "Para algo más grande, mejor un enlace.")
+        args = request.view_args or {}
+        if "thread_id" in args:
+            return redirect(url_for("hilo", thread_id=args["thread_id"]) + "#responder", code=303)
+        msg = space().crm.message(args.get("message_id") or 0)
+        thread = space().crm.thread(msg["thread_id"]) if msg else None
+        if not thread:
+            return redirect(url_for("hoy"), code=303)
+        return redirect(url_for("lead", lead_id=thread["lead_id"]) + f"#m{msg['id']}", code=303)
 
     def client_ip() -> str:
         return request.remote_addr or ""
@@ -699,6 +720,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 "fmt": fmt_time, "ago": ago, "angle_text": angle_text, "phone_kind": phones.kind, "phone_pretty": phones.pretty,
                 "social_pretty": social.pretty, "social_label": social.network_label, "manual_label": manual_label,
                 "manual_channels": sequence.MANUAL_CHANNELS, "channel_labels": sequence.CHANNEL_LABELS,
+                "attach_accept": ",".join(sorted(ATTACH_EXTENSIONS)),
+                "attach_limits": f"Hasta {ATTACH_MAX_FILES} archivos y {size_label(ATTACH_MAX_BYTES)} entre todos.",
                 "objective_label": lambda key: str(sequence.objective(crm.cfg, key)[1].get("label") or key), "pct": lambda part, whole: max(0, min(100, round(100 * part / whole))) if whole else 0}
 
     def next_url(default: str) -> str:
@@ -1065,6 +1088,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         draft = crm.reply_draft(thread["id"])
         reply = crm.reply_defaults(thread)
         if draft:
+            draft["attachments"] = crm.attachments(draft["id"])
             draft["hard"], draft["soft"] = crm.lint_problems(draft)
             draft["preview"] = crm.preview(draft["id"])
             reply.update(to=draft["to_addr"] or reply["to"], subject=draft["subject"] or reply["subject"],
@@ -1171,7 +1195,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         except briefing.BriefingError as exc:
             return {"brief": None, "brief_error": str(exc)}
         if not sections:
-            return {"brief": None, "brief_error": "No hay preguntas: falta config/briefing.yaml."}
+            return {"brief": None, "brief_error": "No hay preguntas: config/briefing.yaml no está o está vacío."}
         view = briefing.state(sections, saved, name)
         view["focus"] = briefing.focus(view, outcome)
         return {"brief": view, "brief_error": ""}
@@ -1283,18 +1307,45 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             return url_for("hilo", thread_id=thread["id"])
         return url_for("lead", lead_id=thread["lead_id"]) + f"#m{msg['id']}"
 
-    def edited(msg: dict) -> None:
+    def uploaded() -> list[tuple[str, bytes]]:
+        """Archivos del campo «adjuntos» del formulario (los vacíos sin nombre son el campo sin usar)."""
+        return [(f.filename, f.read()) for f in request.files.getlist("adjuntos") if f and f.filename]
+
+    def attach_changes(message_id: int) -> str:
+        """Quita el adjunto del botón pulsado («quitar_adjunto») y guarda los nuevos. Devuelve qué ha cambiado."""
+        notes = []
+        remove = request.form.get("quitar_adjunto", "")
+        if remove.isdigit():
+            notes.append(f"Adjunto «{crm.remove_attachment(message_id, int(remove))}» quitado.")
+        added = crm.add_attachments(message_id, uploaded())
+        if added:
+            notes.append(f"{'Adjunto' if len(added) == 1 else 'Adjuntos'}: {', '.join(added)}.")
+        return " ".join(notes)
+
+    def sent_text(out: dict, current: Space) -> str:
+        text = f"Enviado a {out['to']}"
+        if out.get("attachments"):
+            text += f" con {len(out['attachments'])} {'adjunto' if len(out['attachments']) == 1 else 'adjuntos'}"
+        if current.mail_cfg and current.mail_cfg.test_to:
+            text += " (modo prueba: ha ido a tu dirección de prueba)"
+        text += "."
+        if out.get("forced"):
+            text += " Sin restricciones: se saltó " + " ".join(out["forced"])
+        return text
+
+    def edited(msg: dict) -> str:
         subject = request.form.get("subject_custom", "").strip() or request.form.get("subject", "").strip()
         crm.save_draft(msg["id"], request.form.get("to", msg["to_addr"] or ""), subject or (msg["subject"] or ""),
                        request.form.get("body", msg["body"] or ""))
+        return attach_changes(msg["id"])
 
     @app.post("/mensaje/<int:message_id>/guardar")
     def save_message(message_id: int):
         check_token()
         msg = crm.message(message_id) or abort(404)
         try:
-            edited(msg)
-            flash("Borrador guardado.")
+            changes = edited(msg)
+            flash(f"Borrador guardado. {changes}".strip())
         except CRMError as exc:
             flash(str(exc))
         return redirect(back_to(msg), code=303)
@@ -1304,18 +1355,28 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         check_token()
         msg = crm.message(message_id) or abort(404)
         current = space()
-        if current.transport is None:
-            flash(mail_missing())
-            return redirect(back_to(msg), code=303)
         try:
             if "body" in request.form:
-                edited(msg)
-            out = crm.send(message_id, current.transport)
-            flash(f"Enviado a {out['to']}" + (" (modo prueba: ha ido a tu dirección de prueba)."
-                                               if current.mail_cfg and current.mail_cfg.test_to else "."))
+                edited(msg)  # lo escrito y los adjuntos se guardan aunque luego no se pueda enviar
+            if current.transport is None:
+                flash("Guardado. " + mail_missing())
+                return redirect(back_to(msg), code=303)
+            out = crm.send(message_id, current.transport, force=request.form.get("sin_restricciones") == "1")
+            flash(sent_text(out, current))
         except CRMError as exc:
             flash(f"No se ha enviado: {exc}")
         return redirect(back_to(msg), code=303)
+
+    @app.get("/adjunto/<int:attachment_id>")
+    def attachment(attachment_id: int):
+        """Descarga un adjunto (de la cuenta que ha entrado: cada una tiene su base de datos y su carpeta)."""
+        item = crm.attachment(attachment_id) or abort(404)
+        if not item["path"].is_file():
+            abort(404)
+        response = send_file(item["path"], mimetype=item["mime"] or "application/octet-stream", as_attachment=True,
+                             download_name=item["name"], max_age=0)
+        response.cache_control.private = True
+        return response
 
     @app.post("/mensaje/<int:message_id>/whatsapp")
     @app.post("/mensaje/<int:message_id>/enviado")
@@ -1379,16 +1440,16 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             back = url_for("lead", lead_id=thread["lead_id"]) + "#escribir"
         current = space()
         try:
-            if request.form.get("accion") == "guardar":
-                crm.save_reply_draft(thread_id, body, **fields)
-                flash("Mensaje guardado como borrador.")
+            # «Quitar» un adjunto guarda el borrador sin enviarlo.
+            if request.form.get("accion") == "guardar" or "quitar_adjunto" in request.form:
+                changes = attach_changes(crm.save_reply_draft(thread_id, body, **fields))
+                flash(f"Mensaje guardado como borrador. {changes}".strip())
             elif current.transport is None:
-                crm.save_reply_draft(thread_id, body, **fields)
+                attach_changes(crm.save_reply_draft(thread_id, body, **fields))
                 flash("Guardado. " + mail_missing())
             else:
-                out = crm.reply(thread_id, body, current.transport, **fields)
-                flash(f"Enviado a {out['to']}" + (" (modo prueba: ha ido a tu dirección de prueba)."
-                                                   if current.mail_cfg and current.mail_cfg.test_to else "."))
+                out = crm.reply(thread_id, body, current.transport, files=uploaded(), **fields)
+                flash(sent_text(out, current))
                 back = back.rsplit("#", 1)[0]
         except CRMError as exc:
             flash(f"No se ha enviado: {exc}")
