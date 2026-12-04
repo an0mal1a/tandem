@@ -39,6 +39,11 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --extra 
     && uv run --no-dev playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
 
+# procps (ps): el `codex` interactivo de la terminal arranca un servidor en segundo plano y lo registra con
+# ps; sin él falla al abrirse («failed to invoke ps»). `codex exec` (el del bot) no lo usa. Va aquí y no en
+# el apt-get de arriba para no rehacer Chromium.
+RUN apt-get update && apt-get install -y --no-install-recommends procps && rm -rf /var/lib/apt/lists/*
+
 # Codex después de lo pesado: actualizarlo no obliga a volver a bajar Chromium.
 COPY --from=codex /usr/local/bin/node /usr/local/bin/node
 COPY --from=codex /usr/local/lib/node_modules /usr/local/lib/node_modules
