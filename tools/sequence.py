@@ -314,11 +314,46 @@ def signature(cfg: dict, kind: str) -> tuple[str, str]:
     return text or str(sender.get("name") or "").strip(), html
 
 
+# La carta HTML: el cuerpo en una columna de 560 px (el ancho de la tarjeta de la firma), con la letra de la
+# firma y mucho aire. Todo con estilos en línea y tablas (Gmail ignora <style>; Outlook solo respeta
+# tablas) y sin fuentes web: cada cliente usa la primera de la lista que tenga y nadie pide nada a terceros.
+LETTER_FONT = "Gantari,'Helvetica Neue',Helvetica,Arial,sans-serif"
+LETTER_WIDTH = 560
+LETTER_INK = "#1c1b19"      # casi negro, cálido como la tarjeta de la firma
+LETTER_MUTED = "#8a857c"    # el pie legal
+LETTER_P = "margin:0 0 16px;"
+
+
+def letter_html(body: str, closing: str, signature_html: str, footer: str) -> str:
+    """El email en HTML como una carta: cuerpo, despedida, firma y pie, alineados en la misma columna."""
+    text = f"font-family:{LETTER_FONT};font-size:16px;line-height:26px;color:{LETTER_INK};"
+    rows = [f'<tr><td style="{text}">\n{text_to_html(body, LETTER_P)}'
+            + (f'\n<p style="margin:26px 0 20px;">{escape(closing)}</p>' if closing else "")
+            + "\n</td></tr>"]
+    rows.append(f"<tr><td>{signature_html}</td></tr>")
+    if footer:
+        rows.append(f'<tr><td style="padding-top:22px;font-family:{LETTER_FONT};font-size:12px;line-height:18px;'
+                    f'color:{LETTER_MUTED};">{escape(footer)}</td></tr>')
+    return ('<!doctype html>\n<html lang="es"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light">'
+            '<title></title></head>\n'
+            '<body style="margin:0;padding:0;background-color:#ffffff;">\n'
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
+            'style="background-color:#ffffff;"><tr><td style="padding:28px 20px 36px;">\n'
+            # Outlook (Word) no entiende max-width: le basta el align; los demás encogen la columna en el móvil.
+            f'<table role="presentation" width="100%" align="left" cellpadding="0" cellspacing="0" border="0" '
+            f'style="width:100%;max-width:{LETTER_WIDTH}px;">\n'
+            + "\n".join(rows)
+            + "\n</table>\n</td></tr></table>\n</body></html>\n")
+
+
 def render(body: str, kind: str, cfg: dict, source: str | None = "vuestra web", signoff: bool = True) -> tuple[str, str]:
     """Texto y HTML de lo que se envía: cuerpo, despedida, firma y pie legal.
 
     `kind` es la firma (completa, corta o vacío). Sin `source` no lleva pie. Solo hay HTML si la
-    firma elegida tiene versión HTML: entonces el email sale en texto + HTML con el mismo cuerpo."""
+    firma elegida tiene versión HTML: entonces el email sale en texto + HTML (la carta de letter_html)
+    con el mismo cuerpo."""
     sig_text, sig_html = signature(cfg, kind)
     sender = cfg.get("sender") or {}
     footer = (str(sender.get("footer") or "").format(source=source or "vuestra web").strip()
@@ -332,15 +367,7 @@ def render(body: str, kind: str, cfg: dict, source: str | None = "vuestra web", 
     text = "\n\n".join(p for p in parts if p) + "\n"
     if not sig_html:
         return text, ""
-    blocks = [text_to_html(body)]
-    if closing:
-        blocks.append(f"<p>{escape(closing)}</p>")
-    blocks.append(f"<div>{sig_html}</div>")
-    if footer:
-        blocks.append(f'<p style="margin-top:18px;color:#6b7280;font-size:12px">{escape(footer)}</p>')
-    html = ('<!doctype html><html><head><meta charset="utf-8"></head><body>\n'
-            + "\n".join(blocks) + "\n</body></html>\n")
-    return text, html
+    return text, letter_html(body, closing, sig_html, footer)
 
 
 def render_whatsapp(body: str, cfg: dict, source: str = "vuestra ficha de Google") -> str:
@@ -373,9 +400,10 @@ def compose(body: str, step: int, cfg: dict, source: str = "vuestra web") -> str
     return render(body, "completa" if step == 1 else "corta", cfg, source)[0]
 
 
-def text_to_html(text: str) -> str:
+def text_to_html(text: str, style: str = "") -> str:
     paragraphs = [p.strip("\n") for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
-    return "\n".join(f"<p>{escape(p).replace(chr(10), '<br>')}</p>" for p in paragraphs)
+    attr = f' style="{style}"' if style else ""
+    return "\n".join(f"<p{attr}>{escape(p).replace(chr(10), '<br>')}</p>" for p in paragraphs)
 
 
 def html_to_text(html: str) -> str:

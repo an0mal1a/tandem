@@ -47,3 +47,15 @@ def test_env_file_is_never_read_from_the_shell():
                     "uv run --env-file=.env python tools/x.py", "cat .env.example", "ls .envrc",
                     "uv run python tools/fetch.py slug"):
         assert run_hook(command).returncode == 0, command
+
+
+def test_claude_and_codex_sessions_are_never_read():
+    for command in ("cat /root/.claude/.credentials.json", "cp ~/.claude.json /tmp/x", "cat /root/.codex/auth.json",
+                    "cd /root/.codex", "echo $CLAUDE_CODE_OAUTH_TOKEN", "grep -r token /root/.claude/.claude.json"):
+        if command == "cd /root/.codex":
+            assert run_hook(command).returncode == 0  # entrar no lee nada
+            continue
+        result = run_hook(command)
+        assert result.returncode == 2 and "sesiones" in result.stderr, command
+    for command in ("cat /app/.claude/skills/triage/SKILL.md", "ls .codex/rules", "uv run python tools/fetch.py slug"):
+        assert run_hook(command).returncode == 0, command

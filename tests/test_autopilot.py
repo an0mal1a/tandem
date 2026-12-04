@@ -17,7 +17,10 @@ from site_review import Review
 
 @pytest.fixture
 def settings():
-    return load_settings()
+    # Estas pruebas simulan Claude Code: no dependen de lo que diga autopilot.model en config/ibiza.yaml.
+    loaded = load_settings()
+    loaded.setdefault("autopilot", {})["model"] = "claude-cli/"
+    return loaded
 
 
 def business(**overrides):

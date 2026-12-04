@@ -18,7 +18,10 @@ skills y agentes leyéndolos, con estos límites:
     - .codex/rules/passive.rules prohíbe los escáneres y .codex/hooks.json pasa cada comando por
       .claude/hooks/block_active_scanning.py (POST, envío de datos, leer .env). Antes de lanzar
       Codex se comprueba que ese es el único hook del proyecto.
-    - No tiene DataForSEO ni claude-seo: salta la fase 2 y lo anota en Limitaciones.
+    - No tiene el MCP de DataForSEO ni claude-seo ni las credenciales. Los datos de la fase 2 los pide
+      el bot antes de lanzarlo (tools/seo_data.py, con el tope de config/scoring.yaml) y los deja en
+      prospects/<slug>/raw/seo/; Codex hace la fase 2 con ellos. La revisión on-page de claude-seo
+      no la tiene: lo anota en Limitaciones.
 
 Nunca envía nada: el análisis solo deja borradores en prospects/<slug>/outreach/.
 """
@@ -34,10 +37,11 @@ from pathlib import Path
 
 import common
 import phones
+import seo_data
 import sequence
 import social
 from discovery import Business
-from llm import CLI_PROVIDERS, EFFORTS, cli_allowed, parse_spec
+from llm import CLI_PROVIDERS, EFFORTS, cli_allowed, parse_spec, role_spec
 
 LOG = logging.getLogger("prospecting")
 
@@ -170,19 +174,16 @@ def gbp_markdown(business: Business, review: dict) -> str:
 
 
 def engine(settings: dict) -> tuple[str, str, str]:
-    """(proveedor, modelo, razonamiento) del análisis: PROSPECTING_ANALYSIS_* o autopilot.model."""
+    """(proveedor, modelo, razonamiento) del análisis: autopilot.model y autopilot.effort de Ajustes o,
+    vacío, el valor por defecto (llm.ROLE_DEFAULTS)."""
     if not cli_allowed():
         raise RuntimeError(ANALYSIS_OFF_MESSAGE)
     options = settings.get("autopilot") or {}
-    provider = os.environ.get("PROSPECTING_ANALYSIS_PROVIDER", "").strip().lower()
-    model = os.environ.get("PROSPECTING_ANALYSIS_MODEL", "").strip()
-    if not provider and not model:
-        provider, model = parse_spec(str(options.get("model") or ""))
+    provider, model = parse_spec(role_spec("ANALYSIS", str(options.get("model") or ""))[0])
     provider = provider or "claude-cli"
     if provider not in CLI_PROVIDERS:
         raise RuntimeError("El análisis completo se hace con claude-cli o codex-cli (autopilot.model).")
-    effort = (os.environ.get("PROSPECTING_ANALYSIS_EFFORT", "").strip().lower()
-              or str(options.get("effort") or "").strip().lower())
+    effort = str(options.get("effort") or "").strip().lower()
     if effort and effort not in EFFORTS:
         raise RuntimeError(f"autopilot.effort debe ser uno de: {', '.join(EFFORTS)}.")
     return provider, model, effort if provider == "codex-cli" else ""
@@ -340,9 +341,12 @@ def codex_prompt(arguments: str, lead: dict, context: str) -> str:
         "(las capturas, `uv run --extra render python tools/screenshot.py <slug>`). Un comando por llamada.\n"
         f"4. Solo puedes escribir en {root}/prospects/ (los scripts actualizan además pipeline/). Crea y edita "
         "los archivos del prospecto con rutas absolutas.\n"
-        "5. No tienes DataForSEO ni claude-seo: no hagas la fase 2 (análisis profundo). Anótalo en Limitaciones "
-        "de analysis.md y sigue con la verificación y la fase 3. Nada de cifras de tráfico, autoridad o "
-        "posiciones: [N/V].\n"
+        f"5. Fase 2: no tienes DataForSEO ni claude-seo, pero el bot ya ha pedido los datos y están en "
+        f"{root}/prospects/<slug>/raw/seo/ (fetch_log.json dice qué keywords, por qué, qué se pidió y qué falló). "
+        "Si toca la fase 2, sigue la skill deep-analysis con esos archivos en vez de hacer llamadas: sáltate la "
+        "revisión on-page de claude-seo y las comprobaciones de coste, y anota en Limitaciones lo que falte. "
+        "Cada cifra de SEO cita su archivo de raw/seo/; sin archivo, [N/V]. Si no hay datos, haz la "
+        "rúbrica como «estimación sin datos de herramienta».\n"
         "6. Si un comando se bloquea (reglas del repo, hook de observación pasiva, sandbox), no lo intentes "
         "por otro camino: sigue sin él y anótalo. Nunca abras el archivo de credenciales del repo.\n"
         "7. No preguntes nada: si falta algo, anótalo en Limitaciones y sigue. Nunca envíes ni programes "
@@ -383,6 +387,23 @@ def collect(slug: str, output: dict) -> tuple[str, dict]:
     return ("done" if result["has_analysis"] and not output.get("is_error") else "failed"), result
 
 
+def seo_phase(slug: str, business: Business, review: dict, settings: dict) -> dict | None:
+    """Con Codex, los datos de DataForSEO de la fase 2 los pide el bot antes (tools/seo_data.py). No
+    repite si ya hay datos de una vuelta anterior; un fallo nunca para el análisis."""
+    try:
+        config = seo_data.scoring()
+        if not (config.get("deep_analysis") or {}).get("prefetch_with_codex", True) or seo_data.already_fetched(slug):
+            return None
+        log = seo_data.prefetch(slug, business, review, settings, chooser=seo_data.llm_chooser(settings),
+                                config=config)
+    except Exception as exc:  # noqa: BLE001
+        LOG.warning("Fase 2 de %s sin datos de DataForSEO: %s", slug, exc)
+        return None
+    LOG.info("Fase 2 de %s: %d peticiones a DataForSEO (%.3f $), %d archivos%s", slug, log["calls"],
+             log["cost_usd"], len(log["files"]), f", {len(log['errors'])} avisos" if log["errors"] else "")
+    return log
+
+
 def analyze_one(queue, lead_id: str, business: Business, review: dict, settings: dict, dry_run: bool = False,
                 ai: dict | None = None, contact: dict | None = None, previous: dict | None = None) -> dict:
     url = review.get("website") or business.url
@@ -416,8 +437,12 @@ def analyze_one(queue, lead_id: str, business: Business, review: dict, settings:
     logs.mkdir(parents=True, exist_ok=True)
     queue.start_analysis(lead_id, slug)
     env = {key: value for key, value in os.environ.items() if key not in STRIPPED_ENV}
+    if provider == "codex-cli":  # el token de tu suscripción de Claude solo le hace falta a Claude Code
+        env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
     timeout = int((settings.get("autopilot") or {}).get("timeout_minutes") or 30) * 60
     LOG.info("Análisis completo de %s (%s) con %s...", business.name, slug, provider)
+    if provider == "codex-cli":
+        seo_phase(slug, business, review, settings)
     guarded = provider == "codex-cli" and codex_sandbox() != "workspace-write"
     snapshot = policy_snapshot() if guarded else {}
     try:

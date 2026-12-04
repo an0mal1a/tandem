@@ -50,18 +50,28 @@ def test_parse_spec():
     assert parse_spec("") == ("", "")
 
 
-def test_config_default_and_env_precedence(monkeypatch):
+def test_models_come_only_from_ajustes_with_role_defaults(monkeypatch):
     writer = LLM.from_env("WRITER", default="codex-cli/gpt-6.2-sol")
     assert (writer.provider, writer.model, writer.effort) == ("codex-cli", "gpt-6.2-sol", "medium")
     assert LLM.from_env("REVIEWER", default="codex-cli/gpt-6-luna").effort == "low"
     assert LLM.from_env("REVIEWER", default="claude-cli/haiku").effort == ""
-    monkeypatch.setenv("PROSPECTING_WRITER_PROVIDER", "claude-cli")
-    monkeypatch.setenv("PROSPECTING_WRITER_MODEL", "sonnet")
-    assert LLM.from_env("WRITER", default="codex-cli/gpt-6.2-sol").label == "claude-cli/sonnet"
-    monkeypatch.setenv("PROSPECTING_REVIEWER_PROVIDER", "codex-cli")
+    # Vacío: el valor por defecto de cada papel.
+    assert LLM.from_env("REVIEWER").label == "codex-cli/gpt-6-luna"
+    assert LLM.from_env("WRITER").label == "claude-cli/sonnet"
+    assert autopilot.engine({})[:2] == ("codex-cli", "gpt-6-luna")
+    assert site_review.Vision.from_env("") is None  # la valoración visual vacía sigue apagada
+    # Las variables de antes ya no mandan (y se avisa de que siguen puestas).
+    monkeypatch.setenv("PROSPECTING_WRITER_PROVIDER", "codex-cli")
+    monkeypatch.setenv("PROSPECTING_WRITER_MODEL", "gpt-6-luna")
     monkeypatch.setenv("PROSPECTING_REVIEWER_EFFORT", "altísimo")
-    with pytest.raises(LLMError):
-        LLM.from_env("REVIEWER")
+    assert LLM.from_env("WRITER", default="claude-cli/sonnet").label == "claude-cli/sonnet"
+    assert LLM.from_env("REVIEWER").effort == "low"
+    assert llm_module.legacy_role_vars() == ["PROSPECTING_REVIEWER_EFFORT", "PROSPECTING_WRITER_PROVIDER",
+                                             "PROSPECTING_WRITER_MODEL"]
+    # Las cuentas sin CLI no heredan los valores por defecto de la sesión: usan la API de su clave.
+    assert llm_module.role_spec("REVIEWER", "", {"TANDEM_ALLOW_CLI": "0"}) == ("", "")
+    api = LLM.from_env("WRITER", env={"TANDEM_ALLOW_CLI": "0", "ANTHROPIC_API_KEY": "sk"})
+    assert (api.provider, api.model) == ("anthropic", "claude-sonnet-5-5")
 
 
 def test_codex_call_is_read_only_with_schema_and_images(tmp_path, monkeypatch):
@@ -109,10 +119,11 @@ def test_vision_accepts_every_provider(monkeypatch):
     assert site_review.Vision.from_env() is None
     assert site_review.Vision.from_env("codex-cli/gpt-6-luna").label == "codex-cli/gpt-6-luna"
     assert site_review.Vision.from_env("claude-cli/haiku").provider == "claude-cli"
-    monkeypatch.setenv("PROSPECTING_VISION_PROVIDER", "codex-cli")
-    monkeypatch.setenv("PROSPECTING_VISION_MODEL", "gpt-6-luna")
-    vision = site_review.Vision.from_env("claude-cli/haiku")
+    vision = site_review.Vision.from_env("codex-cli/gpt-6-luna")
     assert (vision.provider, vision.model, vision.llm.effort) == ("codex-cli", "gpt-6-luna", "low")
+    monkeypatch.setenv("PROSPECTING_VISION_PROVIDER", "openai")  # ya no se lee
+    assert site_review.Vision.from_env() is None
+    assert site_review.Vision.from_env("claude-cli/haiku").provider == "claude-cli"
 
 
 def test_vision_assess_sends_both_captures(tmp_path):
@@ -143,16 +154,15 @@ def test_reply_suggester_uses_the_writer_config(monkeypatch):
     assert seen == {"role": "WRITER", "cli_model": "sonnet", "default": "codex-cli/gpt-6.2-sol"}
 
 
-def test_analysis_engine_defaults_to_claude_and_accepts_codex(monkeypatch):
-    assert autopilot.engine({}) == ("claude-cli", "", "")
+def test_analysis_engine_defaults_to_codex_and_accepts_claude(monkeypatch):
+    assert autopilot.engine({}) == ("codex-cli", "gpt-6-luna", "")
+    assert autopilot.engine({"autopilot": {"effort": "high"}}) == ("codex-cli", "gpt-6-luna", "high")
     assert autopilot.engine({"autopilot": {"model": "opus"}}) == ("claude-cli", "opus", "")
-    assert autopilot.engine({"autopilot": {"model": "codex-cli/gpt-6.2-sol", "effort": "medium"}}) == (
-        "codex-cli", "gpt-6.2-sol", "medium")
-    monkeypatch.setenv("PROSPECTING_ANALYSIS_PROVIDER", "codex-cli")
-    assert autopilot.engine({"autopilot": {"model": "opus"}})[0] == "codex-cli"
-    monkeypatch.setenv("PROSPECTING_ANALYSIS_PROVIDER", "openai")
+    assert autopilot.engine({"autopilot": {"model": "claude-cli/haiku"}}) == ("claude-cli", "haiku", "")
+    monkeypatch.setenv("PROSPECTING_ANALYSIS_PROVIDER", "claude-cli")  # ya no se lee
+    assert autopilot.engine({})[0] == "codex-cli"
     with pytest.raises(RuntimeError):
-        autopilot.engine({})
+        autopilot.engine({"autopilot": {"model": "openai/gpt-6-luna"}})
 
 
 def test_codex_analysis_is_sandboxed_to_prospects(tmp_path, monkeypatch):

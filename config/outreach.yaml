@@ -83,11 +83,12 @@ replies:
 
 # Modelo para «Sugerir respuesta» en la bandeja, como «proveedor/modelo»:
 #   claude-cli/sonnet      Claude Code con tu sesión (sin clave)
-#   codex-cli/gpt-6.2-sol  Codex con tu sesión (sin clave); razonamiento con PROSPECTING_WRITER_EFFORT
+#   codex-cli/gpt-6.2-sol  Codex con tu sesión (sin clave)
 #   anthropic/claude-sonnet-5-5 u openai/<modelo>  por API (necesitan su clave)
-# PROSPECTING_WRITER_PROVIDER/MODEL mandan sobre esto. Vacío: Claude Code con cli_model.
+# Se elige aquí o en Ajustes (las variables PROSPECTING_WRITER_* de .env ya no se usan).
+# Vacío: claude-cli/sonnet.
 writer:
-  model: codex-cli/gpt-6.1-terra
+  model: claude-cli/sonnet
   cli_model: sonnet
   # Objetivo por defecto del primer contacto (una clave de «objectives»). En la ficha se puede
   # elegir otro para cada mensaje.

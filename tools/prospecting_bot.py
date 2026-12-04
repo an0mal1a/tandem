@@ -42,7 +42,7 @@ import tasks
 from discovery import (BudgetReached, Business, CategoryCache, DataForSEO, ProviderError, csv_businesses,
                        load_settings, unknown_categories, words)
 from crm import CRM, pause_message as crm_pause_message
-from llm import LLM, LLMError, cli_allowed, parse_spec
+from llm import LLM, LLMError, cli_allowed, legacy_role_vars
 from mailer import MailConfig, MailError
 from review_queue import DISCOVER_BELOW, ReviewQueue
 from egress import EgressProxy
@@ -270,11 +270,8 @@ def review_stage(queue: ReviewQueue, crm: CRM, settings: dict, client: httpx.Cli
                  limit: int | None = None, min_score: int | None = None, enqueue: bool = True,
                  model: str = "", save: bool = True) -> list[dict]:
     try:
-        if model:  # --modelo manda sobre las variables de entorno y sobre la configuración
-            provider, name = parse_spec(model)
-            os.environ["PROSPECTING_REVIEWER_PROVIDER"] = provider
-            os.environ["PROSPECTING_REVIEWER_MODEL"] = name
-        llm = LLM.from_env("REVIEWER", default=str((settings.get("reviewer") or {}).get("model") or ""))
+        # --modelo manda sobre Ajustes (solo en esta ejecución).
+        llm = LLM.from_env("REVIEWER", default=model or str((settings.get("reviewer") or {}).get("model") or ""))
     except LLMError as exc:
         LOG.warning("Revisor IA desactivado: %s", exc)
         return []
@@ -757,6 +754,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.host not in ("127.0.0.1", "localhost") and not os.environ.get("TANDEM_SECRET_KEY"):
             LOG.warning("Sin TANDEM_SECRET_KEY: cada reinicio cierra todas las sesiones abiertas.")
+        if legacy_role_vars():
+            LOG.warning("Ya no se usan (el modelo de cada papel se elige en Ajustes): %s. Puedes quitarlas del "
+                        "entorno.", ", ".join(legacy_role_vars()))
         if os.environ.get("TANDEM_AUTH_USER"):
             LOG.warning("TANDEM_AUTH_USER y TANDEM_AUTH_PASSWORD ya no se usan: la bandeja tiene cuentas.")
         app = create_app(queue, settings, config_path=args.config, accounts=accounts, poll_mail=True)

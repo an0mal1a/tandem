@@ -56,7 +56,9 @@ Lo que vendo no es solo web: también software a medida (ángulos S en `playbook
    obsolescencia de diseño y tecnología, test de los 5 segundos, capturas y veredicto de web
    nueva (`nueva|mejorar|mantener`).
 2. **Análisis profundo (cuesta API)**: skill `deep-analysis`. Solo si el potencial es `medio` o
-   `alto` (o si el usuario pasa `--deep`). Usa claude-seo (`/seo ...`) y DataForSEO.
+   `alto` (o si el usuario pasa `--deep`). Usa claude-seo (`/seo ...`) y DataForSEO. Con Codex
+   (sin MCP de DataForSEO), los datos los pide antes el bot (`tools/seo_data.py`) y los deja en
+   `raw/seo/`: se usan esos, sin llamadas.
 3. **Outreach**: skill `outreach` + agente `outreach-writer`. Deja una secuencia de 3 emails
    (`outreach/secuencia-<fecha>.md`) que se envía desde la bandeja, nunca desde un agente.
 
@@ -148,8 +150,9 @@ prospects/<slug>/
 `prospecting_bot.py run|review|scan|rescore|worker|analyze|sync|categories|serve` (piloto
 automático: `lead_score.py` puntúa, `reviewer.py` filtra con IA, `autopilot.py` lanza los
 análisis, `crm.py` lleva hilos y seguimientos, `mailer.py` envía y lee el correo,
-`contacts.py` saca los emails publicados, `sequence.py` lee las secuencias, `replies.py`
-sugiere respuestas). Envío y correo se configuran en `.env` (ver `.env.example`) y
+`contacts.py` saca los emails publicados, `sequence.py` lee las secuencias y monta el email
+en HTML como carta, `replies.py` sugiere respuestas, `seo_data.py` pide los datos de la fase 2
+cuando el análisis va con Codex). Envío y correo se configuran en `.env` (ver `.env.example`) y
 `config/outreach.yaml`.
 Capturas (necesita Chrome y `uv sync --extra render`):
 `uv run --extra render python tools/screenshot.py <slug>`. Esperan a que carguen estilos, fuentes y

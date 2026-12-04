@@ -27,6 +27,15 @@ Repositorio: https://github.com/AgriciDaniel/claude-seo
 | Backlinks del dominio y de competidores | `/seo dataforseo backlinks ...` | `raw/seo/backlinks-<dominio>.json` |
 | SEO local / ficha de Google | [comando de claude-seo, si existe] | `raw/seo/local.md` |
 
+## Con Codex: datos pedidos por el bot
+
+Codex no tiene claude-seo ni el MCP de DataForSEO. Cuando el análisis completo va con Codex, el
+bot pide antes las mismas llamadas de la tabla (salvo `/seo page`, `/seo audit` y el SEO local)
+con `tools/seo_data.py` y las deja en `raw/seo/` con estos nombres, más `fetch_log.json`: qué
+keywords y por qué (las elige el modelo del Revisor IA; si falla, categoría + zona), qué se pidió,
+lo que costó y lo que falló. Siempre con `location_code` y `language_code` de `scoring.yaml`, y
+con los topes de `deep_analysis`. Para apagarlo: `deep_analysis.prefetch_with_codex: false`.
+
 ## Reglas de uso
 
 1. Antes de cada llamada de pago, comprueba el coste con el comando de costes de claude-seo

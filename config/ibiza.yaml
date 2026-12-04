@@ -225,17 +225,19 @@ scoring:
   chain_min_listings: 3
 
 # Revisor IA (barato): mira la ficha, el dossier de la portada y las capturas, y decide si
-# merece el análisis completo. Criterios en playbooks/reviewer.md. Modelo en .env
-# (PROSPECTING_REVIEWER_PROVIDER/MODEL); sin configurar usa Claude Code con haiku (tu sesión).
+# merece el análisis completo. Criterios en playbooks/reviewer.md.
+#
+# Modelos: se eligen aquí (o en Ajustes), como «proveedor/modelo». Las variables
+# PROSPECTING_*_PROVIDER/MODEL/EFFORT de .env ya no se usan. Vacío: el valor por defecto
+# (revisor y análisis, codex-cli/gpt-6-luna; la valoración visual, vacía = apagada).
 vision:
   # Valoración visual de las capturas durante el escaneo (optativa), como «proveedor/modelo»:
   # claude-cli/haiku o codex-cli/gpt-6-luna (tu sesión, sin clave), anthropic/... u openai/...
-  # (por API). Vacío = sin valoración visual. PROSPECTING_VISION_PROVIDER/MODEL mandan sobre esto.
+  # (por API). Vacío = sin valoración visual.
   model: "codex-cli/gpt-6-luna"
 
 reviewer:
-  # Modelo del revisor (proveedor/modelo). PROSPECTING_REVIEWER_PROVIDER/MODEL en .env manda
-  # sobre esto. Calibrado el 28/11/2026 contra 17 decisiones a mano: claude-cli/haiku acertó
+  # Modelo del revisor (proveedor/modelo). Vacío: codex-cli/gpt-6-luna. Calibrado el 28/11/2026 contra 17 decisiones a mano: claude-cli/haiku acertó
   # 15/17 con ganchos concretos; openai/gpt-4o-mini 13/17 y con ganchos genéricos.
   # claude-cli usa tu sesión de Claude Code (sin clave de API). Compara con:
   #   prospecting_bot.py review --calibrar --modelo openai/gpt-4o-mini
@@ -257,12 +259,13 @@ autopilot:
   # Tope en USD por análisis. Déjalo en 0 si usas una suscripción de Claude: Claude Code
   # calcula un coste teórico y cortaría análisis que no te cuestan nada extra.
   max_budget_usd: 0
-  # Quién hace el análisis completo, como «proveedor/modelo»:
-  #   claude-cli/opus (o vacío: el modelo por defecto de tu Claude Code). Hace las 3 fases.
-  #   codex-cli/gpt-6.2-sol (o codex-cli: el modelo por defecto de tu Codex). Sigue los mismos
+  # Quién hace el análisis completo, como «proveedor/modelo» (vacío: codex-cli/gpt-6-luna):
+  #   codex-cli/gpt-6-luna (o codex-cli: el modelo por defecto de tu Codex). Sigue los mismos
   #   comandos y skills leyéndolos, con los mismos bloqueos (.codex/rules y el hook del repo) y
-  #   solo escribe en prospects/ y pipeline/. No tiene DataForSEO ni claude-seo: salta la fase 2.
-  # PROSPECTING_ANALYSIS_PROVIDER/MODEL/EFFORT mandan sobre esto.
+  #   solo escribe en prospects/ y pipeline/.
+  #   claude-cli/haiku, claude-cli/opus... Claude Code con tu sesión.
+  # Con los dos, los datos de DataForSEO de la fase 2 los trae el bot antes de lanzar el análisis
+  # (tools/seo_data.py, con los topes de deep_analysis en config/scoring.yaml).
   model: "codex-cli/gpt-6-luna"
   effort: high             # solo codex-cli: minimal|low|medium|high|xhigh
   # Herramientas extra que el análisis puede usar sin preguntar (por ejemplo, los scripts de

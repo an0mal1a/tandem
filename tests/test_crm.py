@@ -426,9 +426,10 @@ def test_web_send_flow_requires_token_and_records(setup, monkeypatch):
 
 def test_web_list_panel_phases_and_safe_redirects(setup, monkeypatch):
     queue, manager, lead = setup
-    monkeypatch.setenv("PROSPECTING_VISION_PROVIDER", "openai|anthropic")
-    monkeypatch.setenv("PROSPECTING_VISION_MODEL", "modelo")
-    app = create_app(queue, load_settings(), transport=Outbox(), outreach=OUTREACH, spawner=lambda args: None)
+    settings = load_settings()
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-prueba")
+    settings.setdefault("autopilot", {})["model"] = "anthropic/claude-haiku-5-5"  # el análisis solo va con las CLI
+    app = create_app(queue, settings, transport=Outbox(), outreach=OUTREACH, spawner=lambda args: None)
     client = signed_in(app)
     page = client.get(f"/prospectos?todo=1&sel={lead}").data.decode()
     assert 'class="panel"' in page and "Can Xumeu" in page and "Abrir ficha" in page

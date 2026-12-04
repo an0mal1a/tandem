@@ -247,7 +247,7 @@ def run(queue, crm: CRM, settings: dict, llm: LLM | None = None, ids: list[str] 
         limit: int | None = None, min_score: int | None = None, rescan=None, enqueue: bool | None = None,
         save: bool = True) -> list[dict]:
     options = settings.get("reviewer") or {}
-    llm = llm or LLM.from_env("REVIEWER")
+    llm = llm or LLM.from_env("REVIEWER", default=str(options.get("model") or ""))
     minimum = int(options.get("min_score", 85) if min_score is None else min_score)
     limit = int(limit or options.get("max_per_lot") or 40)
     pending = crm.for_review(minimum, limit, ids)

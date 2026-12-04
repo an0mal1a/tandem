@@ -59,6 +59,10 @@ def program_and_args(segment: str) -> tuple[str, list[str]]:
 ENV_FILE = re.compile(r"(?<![\w.-])\.env(?:\.[\w-]+)?(?![\w.-])")
 ENV_FILE_FLAG = re.compile(r"--env-file(?:=|\s+)\S+")
 ENV_ALLOWED = {".env.example"}
+# Las sesiones de Claude Code y de Codex (en el contenedor, volúmenes en /root/.claude y /root/.codex): con
+# ellas se usa tu suscripción. El análisis lee webs ajenas y en el contenedor Codex corre sin sandbox: que
+# ninguna orden las toque.
+SESSION_FILE = re.compile(r"\.credentials\.json|\.claude\.json|(?<![\w.-])auth\.json|CLAUDE_CODE_OAUTH_TOKEN")
 
 
 def touches_env(command: str) -> bool:
@@ -70,6 +74,8 @@ def violation(command: str) -> str | None:
     if touches_env(command):
         return (".env tiene credenciales y ningún agente lo lee ni lo copia. Las herramientas ya lo "
                 "cargan con `uv run --env-file .env`; si falta un valor, pídeselo al usuario.")
+    if SESSION_FILE.search(command):
+        return "Las sesiones de Claude Code y de Codex son credenciales: ningún agente las lee ni las copia."
     for seg in segments(command):
         prog, args = program_and_args(seg)
         if not prog:

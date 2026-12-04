@@ -228,6 +228,7 @@ def test_account_processes_never_get_the_owners_secrets(tmp_path, monkeypatch):
     monkeypatch.setenv("DATAFORSEO_PASSWORD", "dfs-del-dueño")
     monkeypatch.setenv("PROSPECTING_SMTP_PASSWORD", "smtp-del-dueño")
     monkeypatch.setenv("PROSPECTING_WRITER_MODEL", "opus")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sesion-del-dueño")
     monkeypatch.delenv("TANDEM_DATA_KEY", raising=False)
     accounts = Accounts(tmp_path / "cuentas", owner_data=tmp_path / "review")
     accounts.create("pablo@impablo.dev", "Pablo", PASSWORD, owner=True)
@@ -236,6 +237,7 @@ def test_account_processes_never_get_the_owners_secrets(tmp_path, monkeypatch):
     env = accounts.process_env(ana)
     assert "ANTHROPIC_API_KEY" not in env and "DATAFORSEO_PASSWORD" not in env
     assert "PROSPECTING_SMTP_PASSWORD" not in env and "PROSPECTING_WRITER_MODEL" not in env
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
     assert env["OPENAI_API_KEY"] == "sk-de-ana" and env["TANDEM_ALLOW_CLI"] == "0"
     assert env["TANDEM_CONFIG_DIR"] == str(accounts.workspace(ana).config_dir)
     assert accounts.process_env(accounts.owner())["ANTHROPIC_API_KEY"] == "clave-del-dueño"

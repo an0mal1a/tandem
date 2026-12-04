@@ -112,8 +112,8 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
         ]),
         ("Revisor IA", "Decide qué merece el análisis completo. Criterios en playbooks/reviewer.md.", [
             _f("rev_model", "ibiza", ("reviewer", "model"), "Modelo", "model", empty=True,
-               help="«proveedor/modelo»: claude-cli/haiku, codex-cli/gpt-6-luna, anthropic/... u openai/.... "
-                    "PROSPECTING_REVIEWER_* en .env manda sobre esto.",
+               help="«proveedor/modelo»: codex-cli/gpt-6-luna, claude-cli/haiku, anthropic/... u openai/.... "
+                    "Vacío: codex-cli/gpt-6-luna.",
                account_help="«anthropic/modelo» u «openai/modelo», con tu clave. Vacío: el modelo barato de la "
                             "API cuya clave hayas puesto."),
             _f("rev_min", "ibiza", ("reviewer", "min_score"), "Puntuación mínima para revisar", lo=0, hi=100, default=85,
@@ -128,8 +128,9 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
         ]),
         ("Análisis completo", "/analyze en modo no interactivo. Nunca envía nada: deja la secuencia como borrador.", [
             _f("an_model", "ibiza", ("autopilot", "model"), "Modelo", "model", empty=True, providers=CLI_PROVIDERS,
-               help="claude-cli/opus, codex-cli/gpt-6.2-sol... Vacío: el modelo por defecto de tu Claude Code. "
-                    "Con Codex no hay fase 2 (DataForSEO).", owner_only=True),
+               help="codex-cli/gpt-6-luna, claude-cli/haiku... Vacío: codex-cli/gpt-6-luna. Los datos de "
+                    "DataForSEO de la fase 2 los trae el bot antes de empezar, con cualquiera de los dos.",
+               owner_only=True),
             _f("an_effort", "ibiza", ("autopilot", "effort"), "Razonamiento (solo Codex)", "choice", choices=EFFORT_CHOICES,
                default="medium", owner_only=True),
             _f("an_lot", "ibiza", ("autopilot", "max_analyses_per_lot"), "Análisis por lote", lo=0, hi=50, default=3,
@@ -148,9 +149,10 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
         ]),
         ("Otros modelos", "", [
             _f("vision", "ibiza", ("vision", "model"), "Valoración visual de las capturas", "model", empty=True,
-               help="Vacío = sin valoración visual durante el escaneo."),
+               help="Por ejemplo codex-cli/gpt-6-luna. Vacío = sin valoración visual durante el escaneo."),
             _f("writer", "outreach", ("writer", "model"), "Redactar y sugerir respuestas", "model", empty=True,
-               help="Lo usan «Redactar con IA» en la ficha y «Sugerir respuesta» en las conversaciones.",
+               help="Lo usan «Redactar con IA» en la ficha y «Sugerir respuesta» en las conversaciones. "
+                    "Vacío: claude-cli/sonnet.",
                account_help="Lo usan «Redactar con IA» y «Sugerir respuesta». Vacío: el modelo de redacción de la "
                             "API cuya clave hayas puesto."),
         ]),

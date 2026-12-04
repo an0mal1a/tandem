@@ -259,44 +259,25 @@ def angle_text(angle: str | None) -> str:
     return text[:1].upper() + text[1:]
 
 
-def role_model(role: str, default: str, fallback: str = "", effort: str = "", env=None) -> dict:
-    """Proveedor y modelo de un papel tal y como los resolverá la herramienta (sin claves). `env` son
-    las variables de la cuenta (por defecto, las del proceso)."""
-    from llm import (DEFAULT_EFFORT, DEFAULT_MODELS, PROVIDERS, WRITER_MODELS, infer_provider, keyless_session,
-                     parse_spec)
+def role_model(role: str, default: str, effort: str = "", env=None) -> dict:
+    """Proveedor y modelo de un papel tal y como los resolverá la herramienta (sin claves): lo de Ajustes
+    o, vacío, el valor por defecto del papel. `env` son las variables de la cuenta (por defecto, las del
+    proceso); de ahí solo cuentan las claves de API y TANDEM_ALLOW_CLI."""
+    from llm import DEFAULT_EFFORT, DEFAULT_MODELS, PROVIDERS, WRITER_MODELS, keyless_session, parse_spec, role_spec
     env = os.environ if env is None else env
-    prefix = f"PROSPECTING_{role}_"
-    provider = env.get(prefix + "PROVIDER", "").strip().lower()
-    model = env.get(prefix + "MODEL", "").strip()
-    origin = "variable de entorno"
-    if not (provider or model):
-        origin = "configuración"
-        provider, model = parse_spec(default or fallback)
-        if not provider and role == "REVIEWER":
-            provider = env.get("PROSPECTING_VISION_PROVIDER", "").strip().lower()
-            model = env.get("PROSPECTING_VISION_MODEL", "").strip()
-            if provider or model:
-                origin = "variables de valoración visual"
-                provider = provider or infer_provider(model, env=env)
-        if not provider and role in ("REVIEWER", "WRITER") and not cli_allowed(env):
-            # Sin modelo configurado y sin CLI: la API que tenga clave.
-            provider = api_provider(env)
-            model = (WRITER_MODELS if role == "WRITER" else {}).get(provider) or DEFAULT_MODELS.get(provider, "")
-            origin = "tu clave de API" if provider else origin
-    elif not provider:
-        provider = infer_provider(model, default or fallback, env) if role == "VISION" else "claude-cli"
+    spec, origin = role_spec(role, default, env)
+    provider, model = parse_spec(spec)
+    if not provider and role in ("REVIEWER", "WRITER") and not cli_allowed(env):
+        # Sin modelo configurado y sin CLI: la API que tenga clave.
+        provider = api_provider(env)
+        model = (WRITER_MODELS if role == "WRITER" else {}).get(provider) or DEFAULT_MODELS.get(provider, "")
+        origin = "tu clave de API" if provider else ""
     if env is os.environ and (session := keyless_session(provider, env)):
         # Igual que LLM.build: la cuenta principal usa su sesión cuando falta la clave de la API.
         provider, origin = session, f"{origin}, sin clave de {provider}: tu sesión"
-    effort_var = prefix + "EFFORT"
-    chosen = env.get(effort_var, "").strip().lower()
-    effort_origin = effort_var
-    if not chosen:
-        chosen = effort.strip().lower() or DEFAULT_EFFORT.get(role, "")
-        if effort.strip():
-            effort_origin = "autopilot.effort"
-        else:
-            effort_origin = "Valor por defecto de Tándem" if chosen else "Valor por defecto de Codex"
+    chosen = effort.strip().lower() or DEFAULT_EFFORT.get(role, "")
+    effort_origin = "autopilot.effort" if effort.strip() else ("Valor por defecto de Tándem" if chosen
+                                                                else "Valor por defecto de Codex")
     cli_off = provider in CLI_PROVIDERS and not cli_allowed(env)
     providers = CLI_PROVIDERS if role == "ANALYSIS" else PROVIDERS
     return {"provider": provider, "model": model, "origin": origin if provider else "",
@@ -968,11 +949,9 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
              f"reviewer.model ({search_file})",
              role_model("REVIEWER", str((settings.get("reviewer") or {}).get("model") or ""), env=env)),
             ("Análisis completo", "triaje, valoración y secuencia de emails", f"autopilot.model ({search_file})",
-             role_model("ANALYSIS", str(autopilot.get("model") or ""), "claude-cli/", str(autopilot.get("effort") or ""),
-                        env=env)),
-            ("Sugerir respuesta", "borrador de respuesta en las conversaciones", f"writer.model ({outreach_file})",
-             role_model("WRITER", str(writer.get("model") or ""),
-                        "claude-cli/" + str(writer.get("cli_model") or "sonnet") if current.cli else "", env=env)),
+             role_model("ANALYSIS", str(autopilot.get("model") or ""), str(autopilot.get("effort") or ""), env=env)),
+            ("Redactar y sugerir respuestas", "«Redactar con IA» en la ficha y «Sugerir respuesta» en las conversaciones",
+             f"writer.model ({outreach_file})", role_model("WRITER", str(writer.get("model") or ""), env=env)),
             ("Valoración visual", "mira las capturas durante el escaneo", f"vision.model ({search_file})",
              role_model("VISION", str((settings.get("vision") or {}).get("model") or ""), env=env)),
         ]

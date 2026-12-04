@@ -61,7 +61,7 @@ HIDDEN = frozenset({"dataforseo_password", "anthropic_key", "openai_key", "smtp_
 # Variables de la cuenta principal que no pueden llegar a los procesos de otra cuenta: sus claves, su
 # correo y los modelos que fija por entorno (que mandarían sobre la configuración de la otra cuenta).
 PRIVATE_ENV = re.compile(
-    r"(ANTHROPIC_API_KEY|OPENAI_API_KEY|DATAFORSEO_\w+|PROSPECTING_(SMTP|IMAP|MAIL)_\w+"
+    r"(ANTHROPIC_API_KEY|OPENAI_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|DATAFORSEO_\w+|PROSPECTING_(SMTP|IMAP|MAIL)_\w+"
     r"|PROSPECTING_(REVIEWER|ANALYSIS|WRITER|VISION)_\w+|TANDEM_\w+)\Z")
 # Intentos de entrada y registros permitidos antes de pedir que se espere.
 LOGIN_LIMIT, LOGIN_WINDOW = 8, 15 * 60

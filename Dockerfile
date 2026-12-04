@@ -6,6 +6,17 @@ FROM node:22-bookworm-slim AS codex
 ARG CODEX_VERSION=0.172.0
 RUN --mount=type=cache,target=/root/.npm npm install -g @openai/codex@${CODEX_VERSION}
 
+# Claude Code para claude-cli («Redactar y sugerir respuestas» por defecto es claude-cli/sonnet). Usa tu
+# suscripción: monta /root/.claude y entra una vez con `claude`, o pon CLAUDE_CODE_OAUTH_TOKEN
+# (`claude setup-token`). Versión fija y etapa aparte: a la imagen solo pasa el binario nativo, que va
+# solo (npm lo deja duplicado). El postinstall que lo pone en bin/claude.exe no siempre se ejecuta con
+# npm install: se lanza a mano y se comprueba que arranca.
+FROM node:22-bookworm-slim AS claude
+ARG CLAUDE_CODE_VERSION=2.1.336
+RUN --mount=type=cache,target=/root/.npm npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
+    && node /usr/local/lib/node_modules/@anthropic-ai/claude-code/install.cjs \
+    && /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe --version
+
 FROM python:3.12-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy \
@@ -31,6 +42,7 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --extra 
 # Codex después de lo pesado: actualizarlo no obliga a volver a bajar Chromium.
 COPY --from=codex /usr/local/bin/node /usr/local/bin/node
 COPY --from=codex /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=claude /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude
 RUN ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
     && ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
 
@@ -38,7 +50,9 @@ RUN ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
 # debilitaría el contenedor entero. Codex corre sin sandbox propio: el contenedor hace de sandbox, el hook
 # y las reglas siguen bloqueando lo activo, y si un análisis toca esos archivos se restauran al terminar.
 # (Aquí y no arriba: cambiar un ENV de arriba obliga a rehacer todas las capas pesadas.)
-ENV TANDEM_CODEX_SANDBOX=container
+# CLAUDE_CONFIG_DIR: Claude Code guarda ahí también .claude.json (que si no va a /root, fuera de la carpeta),
+# así que con montar /root/.claude como volumen la sesión sobrevive a los despliegues.
+ENV TANDEM_CODEX_SANDBOX=container CLAUDE_CONFIG_DIR=/root/.claude
 
 COPY . .
 # config/ suele ser un volumen (Ajustes escribe ahí) y tapa el de la imagen: los archivos nuevos del repo

@@ -4,7 +4,6 @@ from __future__ import annotations
 import base64
 import ipaddress
 import json
-import os
 import re
 import socket
 from dataclasses import dataclass, field
@@ -240,14 +239,10 @@ class Vision:
 
     @classmethod
     def from_env(cls, default: str = "") -> Vision | None:
-        """PROSPECTING_VISION_PROVIDER/MODEL/EFFORT o, si no hay, `default` (vision.model de
-        config/ibiza.yaml, «proveedor/modelo»). Sin nada configurado, no hay valoración visual."""
-        provider = os.environ.get("PROSPECTING_VISION_PROVIDER", "").strip().lower()
-        model = os.environ.get("PROSPECTING_VISION_MODEL", "").strip()
-        if not provider and not model:
-            provider, model = parse_spec(default)
-            if not provider:
-                return None
+        """`default` es vision.model de Ajustes («proveedor/modelo»). Vacío: sin valoración visual."""
+        provider, model = parse_spec(default)
+        if not provider:
+            return None
         if model and not provider:
             # Un modelo sin proveedor: el de vision.model si es de su familia; si no, la API con clave o
             # tu sesión (sin clave). Nunca exige una clave que no hay.

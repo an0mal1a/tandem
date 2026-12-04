@@ -237,6 +237,24 @@ def test_clean_html_strips_active_content_and_warns():
     assert any("script" in n for n in notes) and any("1 píxel" in n for n in notes) and any("http" in n for n in notes)
 
 
+def test_html_email_is_a_letter_with_inline_styles():
+    """El HTML es una carta: una columna del ancho de la firma, con estilos en línea y sin pedir nada fuera."""
+    cfg = {**OUTREACH, "sender": {**OUTREACH["sender"], "signature_html": sequence.clean_html(HTML_SIG)[0]}}
+    body = "Hola, equipo de Can Xumeu:\n\nOs escribo por la web.\nSegunda línea & <cosas>.\n\n¿Lo vemos?"
+    text, html = sequence.render(body, "completa", cfg, "vuestra web")
+    assert html.startswith("<!doctype html>") and '<html lang="es">' in html
+    assert "<style" not in html and "<link" not in html and "@import" not in html  # Gmail quita <style>
+    assert f"max-width:{sequence.LETTER_WIDTH}px" in html and "line-height:26px" in html
+    paragraphs = html.count(f'<p style="{sequence.LETTER_P}">')
+    assert paragraphs == 3 and "Os escribo por la web.<br>Segunda línea &amp; &lt;cosas&gt;." in html
+    # Despedida, firma y pie, en ese orden y dentro de la misma columna.
+    assert html.index("¿Lo vemos?") < html.index("Un saludo,") < html.index("<b>Pablo Diez</b>") \
+        < html.index("no vuelvo a escribir") < html.index("</table>\n</td></tr></table>")
+    assert "Os escribo por la web." in text and "<p" not in text  # el texto plano no cambia
+    # Sin firma HTML, el email sigue saliendo solo en texto.
+    assert sequence.render(body, "completa", OUTREACH, "vuestra web")[1] == ""
+
+
 def test_html_signature_sends_multipart_with_same_text(setup, monkeypatch):
     queue, manager, lead = setup
     cfg = {**OUTREACH, "sender": {**OUTREACH["sender"], "signature_html": sequence.clean_html(HTML_SIG)[0]}}

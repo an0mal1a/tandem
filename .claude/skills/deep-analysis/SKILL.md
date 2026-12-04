@@ -10,6 +10,12 @@ es `bajo` y no hay `--deep`, no ejecutes esta skill.
 
 ## Antes de gastar nada
 
+0. **¿Ya hay datos?** Si `raw/seo/fetch_log.json` existe, el bot ya ha pedido los datos de
+   DataForSEO antes del análisis (`tools/seo_data.py`, cuando el análisis va con Codex): las
+   keywords con su motivo, la dificultad y el volumen, la SERP de cada keyword y los backlinks del
+   dominio y de 1-2 competidores, con los topes de `deep_analysis`. Usa esos archivos y no hagas
+   llamadas; lo que figure en `errors` va a Limitaciones. Si no tienes claude-seo, sáltate el
+   paso 1 de Pasos y anótalo.
 1. Lee `deep_analysis` y `dataforseo` en `config/scoring.yaml` y `playbooks/claude-seo-integration.md`.
 2. Define como máximo `max_target_keywords` palabras clave objetivo: servicio + ciudad/zona
    (por ejemplo "fisioterapeuta ibiza", "dentista santa eulària") y, si el negocio es

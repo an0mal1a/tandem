@@ -8,17 +8,12 @@ Proveedores:
     anthropic    API de Anthropic (ANTHROPIC_API_KEY).
     openai       API de OpenAI (OPENAI_API_KEY).
 
-Se configura por papel: REVIEWER (revisor IA), WRITER («Sugerir respuesta») y VISION (valoración
-visual de las capturas durante el escaneo).
-
-    PROSPECTING_REVIEWER_PROVIDER=claude-cli|codex-cli|anthropic|openai
-    PROSPECTING_REVIEWER_MODEL=haiku | gpt-6-luna | claude-haiku-5-5 | <modelo de OpenAI>
-    PROSPECTING_REVIEWER_EFFORT=low        (solo codex-cli: minimal|low|medium|high|xhigh)
-
-Sin variables, cada papel usa lo que diga su configuración («proveedor/modelo», p. ej.
-reviewer.model en config/ibiza.yaml). El revisor, además, reutiliza PROSPECTING_VISION_* si
-existe; si no hay nada, claude-cli. Un modelo de visión sin proveedor lo deduce `infer_provider`
-(gpt-* con la sesión de Codex si no hay OPENAI_API_KEY, no al revés).
+Se configura por papel, solo desde la plataforma (Ajustes, que escribe en config/): REVIEWER
+(revisor IA, reviewer.model), ANALYSIS (análisis completo, autopilot.model), WRITER («Redactar con
+IA» y «Sugerir respuesta», writer.model) y VISION (valoración visual, vision.model), cada uno como
+«proveedor/modelo». Las variables PROSPECTING_<PAPEL>_* ya no se leen. Con el campo vacío, el valor
+por defecto de ROLE_DEFAULTS (salvo VISION: vacío = sin valoración visual). El razonamiento de
+codex-cli es el de DEFAULT_EFFORT (el del análisis, autopilot.effort).
 
 TANDEM_ALLOW_CLI=0 desactiva claude-cli y codex-cli en esa instalación (p. ej. un servidor donde
 no debe correr tu sesión de Claude Code o Codex): solo quedan las APIs y no hay análisis
@@ -56,6 +51,13 @@ WRITER_MODELS = {"anthropic": "claude-sonnet-5-5"}
 EFFORTS = ("minimal", "low", "medium", "high", "xhigh")
 # Razonamiento por defecto con codex-cli: tareas cortas de clasificar o redactar.
 DEFAULT_EFFORT = {"REVIEWER": "low", "VISION": "low", "WRITER": "medium"}
+# Modelo de cada papel cuando su campo de Ajustes está vacío (cuenta principal, con las CLI permitidas).
+# La valoración visual no tiene: vacío = sin valoración visual.
+ROLE_DEFAULTS = {"REVIEWER": "codex-cli/gpt-6-luna", "ANALYSIS": "codex-cli/gpt-6-luna",
+                 "WRITER": "claude-cli/sonnet"}
+# Variables con las que antes se elegía el modelo. Ya no se leen: se avisa si siguen puestas.
+LEGACY_ROLE_VARS = tuple(f"PROSPECTING_{role}_{part}" for role in ("REVIEWER", "WRITER", "VISION", "ANALYSIS")
+                         for part in ("PROVIDER", "MODEL", "EFFORT"))
 # Lo que nunca se pasa a `claude -p` ni a `codex exec`: con una clave de API facturarían por API en
 # vez de usar tu sesión, y el resto son credenciales que el modelo no necesita.
 STRIPPED_ENV = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DATAFORSEO_USERNAME", "DATAFORSEO_LOGIN",
@@ -89,8 +91,25 @@ def api_provider(env: Mapping[str, str] | None = None) -> str:
 CLAUDE_ALIASES = ("haiku", "sonnet", "opus")  # nombres cortos de Claude Code: solo valen con claude-cli
 
 
+def role_spec(role: str, configured: str = "", env: Mapping[str, str] | None = None) -> tuple[str, str]:
+    """(«proveedor/modelo», de dónde sale) de un papel: lo de Ajustes o, vacío, su valor por defecto
+    (solo donde se permiten las CLI: las demás cuentas usan la API de la clave que hayan puesto)."""
+    configured = (configured or "").strip()
+    if configured:
+        return configured, "Ajustes"
+    default = ROLE_DEFAULTS.get(role.upper(), "")
+    if default and cli_allowed(env):
+        return default, "valor por defecto de Tándem"
+    return "", ""
+
+
+def legacy_role_vars(env: Mapping[str, str] | None = None) -> list[str]:
+    env = os.environ if env is None else env
+    return [name for name in LEGACY_ROLE_VARS if env.get(name, "").strip()]
+
+
 def infer_provider(model: str, default: str = "", env: Mapping[str, str] | None = None) -> str:
-    """Proveedor de un modelo escrito sin él (p. ej. PROSPECTING_VISION_MODEL a secas).
+    """Proveedor de un modelo escrito sin él (p. ej. «gpt-6-luna» a secas).
 
     El nombre dice la familia (Claude o OpenAI/Codex). Dentro de ella manda el proveedor de la
     configuración del papel (`default`, «proveedor/modelo»); si no lo hay, la API si tiene clave y,
@@ -151,30 +170,13 @@ class LLM:
         return f"{self.provider}/{self.model or 'predeterminado'}"
 
     @classmethod
-    def configured(cls, role: str, default: str = "", env: Mapping[str, str] | None = None) -> bool:
-        env = os.environ if env is None else env
-        prefix = f"PROSPECTING_{role.upper()}_"
-        return bool(env.get(prefix + "PROVIDER", "").strip() or env.get(prefix + "MODEL", "").strip()
-                    or (default or "").strip())
-
-    @classmethod
     def from_env(cls, role: str = "REVIEWER", cli_model: str = "", default: str = "",
                  env: Mapping[str, str] | None = None) -> LLM:
-        """Proveedor y modelo del papel: variables PROSPECTING_<PAPEL>_* o, si no hay, `default`
-        («proveedor/modelo» de la configuración)."""
+        """Proveedor y modelo del papel: `default` («proveedor/modelo» de Ajustes) o, vacío, el valor
+        por defecto del papel (ROLE_DEFAULTS). `env` solo aporta las claves de API de la cuenta."""
         env = os.environ if env is None else env
         role = role.upper()
-        prefix = f"PROSPECTING_{role}_"
-        provider = env.get(prefix + "PROVIDER", "").strip().lower()
-        model = env.get(prefix + "MODEL", "").strip()
-        if not provider and not model and default:
-            provider, model = parse_spec(default)
-        if not provider and not model and role == "REVIEWER":
-            # Reutiliza la configuración de visión del bot si existe.
-            provider = env.get("PROSPECTING_VISION_PROVIDER", "").strip().lower()
-            model = env.get("PROSPECTING_VISION_MODEL", "").strip()
-            if model and not provider:
-                provider = infer_provider(model, env=env)
+        provider, model = parse_spec(role_spec(role, default, env)[0])
         return cls.build(role, provider, model, cli_model, env)
 
     @classmethod
@@ -183,7 +185,6 @@ class LLM:
         installation = env is None or env is os.environ  # la cuenta principal (o la terminal)
         env = os.environ if env is None else env
         role = role.upper()
-        prefix = f"PROSPECTING_{role}_"
         provider = (provider or "").strip().lower()
         if not provider:
             # Sin proveedor: tu sesión de Claude Code o, donde no se permite, la API que tenga clave.
@@ -192,21 +193,19 @@ class LLM:
                 raise LLMError(CLI_OFF_MESSAGE + " Tampoco hay ANTHROPIC_API_KEY ni OPENAI_API_KEY." if installation else
                                "Sin modelo de IA: pon tu clave de Anthropic u OpenAI en Ajustes › Claves y correo.")
         if provider not in PROVIDERS:
-            raise LLMError(f"{prefix}PROVIDER debe ser uno de: {', '.join(allowed_providers(env=env))}.")
+            raise LLMError(f"Proveedor «{provider}» desconocido: usa {', '.join(allowed_providers(env=env))}.")
         if provider in CLI_PROVIDERS and not cli_allowed(env):
             raise LLMError(CLI_OFF_MESSAGE)
         if installation and (session := keyless_session(provider, env)):
             # La cuenta principal no necesita claves de API: sin la clave, tu sesión de la misma familia.
-            LOG.warning("%s: %s sin %s; uso %s (tu sesión, sin clave). Quita %sPROVIDER=%s del entorno "
-                        "para no ver este aviso.", role, provider, KEYS[provider], session, prefix, provider)
+            LOG.warning("%s: %s sin %s; uso %s (tu sesión, sin clave). Cámbialo en Ajustes para no ver "
+                        "este aviso.", role, provider, KEYS[provider], session)
             provider = session
         fallback = (WRITER_MODELS if role == "WRITER" else {}).get(provider) or DEFAULT_MODELS.get(provider, "")
         model = model or (cli_model if provider == "claude-cli" and cli_model else fallback)
         if not model and provider != "codex-cli":
             raise LLMError(f"Falta el modelo para el proveedor {provider} (escríbelo como {provider}/<modelo>).")
-        effort = env.get(prefix + "EFFORT", "").strip().lower() or DEFAULT_EFFORT.get(role, "")
-        if effort and effort not in EFFORTS:
-            raise LLMError(f"{prefix}EFFORT debe ser uno de: {', '.join(EFFORTS)}.")
+        effort = DEFAULT_EFFORT.get(role, "")
         key = ""
         if provider in KEYS:
             key = env.get(KEYS[provider], "")

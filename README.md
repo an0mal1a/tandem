@@ -191,7 +191,8 @@ El bot hace la parte que da pereza y te deja solo lo que necesita tu criterio. C
      (`limits.cold_max_per_year`, 3 por defecto por la LSSI).
    - **Ajustes** edita `config/ibiza.yaml` y `config/outreach.yaml` sin perder sus comentarios:
      lote por defecto (`lot.limit`, `lot.max_api_calls`), zonas, revisor, modelos, sectores,
-     topes, calendario, firma (texto y, si quieres, HTML) y **Mensajes**: los objetivos del primer
+     topes, calendario, firma (texto y, si quieres, HTML: entonces el email sale también en HTML,
+     como una carta con la letra de la firma, en una columna de su ancho) y **Mensajes**: los objetivos del primer
      contacto (qué cuenta y qué ofrece la IA; de serie, «Mejoras y boceto gratis») y cuál va por
      defecto, cada cuenta los suyos. En **Lotes** también puedes lanzar un
      lote o un revisor a medida sin tocar la configuración.
@@ -240,9 +241,9 @@ Para un primer lote pequeño: `run --sector agencias --sector consultoras --limi
 
 - Se encola cuando el revisor IA dice `analizar` (hasta `reviewer.max_auto_analyses_per_day`
   al día) o cuando pulsas **Analizar a fondo** en la bandeja, y se procesa hasta
-  `autopilot.max_analyses_per_lot` (3) por ejecución del `worker`. Usa tu sesión de Claude Code
-  (`claude -p`) y, si el potencial sale medio o alto, el presupuesto de DataForSEO de
-  `deep_analysis` en `config/scoring.yaml`. Al terminar, la secuencia aparece en **Para enviar**.
+  `autopilot.max_analyses_per_lot` (3) por ejecución del `worker`. Usa tu sesión de Codex o de
+  Claude Code (`autopilot.model`) y el presupuesto de DataForSEO de `deep_analysis` en
+  `config/scoring.yaml`. Al terminar, la secuencia aparece en **Para enviar**.
 - En **Lotes → Ver la cola** puedes seguir los pasos guardados. Si un análisis falla, puedes
   saltarlo y continuar con los pendientes o reintentarlo primero aprovechando los resultados
   que ya se guardaron. El reintento cuenta en el máximo de análisis por ejecución.
@@ -252,15 +253,24 @@ Para un primer lote pequeño: `run --sector agencias --sector consultoras --limi
   `autopilot.extra_allowed_tools`.
 - La ficha de Google que devuelve DataForSEO se guarda como `raw/gbp.md` del prospecto, así
   que el análisis la usa como evidencia.
-- El análisis no necesita ninguna clave de API: usa tu sesión de Claude Code. Las claves de
-  `.env` (Anthropic, OpenAI, DataForSEO) no se le pasan; DataForSEO lo usa a través de su MCP.
+- El análisis no necesita ninguna clave de API: usa tu sesión. Las claves de `.env` (Anthropic,
+  OpenAI, DataForSEO) no se le pasan; con Claude Code, DataForSEO lo usa a través de su MCP.
 - Ver qué se lanzaría sin ejecutar nada: `prospecting_bot.py analyze --dry-run`. Repetir uno
   fallido: `prospecting_bot.py analyze --retry <id>` (el id sale en la bandeja).
-- **Con Codex en vez de Claude Code**: `autopilot.model: codex-cli/gpt-6.2-sol` (y
-  `autopilot.effort`) en `config/ibiza.yaml`, o `PROSPECTING_ANALYSIS_PROVIDER=codex-cli`. Codex
-  lee `CLAUDE.md`, el comando `/analyze` y las skills y hace el mismo trabajo, con estas
-  diferencias: no tiene la fase 2 (ni DataForSEO ni claude-seo; queda anotado en Limitaciones),
-  corre en el sandbox de Codex con escritura solo en `prospects/` y `pipeline/` y red para la
+- **Con Codex** (el valor por defecto, `autopilot.model: codex-cli/gpt-6-luna`, y
+  `autopilot.effort`): Codex lee `CLAUDE.md`, el comando `/analyze` y las skills y hace el mismo
+  trabajo, con estas diferencias:
+  - **Fase 2**: no tiene claude-seo ni el MCP de DataForSEO, así que el bot pide los datos antes
+    de lanzarlo (`tools/seo_data.py`) y los deja en `raw/seo/`: el modelo del Revisor IA elige
+    hasta 6 keywords (servicio + zona y, si es turístico, en inglés), y se piden su volumen y
+    dificultad, la SERP de cada una y los backlinks del dominio y de los 2 competidores que más
+    se repiten (sin portales ni directorios). Siempre España y español, con los topes de
+    `deep_analysis` (12 peticiones y 1 € por prospecto). `raw/seo/fetch_log.json` dice qué se
+    pidió, por qué, lo que costó (lo que devuelve la API) y qué falló. Se pide antes de saber el
+    potencial, así que también se paga en los que salen bajos; para apagarlo,
+    `deep_analysis.prefetch_with_codex: false`. Si tu plan de DataForSEO no incluye un endpoint
+    (p. ej. backlinks), el resto sale igual y la falta queda anotada.
+  - Corre en el sandbox de Codex con escritura solo en `prospects/` y `pipeline/` y red para la
   descarga pasiva, las reglas de `.codex/rules/passive.rules` le prohíben los escáneres, y el
   mismo hook de observación pasiva de Claude (`.codex/hooks.json`) le bloquea los envíos de
   formularios y la lectura de `.env`. Antes de cada análisis se comprueba que `.codex/hooks.json`
@@ -268,23 +278,25 @@ Para un primer lote pequeño: `run --sector agencias --sector consultoras --limi
 
 ### Modelos por papel
 
-Cada papel se elige como «proveedor/modelo». Proveedores: `claude-cli` y `codex-cli` (tu sesión,
-sin clave) y `anthropic` u `openai` (API, con su clave en `.env`). Las variables
-`PROSPECTING_<PAPEL>_PROVIDER`, `_MODEL` y `_EFFORT` mandan sobre la configuración; `_EFFORT`
-(`minimal` a `xhigh`) solo cuenta con `codex-cli`. La sección **Lotes** de la bandeja muestra lo
-que está en uso y de dónde sale.
+Cada papel se elige en la plataforma (**Ajustes**, que escribe en `config/`) como
+«proveedor/modelo». Manda solo eso: las antiguas variables `PROSPECTING_<PAPEL>_PROVIDER`,
+`_MODEL` y `_EFFORT` ya no se leen (si siguen en el entorno, la bandeja avisa al arrancar).
+Proveedores: `claude-cli` y `codex-cli` (tu sesión, sin clave) y `anthropic` u `openai` (API, con
+su clave en `.env`). La sección **Lotes** de la bandeja muestra lo que está en uso y de dónde sale.
 
-| Papel | Configuración | Variables | Proveedores |
-|-------|---------------|-----------|-------------|
-| Revisor IA | `reviewer.model` en `config/ibiza.yaml` (`claude-cli/haiku`) | `PROSPECTING_REVIEWER_*` | los cuatro |
-| Análisis completo | `autopilot.model` y `autopilot.effort` en `config/ibiza.yaml` | `PROSPECTING_ANALYSIS_*` | `claude-cli`, `codex-cli` |
-| Sugerir respuesta | `writer.model` en `config/outreach.yaml` (`claude-cli/sonnet`) | `PROSPECTING_WRITER_*` | los cuatro |
-| Valoración visual | `vision.model` en `config/ibiza.yaml` (vacío: sin valoración) | `PROSPECTING_VISION_*` | los cuatro |
+| Papel | Configuración | Vacío | Proveedores |
+|-------|---------------|-------|-------------|
+| Revisor IA | `reviewer.model` en `config/ibiza.yaml` | `codex-cli/gpt-6-luna` | los cuatro |
+| Análisis completo | `autopilot.model` y `autopilot.effort` en `config/ibiza.yaml` | `codex-cli/gpt-6-luna` | `claude-cli`, `codex-cli` |
+| Redactar y sugerir respuestas | `writer.model` en `config/outreach.yaml` | `claude-cli/sonnet` | los cuatro |
+| Valoración visual | `vision.model` en `config/ibiza.yaml` | sin valoración | los cuatro |
 
-Con `codex-cli`, `PROSPECTING_<PAPEL>_EFFORT` cambia el razonamiento del papel. Los valores
-por defecto de Tándem son `low` para Revisor IA y Valoración visual y `medium` para Sugerir
-respuesta. El Análisis completo usa `autopilot.effort`. El apartado **Modelos** de **Lotes**
-muestra el nivel y su origen.
+Con `codex-cli`, el razonamiento es `low` para Revisor IA y Valoración visual, `medium` para
+redactar y `autopilot.effort` para el Análisis completo.
+
+**Claude Code en el contenedor**: la imagen lo trae (para `claude-cli`). Para que use tu
+suscripción, monta `/root/.claude` y entra una vez con `claude` desde la terminal del contenedor,
+o pon en el entorno `CLAUDE_CODE_OAUTH_TOKEN` con el token que da `claude setup-token`.
 
 Para comparar revisores con tus propias decisiones: `prospecting_bot.py review --calibrar
 --modelo codex-cli/gpt-6-luna`.
@@ -299,8 +311,7 @@ Para comparar revisores con tus propias decisiones: `prospecting_bot.py review -
   verificable. **Web por confirmar** cubre dominios dudosos y webs que bloquean la lectura.
 - Las capturas y las reglas locales detectan problemas medibles de móvil y señales de
   antigüedad. Para puntuar también estética, claridad y llamadas a la acción a partir de las
-  capturas, pon en `vision.model` (o en `PROSPECTING_VISION_PROVIDER` y
-  `PROSPECTING_VISION_MODEL`) un modelo que acepte imágenes: `claude-cli/haiku` o
+  capturas, pon en `vision.model` un modelo que acepte imágenes: `claude-cli/haiku` o
   `codex-cli/gpt-6-luna` usan tu sesión; `anthropic/...` u `openai/...` usan la API y su clave.
   El proveedor es uno solo de esos cuatro nombres, no una lista. Envía las capturas públicas
   (dos por web revisada) a ese proveedor. Sin esto, el bot funciona igual con las reglas locales.
@@ -387,7 +398,8 @@ conversaciones, capturas, zonas, sectores, lotes, firma, perfil, claves y correo
   `TANDEM_SECURE_COOKIE=1`, `TANDEM_PROXY=1` y `TANDEM_TRUSTED_HOSTS`. Ver
   [.env.example](.env.example).
 - **Datos en el contenedor**: monta `/app/pipeline`, `/app/prospects` y `/app/config` (Ajustes
-  escribe ahí), y `/root/.codex` para la sesión de Codex. Sin volúmenes, cada despliegue lo borra.
+  escribe ahí), y `/root/.codex` y `/root/.claude` para las sesiones de Codex y de Claude Code. Sin
+  volúmenes, cada despliegue lo borra.
   Con `config/` montado, los archivos nuevos de `config/` del repo (p. ej. `briefing.yaml`) llegan
   solos: la imagen guarda una copia en `/opt/tandem-config` (`TANDEM_CONFIG_BASE`) y, al arrancar,
   copia a `config/` los que falten, sin pisar ninguno. Los cambios en archivos que ya están en el
@@ -395,8 +407,14 @@ conversaciones, capturas, zonas, sectores, lotes, firma, perfil, claves y correo
   La imagen trae Codex. O entras una vez desde la terminal del contenedor con
   `codex login --device-auth`, o pones en `/root/.codex/config.toml` un `model_provider` que
   apunte a tu proxy (p. ej. OpenCodex, con su clave en la variable de `env_key`). Si el proxy usa
-  una CA propia, monta su `.crt` en `/usr/local/share/ca-certificates/`. No hace falta Claude Code
-  salvo que el análisis use claude-cli. En el contenedor, Codex corre sin su sandbox
+  una CA propia, monta su `.crt` en `/usr/local/share/ca-certificates/`.
+  La imagen trae también Claude Code (lo usa «Redactar y sugerir respuestas», `claude-cli/sonnet`
+  por defecto). Con `/root/.claude` montado, abre la terminal del contenedor, lanza `claude`, escribe
+  `/login`, abre el enlace en tu navegador y pega el código. La imagen pone
+  `CLAUDE_CONFIG_DIR=/root/.claude`, así que todo (también `.claude.json`) queda en el volumen. Sin
+  volumen: `claude setup-token` en tu máquina y su token en `CLAUDE_CODE_OAUTH_TOKEN`. Ninguno de los
+  dos llega al análisis con Codex: el token se quita de su entorno y el hook bloquea leer los
+  archivos de sesión. En el contenedor, Codex corre sin su sandbox
   (`TANDEM_CODEX_SANDBOX=container`): bubblewrap no puede crear espacios de nombres ahí y abrírselos
   debilitaría el contenedor. El hook y las reglas siguen bloqueando lo activo, y si un análisis toca
   esos archivos se restauran y el análisis no cuenta.

@@ -52,6 +52,9 @@ deep_analysis:
     max_dataforseo_calls_per_prospect: 12
     max_cost_eur_per_prospect: 1.0
     max_target_keywords: 6
+    # Con Codex (sin MCP de DataForSEO), el bot pide los datos de la fase 2 antes del análisis
+    # (tools/seo_data.py) con estos mismos topes. false = Codex sin fase 2.
+    prefetch_with_codex: true
 
 # Parámetros OBLIGATORIOS en las llamadas a DataForSEO (los defaults son EE. UU./inglés)
 dataforseo:

@@ -200,6 +200,10 @@ class DataForSEO:
         self.cost += float(data.get("cost") or 0)
         return self._status(data)
 
+    def request(self, endpoint: str, payload: dict) -> list[dict]:
+        """Una petición de pago a cualquier endpoint (la fase 2 de tools/seo_data.py), con el mismo tope."""
+        return self._request(endpoint, payload)
+
     def discover(self, town: str, coordinates: str, sector: str, categories: list[str],
                  limit: int, offset: int, exclude: tuple[str, ...] | list[str] = ()) -> tuple[list[Business], int]:
         """Una página de fichas de la zona. Se quedan fuera las que caen lejos del círculo de la zona
