@@ -21,7 +21,9 @@ Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/
    lo que pasa de `reviewer.min_score` (85): `analizar`, `descartar` (competencia, web correcta,
    cadenas...) o `dudoso`.
 5. **Análisis completo** (`/analyze` en modo no interactivo) de lo aprobado, con tope diario.
-   Deja `analysis.md` y la secuencia de emails como borrador.
+   Deja `analysis.md` y la secuencia de emails como borrador. **Sin web propia no es un fallo**:
+   no hay análisis, se prepara el primer mensaje por el canal descubierto
+   (`autopilot.contact_without_website`, con `tools/first_email.py`) y la cola sigue sin pausa.
 6. **Bandeja** (`prospecting_bot.py serve`, navegación lateral y lista con panel): Pablo revisa y pulsa
    «Enviar» (SMTP). Envíos, respuestas (IMAP: la bandeja lee el buzón sola cada `replies.sync_minutes`, o `sync`;
    «esta dirección ya no se usa» para la secuencia y propone la nueva), seguimientos, bajas y rebotes quedan

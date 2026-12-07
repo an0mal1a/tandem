@@ -13,6 +13,7 @@ import prospecting_bot
 from discovery import Business, CategoryCache, DataForSEO, from_listing, load_settings, unknown_categories
 from review_queue import ReviewQueue
 from site_review import Review
+from test_crm import setup  # noqa: F401  (setup es un fixture)
 
 
 @pytest.fixture
@@ -217,3 +218,120 @@ def test_failed_analysis_can_be_retried(monkeypatch, tmp_path, settings):
     assert queue.for_analysis(80, 5) == []
     assert queue.forget_analysis(lead.key)
     assert len(queue.for_analysis(80, 5)) == 1
+
+
+# --- fichas sin web propia en la cola de análisis --------------------------------------
+
+def no_website_lead(queue, manager, name="Sa Botiga", phone="+34612345678", url="", links=None, email=None):
+    """Ficha aprobada sin web propia: su «web» es como mucho un perfil de redes."""
+    lead = Business(name, "Eivissa", "restauracion", source="dataforseo", source_id=name, phone=phone, url=url,
+                    category="Restaurante", reviews=60)
+    queue.add([lead])
+    review = asdict(Review("no_website", "media", "Pedir cita.", ["60 reseñas en Google."], 88))
+    review.update(lead={"score": 88, "band": "hot", "parts": [], "notes": []},
+                  scan={"emails": [], "social_links": links or []})
+    queue.assess(lead.key, review)
+    if email:
+        manager.save_contacts(lead.key, [{"email": email, "kind": "corporativo",
+                                          "source_url": "https://www.google.com/maps", "how": "ficha"}])
+    return lead.key
+
+
+@pytest.fixture
+def jobs(setup, monkeypatch):
+    """La cola de trabajos con el análisis completo simulado: apunta qué fichas habría analizado."""
+    queue, manager, _ = setup
+    analyzed, drafts = [], []
+
+    def fake_analysis(queue_, lead_id, business_, review, settings_, dry_run=False, ai=None, contact=None,
+                      previous=None):
+        analyzed.append(lead_id)
+        return {"slug": "", "status": "done"}
+
+    def fake_draft(card, ai, cfg, channel="email", **options):
+        drafts.append(channel)
+        return {"subjects": ["vuestra carta"] if channel == "email" else [], "body": "Hola, soy Pablo. ¿Os lo enseño?",
+                "note": "IA (prueba): ángulo de prueba."}
+
+    monkeypatch.setattr(autopilot, "analyze_one", fake_analysis)
+    monkeypatch.setattr(autopilot.first_email, "draft", fake_draft)
+    return queue, manager, analyzed, drafts
+
+
+def test_no_website_prepares_whatsapp_and_the_queue_goes_on(jobs):
+    queue, manager, analyzed, drafts = jobs
+    plain = no_website_lead(queue, manager)
+    web = business(name="Can Web", source_id="web", url="https://canweb.example")
+    queue.add([web])
+    with_web = web.key
+    review = asdict(Review("redesign", "alta", "Web nueva.", ["Carta en PDF."], 90))
+    review.update(website="https://canweb.example", lead={"score": 90, "band": "hot", "parts": [], "notes": []})
+    queue.assess(with_web, review)
+    assert manager.enqueue(plain, "revisor") and manager.enqueue(with_web, "revisor")
+
+    results = prospecting_bot.work_jobs(queue, manager, manager.settings, maximum=1)
+
+    # La ficha sin web no para la cola ni gasta el tope: la siguiente se analiza igual.
+    assert [r["status"] for r in results] == ["done", "done"] and analyzed == [with_web]
+    assert manager.analysis_pause() is None and manager.pending_jobs() == 0
+    assert drafts == ["whatsapp"] and results[0]["drafted"] and results[0]["channel"] == "whatsapp"
+    thread = manager.current_thread(plain)
+    assert thread["status"] == "draft" and thread["channel"] == "whatsapp" and thread["to_addr"] == "+34612345678"
+    message, = manager.messages(thread["id"])
+    assert message["body"].startswith("Hola, soy Pablo") and "Sin web propia" in message["note"]
+    job = next(j for j in manager.jobs() if j["lead_id"] == plain)
+    assert job["status"] == "done" and not job["error"] and "WhatsApp preparado" in job["note"]
+    assert "1 sin web propia: 1 mensaje preparado" in prospecting_bot.jobs_summary(results)
+
+
+def test_no_website_uses_the_first_published_channel(jobs):
+    queue, manager, _, drafts = jobs
+    by_email = no_website_lead(queue, manager, "Can Email", email="hola@canemail.es")
+    by_profile = no_website_lead(queue, manager, "Can Insta", phone="+34971301234",
+                                 url="https://www.instagram.com/caninsta/")
+    for lead_id in (by_email, by_profile):
+        manager.enqueue(lead_id, "revisor")
+    prospecting_bot.work_jobs(queue, manager, manager.settings)
+    assert drafts == ["email", "social"]
+    assert manager.current_thread(by_email)["to_addr"] == "hola@canemail.es"
+    assert manager.current_thread(by_profile)["to_addr"] == "https://www.instagram.com/caninsta/"
+
+
+def test_no_website_without_any_channel_or_with_a_draft_is_not_a_failure(jobs):
+    queue, manager, analyzed, drafts = jobs
+    landline = no_website_lead(queue, manager, "Can Fijo", phone="+34971301234")
+    drafted = no_website_lead(queue, manager, "Can Hecho")
+    manager.start_draft(drafted, body="Escrito a mano.", channel="whatsapp")
+    for lead_id in (landline, drafted):
+        manager.enqueue(lead_id, "revisor")
+    results = prospecting_bot.work_jobs(queue, manager, manager.settings)
+    assert [r["status"] for r in results] == ["done", "done"] and not any(r["drafted"] for r in results)
+    assert drafts == [] and analyzed == [] and manager.analysis_pause() is None
+    assert manager.current_thread(landline) is None
+    assert manager.messages(manager.current_thread(drafted)["id"])[0]["body"] == "Escrito a mano."
+    notes = {j["lead_id"]: j["note"] for j in manager.jobs()}
+    assert "no hay por dónde escribirle" in notes[landline] and "+34 971 301 234" in notes[landline]
+    assert "no se ha tocado" in notes[drafted]
+
+
+def test_no_website_draft_failure_does_not_pause_the_queue(jobs, monkeypatch):
+    queue, manager, _, _ = jobs
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("sin clave del modelo")
+
+    monkeypatch.setattr(autopilot.first_email, "draft", broken)
+    lead_id = no_website_lead(queue, manager)
+    manager.enqueue(lead_id, "revisor")
+    result, = prospecting_bot.work_jobs(queue, manager, manager.settings)
+    assert result["status"] == "done" and not result["drafted"] and manager.analysis_pause() is None
+    assert "No se pudo redactar su WhatsApp" in result["note"] and "Prepáralo desde la ficha" in result["note"]
+    assert manager.current_thread(lead_id) is None
+
+
+def test_no_website_dry_run_shows_the_message_prompt(jobs):
+    queue, manager, _, drafts = jobs
+    lead_id = no_website_lead(queue, manager)
+    result = autopilot.analyze_lead(queue, manager, lead_id, manager.settings, dry_run=True)
+    assert result["status"] == "dry_run" and result["channel"] == "whatsapp" and "WhatsApp" in result["prompt"]
+    assert drafts == [] and manager.current_thread(lead_id) is None

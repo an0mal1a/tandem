@@ -33,6 +33,7 @@
         <td class="wrap">
           {{ ui.chip(labels[j.status], tones[j.status]) }}
           {% if j.error %}<span class="cell-sub job-error bad-text">{{ j.error }}</span>{% endif %}
+          {% if j.note %}<span class="cell-sub">{{ j.note }}</span>{% endif %}
           {% if j.status == 'running' %}<span class="cell-sub">Inicio del intento {{ fmt(j.started_at) }}</span>{% endif %}
           {% if j.progress and j.progress.steps %}
           {% if j.status == 'running' %}

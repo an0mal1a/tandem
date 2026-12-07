@@ -170,7 +170,10 @@ El bot hace la parte que da pereza y te deja solo lo que necesita tu criterio. C
    que se equivoca.
 6. **Análisis completo** de lo aprobado (`/analyze` con Claude Code en modo no interactivo,
    máximo `reviewer.max_auto_analyses_per_day` al día). Deja `analysis.md` y una secuencia de 3
-   emails como borrador. Nunca envía nada.
+   emails como borrador. Nunca envía nada. Si el aprobado no tiene web propia, no hay nada que
+   analizar a fondo pero tampoco es un fallo: con lo que hay en la ficha prepara su primer mensaje
+   por el canal que se haya encontrado (email, WhatsApp o redes, como «Redactar con IA») y la cola
+   sigue sin pausa. Si no publica ninguno, lo dice en la cola de análisis.
 7. **Bandeja**: tú lo lees, lo retocas si quieres y pulsas **Enviar**. Los seguimientos se
    programan solos (martes a jueves) y se paran en cuanto responden.
    - Desde la ficha puedes **preparar el primer email** aunque no haya análisis completo o el

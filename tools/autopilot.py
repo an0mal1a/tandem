@@ -23,7 +23,11 @@ skills y agentes leyéndolos, con estos límites:
       prospects/<slug>/raw/seo/; Codex hace la fase 2 con ellos. La revisión on-page de claude-seo
       no la tiene: lo anota en Limitaciones.
 
-Nunca envía nada: el análisis solo deja borradores en prospects/<slug>/outreach/.
+Una ficha sin web propia no tiene nada que analizar a fondo, pero tampoco es un fallo que pare la cola:
+con lo que ya hay en la bandeja se prepara su primer mensaje por el canal descubierto (email, WhatsApp o
+redes, como «Redactar con IA» en la ficha) y la cola sigue (contact_without_website).
+
+Nunca envía nada: el análisis solo deja borradores en prospects/<slug>/outreach/ (o en la bandeja).
 """
 from __future__ import annotations
 
@@ -36,6 +40,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 import common
+import first_email
 import phones
 import seo_data
 import sequence
@@ -497,15 +502,74 @@ def analyze_hot(queue, settings: dict, limit: int | None = None, dry_run: bool =
     return results
 
 
-def analyze_lead(queue, crm, lead_id: str, settings: dict, dry_run: bool = False) -> dict:
-    """Análisis completo de una ficha concreta (cola de trabajos) e importación de la secuencia."""
+def has_website(card: dict) -> bool:
+    """Si la ficha tiene una web propia que analizar a fondo (no solo su ficha de Google o sus redes)."""
+    review = card.get("review") or {}
+    return bool(review.get("website") or (card.get("business") or {}).get("url")) \
+        and review.get("status") != "no_website"
+
+
+def contact_without_website(crm, lead_id: str, card: dict, dry_run: bool = False, drafter=None) -> dict:
+    """Ficha sin web propia en la cola de análisis: no hay web que analizar a fondo, pero no es un fallo y la
+    cola sigue. Con lo que ya hay en la bandeja (ficha de Google, escaneo y revisor IA) prepara el primer
+    mensaje por el canal que se haya descubierto, el primero de writer.channels con dirección publicada
+    (email, un móvil para WhatsApp o un perfil de Instagram o Facebook), igual que «Redactar con IA» en la
+    ficha (tools/first_email.py). No toca una conversación ni un borrador que ya existan. `drafter` sustituye
+    a first_email.draft (pruebas). Nunca envía: deja el borrador en la ficha para revisarlo y enviarlo."""
+    name = (card.get("business") or {}).get("name") or lead_id
+    base = {"slug": "", "status": "done", "contact": True, "drafted": False, "channel": "", "potential": "",
+            "renewal": ""}
+
+    def finish(note: str, **extra) -> dict:
+        LOG.info("%s · %s", name, note)
+        return {**base, **extra, "note": note[:600], "summary": note[:600]}
+
+    if crm.suppressed_lead(lead_id):
+        return finish("Sin web propia y pidió la baja: no se prepara ningún mensaje.")
+    if thread := crm.current_thread(lead_id):
+        what = "un borrador" if thread["status"] == "draft" else "una conversación"
+        return finish(f"Sin web propia que analizar. Ya tenía {what} en la bandeja: no se ha tocado.")
+    ready = crm.channel_ready(lead_id)
+    channel = next((c for c in crm.channel_order() if ready.get(c)), "")
+    if not channel:
+        phone = crm.lead_phone(lead_id)
+        return finish("Sin web propia ni email, móvil o perfil de Instagram o Facebook publicados: no hay por dónde "
+                      "escribirle" + (f". Teléfono de su ficha: {phones.pretty(phone)}." if phone else "."))
+    profile = next(iter(crm.lead_profiles(lead_id)), "") if channel == "social" else ""
+    label = {"whatsapp": "WhatsApp", "social": f"mensaje por {social.network_label(profile)}"}.get(channel, "email 1")
+    ai = crm.review(lead_id)
+    if dry_run:
+        return {**base, "status": "dry_run", "channel": channel, "command": None,
+                "prompt": first_email.build_prompt(card, ai, crm.cfg, channel)}
+    try:
+        if drafter:
+            result = drafter(card, ai, channel=channel)
+        else:
+            writer = crm.cfg.get("writer") or {}
+            result = first_email.draft(card, ai, crm.cfg, default=str(writer.get("model") or ""),
+                                       cli_model=str(writer.get("cli_model") or "sonnet"), channel=channel)
+        note = "Sin web propia: preparado por la cola de análisis. " + str(result.get("note") or "")
+        crm.start_draft(lead_id, "", result.get("subjects") or [], result["body"], note[:900],
+                        (ai or {}).get("hook") or "", channel=channel)
+    except Exception as exc:  # noqa: BLE001  el modelo puede fallar: la cola sigue y se prepara a mano
+        LOG.warning("%s: no se pudo redactar su %s: %s", name, label, exc)
+        return finish(f"Sin web propia. No se pudo redactar su {label} con IA ({exc}). Prepáralo desde la ficha.",
+                      channel=channel)
+    return finish(f"Sin web propia que analizar: {label} preparado con IA en la ficha, para revisar y enviar.",
+                  channel=channel, drafted=True)
+
+
+def analyze_lead(queue, crm, lead_id: str, settings: dict, dry_run: bool = False, drafter=None) -> dict:
+    """Análisis completo de una ficha concreta (cola de trabajos) e importación de la secuencia. Sin web
+    propia no hay nada que analizar: prepara su primer mensaje por el canal descubierto y no cuenta como
+    fallo (contact_without_website)."""
     card = queue.card(lead_id)
     if card is None:
         raise ValueError("Esa ficha no está evaluada.")
+    if not has_website(card):
+        return contact_without_website(crm, lead_id, card, dry_run, drafter)
     business = Business(**{**card["business"], "category_ids": tuple(card["business"].get("category_ids") or ())})
     review = card["review"]
-    if not (review.get("website") or business.url) or review.get("status") == "no_website":
-        raise ValueError("No tiene web propia que analizar: contacto directo por teléfono o WhatsApp.")
     result = analyze_one(queue, lead_id, business, review, settings, dry_run, crm.review(lead_id),
                          crm.best_contact(lead_id), previous=card["analysis"])
     if not dry_run and result["status"] == "done":

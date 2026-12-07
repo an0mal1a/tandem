@@ -258,7 +258,11 @@ def run_lot(args, queue: ReviewQueue, settings: dict) -> int:
         if not args.no_analyze:
             done = work_jobs(queue, crm, settings)
             failures += sum(1 for r in done if r["status"] == "failed")
-            summary_out["analyses"] = len(done)
+            summary_out["analyses"] = sum(1 for r in done if not r.get("contact"))
+            if drafted := sum(1 for r in done if r.get("drafted")):
+                summary_out["no_website_drafts"] = drafted
+            if any(r.get("contact") for r in done):
+                tasks.note(jobs_summary(done), append=True)
             if not done and (pause := crm.analysis_pause()) and pause["pending"]:
                 tasks.note(f"Los {pause['pending']} análisis en cola no han empezado. " + crm_pause_message(pause),
                            append=True)
@@ -280,28 +284,48 @@ def review_stage(queue: ReviewQueue, crm: CRM, settings: dict, client: httpx.Cli
 
 
 def work_jobs(queue: ReviewQueue, crm: CRM, settings: dict, maximum: int | None = None) -> list[dict]:
-    """Procesa la cola de análisis completos. Requiere el bloqueo del trabajador."""
+    """Procesa la cola de análisis completos. Requiere el bloqueo del trabajador.
+
+    Una ficha sin web propia no se analiza a fondo: se prepara su primer mensaje por el canal descubierto
+    (autopilot.contact_without_website), no cuenta para el tope de análisis y la cola sigue sin pausa."""
     crm.reset_running_jobs()
     queue.abandon_running()
     maximum = maximum or int((settings.get("autopilot") or {}).get("max_analyses_per_lot") or 3)
     results = []
+    analyses = 0
     total = min(maximum, crm.pending_jobs())
-    while len(results) < maximum and (job := crm.next_job()):
+    while analyses < maximum and (job := crm.next_job()):
         card = queue.card(job["lead_id"]) or {}
-        tasks.report(f"Análisis completo · {(card.get('business') or {}).get('name') or job['lead_id']}", len(results),
-                     max(total, len(results) + 1))
+        name = (card.get("business") or {}).get("name") or job["lead_id"]
+        what = "Análisis completo" if not card or autopilot.has_website(card) else "Sin web, primer mensaje"
+        tasks.report(f"{what} · {name}", len(results), max(total, len(results) + 1))
         try:
             result = autopilot.analyze_lead(queue, crm, job["lead_id"], settings)
         except (ValueError, RuntimeError, OSError) as exc:
             result = {"status": "failed", "error": str(exc)}
         ok = result["status"] == "done"
-        crm.finish_job(job["id"], ok, result.get("error", ""))
+        crm.finish_job(job["id"], ok, result.get("error", ""), result.get("note", ""))
         results.append(result)
+        if result.get("contact"):
+            continue
+        analyses += 1
         if not ok:
-            name = (card.get("business") or {}).get("name") or job["lead_id"]
             LOG.warning("Cola en pausa: falló el análisis de %s. %s", name, result.get("error", ""))
             break
     return results
+
+
+def jobs_summary(results: list[dict]) -> str:
+    """«2 análisis completos. 1 sin web propia: 1 mensaje preparado en su ficha.» para el aviso de la tarea."""
+    full = sum(1 for r in results if not r.get("contact"))
+    contact = sum(1 for r in results if r.get("contact"))
+    drafted = sum(1 for r in results if r.get("drafted"))
+    parts = [f"{full} análisis {'completo' if full == 1 else 'completos'}."] if full or not contact else []
+    if contact:
+        parts.append(f"{contact} sin web propia: " + (
+            f"{drafted} {'mensaje preparado' if drafted == 1 else 'mensajes preparados'} en su ficha."
+            if drafted else "ningún mensaje preparado (mira la cola de análisis)."))
+    return " ".join(parts)
 
 
 def scan_command(args, queue: ReviewQueue, settings: dict) -> int:
@@ -366,7 +390,7 @@ def worker_command(args, queue: ReviewQueue, settings: dict) -> int:
         tasks.note(f"No ha empezado ninguno de los {pause['pending']} en cola. " + crm_pause_message(pause))
         tasks.hold()
     else:
-        tasks.note(f"{len(results)} análisis completos." if results else "No había análisis en cola.")
+        tasks.note(jobs_summary(results) if results else "No había análisis en cola.")
     return 1 if any(r["status"] == "failed" for r in results) else 0
 
 

@@ -791,7 +791,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                  "status_label": tasks.STATUS.get(job["status"], job["status"]), "step": step, "done": None, "total": None,
                  "percent": None, "elapsed": int(tasks._age(job["started_at"] or job["created_at"]) if active else
                                                  max(0.0, tasks._age(job["started_at"]) - tasks._age(job["finished_at"]))),
-                 "summary": "Análisis terminado: el informe y el borrador están en la ficha." if job["status"] == "done" else "",
+                 "summary": job.get("note") or ("Análisis terminado: el informe y el borrador están en la ficha."
+                                                if job["status"] == "done" else ""),
                  "error": job["error"] or ""}]
 
     def with_detail(rows: list[dict]) -> list[dict]:

@@ -93,7 +93,8 @@ CREATE INDEX IF NOT EXISTS attachments_message ON attachments(message_id);
 #   threads.objective   objetivo del primer contacto (clave de «objectives» en config/outreach.yaml)
 #   threads.instructions indicaciones de Pablo para la IA en el último borrador (para volver a redactar)
 COLUMNS = {"messages": {"html": "TEXT", "signature": "TEXT"},
-           "threads": {"channel": "TEXT", "objective": "TEXT", "instructions": "TEXT"}}
+           "threads": {"channel": "TEXT", "objective": "TEXT", "instructions": "TEXT"},
+           "jobs": {"note": "TEXT"}}
 ANALYSIS_PAUSE = "analysis_queue_pause"
 ANALYSIS_RETRY = "analysis_queue_retry"
 # threads.draft_file de los primeros emails escritos en la bandeja (a mano o con «Redactar con IA»).
@@ -459,10 +460,12 @@ class CRM:
             conn.execute("UPDATE jobs SET status = 'running', started_at = ? WHERE id = ?", (now, row["id"]))
             return {**dict(row), "status": "running", "started_at": now}
 
-    def finish_job(self, job_id: int, ok: bool, error: str = "") -> None:
+    def finish_job(self, job_id: int, ok: bool, error: str = "", note: str = "") -> None:
+        """Cierra un trabajo. Uno fallido pone la cola en pausa. `note` dice qué se hizo cuando no fue un
+        análisis completo (p. ej. sin web propia: el mensaje que se preparó)."""
         with closing(self.connect()) as conn, conn:
-            conn.execute("UPDATE jobs SET status = ?, finished_at = ?, error = ? WHERE id = ?",
-                         ("done" if ok else "failed", common.now_iso(), error[:1000], job_id))
+            conn.execute("UPDATE jobs SET status = ?, finished_at = ?, error = ?, note = ? WHERE id = ?",
+                         ("done" if ok else "failed", common.now_iso(), error[:1000], note[:600] or None, job_id))
             conn.execute("DELETE FROM sync_state WHERE key = ? AND value = ?", (ANALYSIS_RETRY, str(job_id)))
             if not ok:
                 conn.execute("INSERT OR REPLACE INTO sync_state VALUES (?, ?)", (ANALYSIS_PAUSE, str(job_id)))
