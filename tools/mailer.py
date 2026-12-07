@@ -22,6 +22,7 @@ buzón, repite servidor, usuario y contraseña con otro remitente. Ver `mailboxe
 """
 from __future__ import annotations
 
+import base64
 import email
 import email.policy
 import imaplib
@@ -196,7 +197,7 @@ def send(cfg: MailConfig, msg: EmailMessage) -> str:
     if cfg.sent_folder and cfg.can_receive:
         try:
             save_copy(cfg, msg)
-        except (imaplib.IMAP4.error, OSError):
+        except (MailError, imaplib.IMAP4.error, OSError, UnicodeEncodeError):
             pass  # El envío ya está hecho; la copia en Enviados es opcional.
     return msg["Message-ID"]
 
@@ -215,7 +216,7 @@ def _imap(cfg: MailConfig) -> imaplib.IMAP4_SSL:
 def save_copy(cfg: MailConfig, msg: EmailMessage) -> None:
     conn = _imap(cfg)
     try:
-        conn.append(cfg.sent_folder, "\\Seen", imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+        conn.append(_mailbox_arg(cfg.sent_folder), "\\Seen", imaplib.Time2Internaldate(time.time()), msg.as_bytes())
     finally:
         conn.logout()
 
@@ -224,7 +225,7 @@ def fetch_since(cfg: MailConfig, last_uid: int, uidvalidity: str, since: datetim
     """Mensajes nuevos de la carpeta de entrada sin marcarlos como leídos (BODY.PEEK)."""
     conn = _imap(cfg)
     try:
-        status, _ = conn.select(_quote(cfg.imap_folder), readonly=True)
+        status, _ = conn.select(_mailbox_arg(cfg.imap_folder), readonly=True)
         if status != "OK":
             raise MailError(f"No existe la carpeta {cfg.imap_folder}.")
         current_validity = ""
@@ -253,7 +254,17 @@ def fetch_since(cfg: MailConfig, last_uid: int, uidvalidity: str, since: datetim
             pass
 
 
-def _quote(folder: str) -> str:
+def _mailbox_arg(folder: str) -> str:
+    """Codifica nombres Unicode en UTF-7 modificado, el formato de IMAP4rev1."""
+    if not folder.isascii():
+        def encode_part(match: re.Match[str]) -> str:
+            part = match[0]
+            if part == "&":
+                return "&-"
+            encoded = base64.b64encode(part.encode("utf-16-be")).decode("ascii").rstrip("=")
+            return "&" + encoded.replace("/", ",") + "-"
+
+        folder = re.sub(r"&|[^\x20-\x7e]+", encode_part, folder)
     return folder if folder.startswith('"') else f'"{folder}"'
 
 

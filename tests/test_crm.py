@@ -2,6 +2,8 @@
 from dataclasses import asdict
 from datetime import date, datetime, timezone
 from email.message import EmailMessage
+from email.parser import BytesParser
+from email.policy import default
 
 import pytest
 
@@ -259,15 +261,50 @@ def test_mailer_send_uses_smtp(monkeypatch):
             sent.append(("send", msg["To"]))
             return {}
 
+    def unavailable_imap(cfg):
+        sent.append(("copy", cfg.sent_folder))
+        raise mailer.MailError("No se pudo entrar en el buzón IMAP.")
+
     monkeypatch.setattr(mailer.smtplib, "SMTP_SSL", FakeSMTP)
-    monkeypatch.setenv("PROSPECTING_SMTP_HOST", "smtp.example.com")
-    monkeypatch.setenv("PROSPECTING_MAIL_FROM", "hola@impablo.dev")
-    monkeypatch.setenv("PROSPECTING_SMTP_PASSWORD", "x")
-    monkeypatch.delenv("PROSPECTING_MAIL_TEST_TO", raising=False)
-    cfg = mailer.MailConfig.from_env()
+    monkeypatch.setattr(mailer, "_imap", unavailable_imap)
+    cfg = mailer.MailConfig.from_env({
+        "PROSPECTING_SMTP_HOST": "smtp.example.com",
+        "PROSPECTING_MAIL_FROM": "hola@impablo.dev",
+        "PROSPECTING_SMTP_PASSWORD": "x",
+        "PROSPECTING_IMAP_HOST": "imap.example.com",
+        "PROSPECTING_IMAP_SENT_FOLDER": "Enviados",
+    })
     mid = mailer.send(cfg, mailer.build(cfg, "info@canxumeu.es", "hola", "cuerpo"))
     assert mid.endswith("@impablo.dev>")
-    assert sent == [("login", "hola@impablo.dev"), ("send", "info@canxumeu.es")]
+    assert sent == [("login", "hola@impablo.dev"), ("send", "info@canxumeu.es"), ("copy", "Enviados")]
+
+
+def test_mailer_saves_spanish_email_in_accented_folder(monkeypatch):
+    cfg = mailer.MailConfig.from_env({
+        "PROSPECTING_SMTP_HOST": "smtp.example.com",
+        "PROSPECTING_MAIL_FROM": "Ana Pérez <ana@example.com>",
+        "PROSPECTING_IMAP_SENT_FOLDER": "Tándem Enviados",
+    })
+    appended = []
+
+    class FakeIMAP:
+        def append(self, folder, flags, date, message):
+            appended.append((folder.encode("ascii"), message))
+
+        def logout(self):
+            pass
+
+    monkeypatch.setattr(mailer, "_imap", lambda cfg: FakeIMAP())
+    msg = mailer.build(cfg, "info@example.org", "Próxima reunión", "¿Qué día te va bien?",
+                       html="<p>¿Qué día te va bien?</p>")
+    mailer.save_copy(cfg, msg)
+
+    (folder, message), = appended
+    assert folder == b'"T&AOE-ndem Enviados"'
+    saved = BytesParser(policy=default).parsebytes(message)
+    assert saved["Subject"] == "Próxima reunión"
+    assert saved.get_body(("plain",)).get_content().strip() == "¿Qué día te va bien?"
+    assert saved.get_body(("html",)).get_content().strip() == "<p>¿Qué día te va bien?</p>"
 
 
 def _raw(**headers) -> bytes:
