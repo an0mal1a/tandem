@@ -398,11 +398,28 @@ class Accounts:
 
     def env(self, account: Account) -> dict[str, str]:
         """Las claves de la cuenta como las variables de entorno que leen discovery, llm y mailer, sin
-        claude-cli ni codex-cli. La cuenta principal usa el entorno del proceso."""
+        claude-cli ni codex-cli. La cuenta principal usa el entorno del proceso más los buzones que haya
+        añadido en Ajustes (ver owner_env)."""
         if account.owner:
-            return dict(os.environ)
+            return self.owner_env(account)
         values = {SECRETS[name]: value for name, value in self.secrets(account.id).items() if value}
         values["TANDEM_ALLOW_CLI"] = "0"
+        return values
+
+    def owner_env(self, account: Account) -> dict[str, str]:
+        """El entorno del proceso con los buzones que la cuenta principal guardó en Ajustes, cada uno en un
+        hueco (1 a mailer.MAX_MAILBOXES) que no ocupe el entorno. Un buzón del entorno manda y nunca se
+        mezcla con uno guardado: en los huecos libres se quitan las variables sueltas del entorno."""
+        values = dict(os.environ)
+        stored = self.secrets(account.id)
+        for number in range(1, mailer.MAX_MAILBOXES + 1):
+            if mailer.has_mailbox(os.environ, number):
+                continue
+            tail = mailer.suffix(number)
+            for name, variable in MAILBOX_SECRETS.items():
+                values.pop(variable + tail, None)
+                if stored.get(name + tail):
+                    values[variable + tail] = stored[name + tail]
         return values
 
     def process_env(self, account: Account) -> dict[str, str]:

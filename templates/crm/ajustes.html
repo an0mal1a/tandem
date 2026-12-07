@@ -108,13 +108,13 @@
 <div class="settings">
   <p class="set-intro">{{ sections[section][1] }}</p>
   <section class="set-group" id="buzones" aria-labelledby="k-buzones">
-    <header class="set-head"><h2 id="k-buzones">Buzones</h2><p class="fine">Cada conversación nueva sale del buzón activo que menos ha enviado hoy, y una conversación empezada sigue siempre desde el suyo. Pausado, un buzón no empieza conversaciones nuevas, pero sigue enviando y leyendo las que ya tiene.{% if owner %} Para añadir otro, pon en el entorno las mismas variables con <span class="mono">_2</span>, <span class="mono">_3</span>… al final (hasta {{ max_mailboxes }}: <span class="mono">PROSPECTING_MAIL_FROM_2</span>, <span class="mono">PROSPECTING_SMTP_HOST_2</span>…) y reinicia la bandeja.{% else %} Para añadir otro, rellena «Añadir otro buzón» más abajo (hasta {{ max_mailboxes }}).{% endif %}</p></header>
+    <header class="set-head"><h2 id="k-buzones">Buzones</h2><p class="fine">Cada conversación nueva sale del buzón activo que menos ha enviado hoy, y una conversación empezada sigue siempre desde el suyo. Pausado, un buzón no empieza conversaciones nuevas, pero sigue enviando y leyendo las que ya tiene. Para añadir otro, rellena «Añadir otro buzón» más abajo (se guarda cifrado){% if owner %}, o pon en el entorno las mismas variables con <span class="mono">_2</span>, <span class="mono">_3</span>… al final (hasta {{ max_mailboxes }}: <span class="mono">PROSPECTING_MAIL_FROM_2</span>, <span class="mono">PROSPECTING_SMTP_HOST_2</span>…) y reinicia la bandeja{% endif %}. Hasta {{ max_mailboxes }} en total.</p></header>
     {% if mail_error %}<p class="set-error is-top">{{ ui.icon('alert') }}{{ mail_error }}</p>{% endif %}
     {% for b in mailboxes %}
     <div class="set-row mailbox-row">
       <div class="set-label">
         <p class="mailbox-name">{{ b.header }}</p>
-        <p class="fine">Buzón {{ b.number }} · SMTP {{ b.smtp }} · {% if b.receives %}lee respuestas{% else %}<span class="bad-text">no lee respuestas (sin IMAP): sus bajas no llegan a la bandeja</span>{% endif %}</p>
+        <p class="fine">Buzón {{ b.number }}{% if b.source %} · {{ b.source }}{% endif %} · SMTP {{ b.smtp }} · {% if b.receives %}lee respuestas{% else %}<span class="bad-text">no lee respuestas (sin IMAP): sus bajas no llegan a la bandeja</span>{% endif %}</p>
       </div>
       <div class="set-control mailbox-state">
         {{ ui.chip('Pausado: solo sigue las suyas' if b.paused else 'Activo', 'amber' if b.paused else 'emerald') }}
@@ -150,7 +150,7 @@
 
   {% elif section == 'claves' %}
   {% for grp in key_groups %}
-  {% if grp.new %}<details class="disclosure set-group new-mailbox"><summary>{{ ui.icon('chevron', 'disclosure-icon') }}Añadir otro buzón (será el buzón {{ grp.number }})</summary>{% else %}
+  {% if grp.new %}<details class="disclosure set-group new-mailbox"><summary>{{ ui.icon('chevron', 'disclosure-icon') }}{{ 'Añadir un buzón' if grp.number == 1 else 'Añadir otro buzón' }} (será el buzón {{ grp.number }})</summary>{% else %}
   <section class="set-group" aria-labelledby="k-{{ loop.index }}">{% endif %}
     <header class="set-head">{% if not grp.new %}<h2 id="k-{{ loop.index }}">{{ grp.title }}</h2>{% endif %}{% if grp.help %}<p class="fine">{{ grp.help }}</p>{% endif %}
       {% if grp.extra %}<label class="check"><input type="checkbox" name="quitar_buzon_{{ grp.number }}" value="1">Quitar este buzón</label>{% endif %}
@@ -161,10 +161,10 @@
     <div class="set-row{% if err %} has-error{% endif %}">
       <div class="set-label">
         <label for="k-{{ r.name }}">{{ r.label }}</label>
-        {% if owner %}<p class="fine mono">{{ r.variable }}</p>{% elif r.help %}<p class="fine" id="kh-{{ r.name }}">{{ r.help }}</p>{% endif %}
+        {% if grp.env %}<p class="fine mono">{{ r.variable }}</p>{% elif r.help %}<p class="fine" id="kh-{{ r.name }}">{{ r.help }}</p>{% endif %}
       </div>
       <div class="set-control">
-        {% if owner %}
+        {% if grp.env %}
         {{ ui.chip('Puesta en el entorno' if r.set else 'Sin poner', 'emerald' if r.set else 'slate') }}
         {% elif r.kind == 'secret' %}
         <div class="key-row">
@@ -329,7 +329,7 @@
   {% endfor %}
   {% endif %}
 
-  {% if not (section == 'claves' and owner) %}
+  {% if not (section == 'claves' and not keys_editable) %}
   <footer class="set-actions">
     <span class="fine">{% if section == 'claves' %}Se guardan cifradas. Las contraseñas y claves no se vuelven a enseñar.{% else %}Solo se escribe lo que cambia. Si algo no vale, no se guarda nada.{% endif %}</span>
     <span class="spacer"></span>

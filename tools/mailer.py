@@ -115,6 +115,11 @@ def suffix(number: int) -> str:
     return "" if number == 1 else f"_{number}"
 
 
+def has_mailbox(variables, number: int) -> bool:
+    """Si `variables` trae el buzón `number` (su servidor SMTP)."""
+    return bool(str(variables.get("PROSPECTING_SMTP_HOST" + suffix(number)) or "").strip())
+
+
 def mailboxes(variables=None) -> tuple[list[MailConfig], list[str]]:
     """Los buzones configurados, en orden, y lo que está mal en los demás: un buzón mal escrito no para
     a los otros. Dos buzones con el mismo remitente cuentan como uno (el primero)."""

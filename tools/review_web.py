@@ -352,14 +352,20 @@ def mail_setup(env=None, check_hosts: bool = False) -> tuple[Mailboxes | None, l
     return (Mailboxes(configs, check_hosts) if configs else None), configs, " ".join(errors)
 
 
+def env_mailbox_slots() -> set[int]:
+    """Los huecos de buzón (1 a mailer.MAX_MAILBOXES) que ocupa el entorno en la cuenta principal."""
+    return {n for n in range(1, mailer.MAX_MAILBOXES + 1) if mailer.has_mailbox(os.environ, n)}
+
+
 def all_key_groups() -> list[tuple[str, str, tuple]]:
     return list(KEY_GROUPS) + [mailbox_group(n) for n in range(2, mailer.MAX_MAILBOXES + 1)]
 
 
-def check_keys(form, current: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]:
+def check_keys(form, current: dict[str, str], taken: dict[str, int] | None = None) -> tuple[dict[str, str], dict[str, str]]:
     """(valores a guardar, errores por clave) de Ajustes › Claves y correo. Una clave secreta vacía se queda
     como está salvo que se marque «Quitar»; un campo que no viene en el formulario, también. «Quitar este
-    buzón» (quitar_buzon_N) borra todos los campos del buzón N."""
+    buzón» (quitar_buzon_N) borra todos los campos del buzón N. `taken`: remitentes que ya usan otros
+    buzones (los del entorno, en la cuenta principal) y su número."""
     values, errors = {}, {}
     for _, _, rows in all_key_groups():
         for name, _, kind, _ in rows:
@@ -372,7 +378,7 @@ def check_keys(form, current: dict[str, str]) -> tuple[dict[str, str], dict[str,
             if len(raw) > 500 or any(ch in raw for ch in "\r\n\0"):
                 errors[name] = "Demasiado largo o con saltos de línea."
             values[name] = raw
-    for number in range(2, mailer.MAX_MAILBOXES + 1):
+    for number in range(1, mailer.MAX_MAILBOXES + 1):
         if form.get(f"quitar_buzon_{number}"):
             for name, *_ in mailbox_group(number)[2]:
                 values[name], _ = "", errors.pop(name, None)
@@ -383,7 +389,7 @@ def check_keys(form, current: dict[str, str]) -> tuple[dict[str, str], dict[str,
             errors[name] = "Sin espacios: pega la clave tal cual."
     if values["test_to"] and not accounts_module.EMAIL.fullmatch(values["test_to"]):
         errors["test_to"] = "Pon una dirección válida o déjalo vacío."
-    senders: dict[str, int] = {}
+    senders: dict[str, int] = dict(taken or {})
     for number in range(1, mailer.MAX_MAILBOXES + 1):
         check_mailbox(values, errors, mailer.suffix(number), senders, number)
     return values, errors
@@ -499,7 +505,7 @@ class Space:
     def set_env(self, env) -> None:
         """Claves nuevas de la cuenta: rehace el correo."""
         self.env = env
-        self.transport, self.mailboxes, self.mail_error = mail_setup(env, check_hosts=True)
+        self.transport, self.mailboxes, self.mail_error = mail_setup(env, check_hosts=not self.owner)
 
 
 def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None, outreach: dict | None = None,
@@ -539,7 +545,10 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
 
     owner_store = store or settings_store.Store(ibiza=config_path)
     mail_error = ""
-    if transport is None and mail_cfg is None:
+    # Sin transporte dado (las pruebas lo dan), el correo de la cuenta principal es el del entorno más los
+    # buzones que añade en Ajustes: se rehace al abrir su espacio.
+    own_mail = transport is None and mail_cfg is None
+    if own_mail:
         transport, mailboxes, mail_error = mail_setup()
         if mail_error:
             LOG.warning("Correo: %s", mail_error)
@@ -560,6 +569,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 found = Space(account, owner_parts["queue"], owner_parts["settings"], owner_parts["outreach"],
                               owner_parts["store"], os.environ, owner_parts["transport"], owner_parts["mailboxes"],
                               owner_parts["mail_error"])
+                if own_mail:
+                    found.set_env(accounts.env(account))
             else:
                 place = accounts.workspace(account)
                 if not place.search.exists():
@@ -1793,43 +1804,51 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
 
     def key_rows(current: Space, values: dict | None = None) -> list[dict]:
         """Grupos de Ajustes › Claves y correo. Las secretas solo enseñan si están puestas y sus 4 últimos
-        caracteres; en la cuenta principal, solo si la variable de entorno está puesta.
+        caracteres; las del entorno (cuenta principal), solo si la variable está puesta.
 
-        Las demás cuentas ven además sus buzones 2, 3... y, plegado, uno vacío para añadir otro."""
-        stored = {} if current.owner else accounts.secrets(current.account.id)
+        Cada cuenta ve sus buzones guardados y, plegado, uno vacío para añadir otro. En la cuenta principal,
+        DataForSEO, la IA, el modo prueba y los buzones del entorno solo se enseñan (se cambian allí)."""
+        stored = accounts.secrets(current.account.id)
         values = stored if values is None else values
-        groups = [(title, help_text, rows, 0) for title, help_text, rows in KEY_GROUPS]
-        if not current.owner:
-            spare = 0
-            for number in range(2, mailer.MAX_MAILBOXES + 1):
-                title, help_text, rows = mailbox_group(number)
-                if any(values.get(name) or stored.get(name) for name, *_ in rows):
-                    groups.append((title, help_text, rows, number))
-                elif not spare:
-                    spare = number
-            if spare:
-                title, help_text, rows = mailbox_group(spare)
-                groups.append(("Añadir otro buzón", help_text, rows, -spare))
+        if current.owner:
+            env_slots = env_mailbox_slots()
+            groups = [(title, help_text, rows, 0, "env") for title, help_text, rows in KEY_GROUPS
+                      if 1 in env_slots or not any(name in accounts_module.MAILBOX_SECRETS for name, *_ in rows)]
+            free = [n for n in range(1, mailer.MAX_MAILBOXES + 1) if n not in env_slots]
+        else:
+            groups = [(title, help_text, rows, 0, "keys") for title, help_text, rows in KEY_GROUPS]
+            free = list(range(2, mailer.MAX_MAILBOXES + 1))
+        spare = 0
+        for number in free:
+            title, help_text, rows = mailbox_group(number)
+            if any(values.get(name) or stored.get(name) for name, *_ in rows):
+                groups.append((title, help_text, rows, number, "extra"))
+            elif not spare:
+                spare = number
+        if spare:
+            title, help_text, rows = mailbox_group(spare)
+            groups.append(("Añadir otro buzón", help_text, rows, spare, "new"))
         out = []
-        for title, help_text, rows, number in groups:
+        for title, help_text, rows, number, kind in groups:
             shown = []
-            for name, label, kind, help_row in rows:
+            for name, label, kind_row, help_row in rows:
                 variable = accounts_module.SECRETS[name]
-                is_set = bool(os.environ.get(variable)) if current.owner else bool(stored.get(name))
-                secret = kind == "secret"
-                shown.append({"name": name, "label": label, "kind": kind, "help": help_row, "variable": variable,
-                              "set": is_set, "value": "" if secret else values.get(name, ""),
-                              "hint": accounts_module.masked(stored[name]) if secret and stored.get(name) else ""})
-            # number: 0 los de siempre (el buzón 1 incluido), N el buzón N, -N el buzón vacío para añadir.
-            out.append({"title": title, "help": help_text, "rows": shown, "number": abs(number),
-                        "new": number < 0, "extra": number > 0})
+                is_set = bool(os.environ.get(variable)) if kind == "env" else bool(stored.get(name))
+                secret = kind_row == "secret"
+                shown.append({"name": name, "label": label, "kind": kind_row, "help": help_row, "variable": variable,
+                              "set": is_set, "value": "" if secret or kind == "env" else values.get(name, ""),
+                              "hint": accounts_module.masked(stored[name]) if secret and kind != "env" and stored.get(name) else ""})
+            out.append({"title": title, "help": help_text, "rows": shown, "number": number, "env": kind == "env",
+                        "new": kind == "new", "extra": kind == "extra"})
         return out
 
     def mailbox_rows(current: Space) -> list[dict]:
         """Los buzones de la cuenta tal como los usa la bandeja: remitente, si lee respuestas, si empieza
         conversaciones nuevas, lo que ha enviado hoy y sus conversaciones abiertas."""
         stats, paused = current.crm.mailbox_stats(), current.crm.paused_senders()
+        env_slots = env_mailbox_slots() if current.owner else set()
         return [{"number": cfg.number, "email": cfg.from_email, "header": cfg.from_header, "smtp": cfg.smtp_host,
+                 "source": ("del entorno" if cfg.number in env_slots else "añadido aquí") if current.owner else "",
                  "receives": cfg.can_receive, "paused": cfg.from_email in paused,
                  "today": stats.get(cfg.from_email, {}).get("today", 0),
                  "open": stats.get(cfg.from_email, {}).get("open", 0)} for cfg in current.mailboxes]
@@ -1855,6 +1874,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             context["profile_file"] = store.profile.name
         if section == "claves":
             context["key_groups"] = key_rows(current, values if form else None)
+            context["keys_editable"] = any(not group["env"] for group in context["key_groups"])
             context["mailboxes"] = mailbox_rows(current)
             context["mail_error"] = current.mail_error
             context["max_mailboxes"] = mailer.MAX_MAILBOXES
@@ -1882,9 +1902,17 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 return settings_page(section, form=form, errors={"perfil": str(exc)}, status=400)
             flash("Perfil guardado." if changed else "Sin cambios.")
         elif section == "claves":
+            taken, allowed = {}, None
             if current.owner:
-                abort(400)  # la cuenta principal usa las variables de entorno
-            values, errors = check_keys(form, accounts.secrets(current.account.id))
+                # Solo los buzones que no ocupa el entorno; lo demás de la cuenta principal se cambia allí.
+                env_slots = env_mailbox_slots()
+                taken = {cfg.from_email: cfg.number for cfg in mailer.mailboxes(os.environ)[0]}
+                allowed = {name for n in range(1, mailer.MAX_MAILBOXES + 1) if n not in env_slots
+                           for name, *_ in mailbox_group(n)[2]}
+            values, errors = check_keys(form, accounts.secrets(current.account.id), taken)
+            if allowed is not None:
+                values = {name: value for name, value in values.items() if name in allowed}
+                errors = {name: error for name, error in errors.items() if name in allowed}
             if errors:
                 flash("No se ha guardado nada: revisa los campos marcados.")
                 return settings_page(section, values=values, errors=errors, form=form, status=400)
