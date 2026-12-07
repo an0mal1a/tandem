@@ -310,10 +310,11 @@ DIRECT = ("Hola, equipo de Apartamentos del Rey:\n\nSoy Pablo, hago webs y progr
 
 
 def test_objectives_resolve_by_key_label_and_default():
-    # El de serie va al grano: mejoras probadas y un boceto gratis y sin compromiso.
+    # El de serie: se presenta por su sector, mejoras probadas, la solución pensada y un boceto sin compromiso.
     assert sequence.objective(OUTREACH)[0] == "boceto"
-    assert "boceto gratis" in sequence.objective(OUTREACH)[1]["goal"]
-    assert sequence.with_objective(OUTREACH, "boceto")["words"]["first"] == [40, 110]
+    goal = sequence.objective(OUTREACH)[1]
+    assert "boceto sin ningún compromiso" in goal["goal"] and "¿Os lo envío?" in goal["goal"] and goal["intro"] is True
+    assert sequence.with_objective(OUTREACH, "boceto")["words"]["first"] == [50, 120]
     assert sequence.objective(OUTREACH, "Venta directa")[0] == "venta"
     assert sequence.objective(OUTREACH, "otro")[0] == "boceto"
     assert sequence.objective({**OUTREACH, "writer": {"objective": "contacto"}})[0] == "contacto"
@@ -351,10 +352,10 @@ def test_objective_is_kept_in_the_thread_and_used_by_the_inbox(setup):
     manager.start_draft(lead, subjects=["vuestra web"], body=DIRECT)
     assert manager.current_thread(lead)["objective"] == "boceto"
     hard, soft = manager.lint_problems(manager.messages(manager.current_thread(lead)["id"])[0])
-    assert not hard and any("Empieza hablando de ti" in w for w in soft)
+    assert not hard and not any("Empieza hablando de ti" in w for w in soft)  # el de serie se presenta
     manager.start_draft(lead, subjects=["vuestra web"], body=DIRECT, objective="contacto", replace=True)
     hard, soft = manager.lint_problems(manager.messages(manager.current_thread(lead)["id"])[0])
-    assert not hard and any("máximo 95" in e for e in soft)
+    assert not hard and any("máximo 95" in e for e in soft) and any("Empieza hablando de ti" in w for w in soft)
 
     calls = []
 
@@ -382,7 +383,8 @@ def test_writer_prompt_follows_the_objective(setup):
     assert "OBJETIVO DE ESTE MENSAJE: Venta directa" in venta and "primera frase di quién eres" in venta
     assert "Entre 50 y 120" in venta
     boceto = first_email.build_prompt(card, None, OUTREACH)
-    assert "OBJETIVO DE ESTE MENSAJE: Mejoras y boceto gratis" in boceto and "primera frase di quién eres" not in boceto
-    assert "Entre 40 y 110" in boceto and "boceto gratis y sin compromiso" in boceto
+    assert "OBJETIVO DE ESTE MENSAJE: Mejoras y boceto gratis" in boceto and "primera frase di quién eres" in boceto
+    assert "adaptado a su sector" in boceto and "diseño webs para empresas de eventos y bodas" in boceto
+    assert "Entre 50 y 120" in boceto and "boceto sin ningún compromiso" in boceto
     contacto = first_email.build_prompt(card, None, OUTREACH, "email", "", "contacto")
     assert "OBJETIVO DE ESTE MENSAJE: Contacto inicial" in contacto and "Entre 40 y 95" in contacto

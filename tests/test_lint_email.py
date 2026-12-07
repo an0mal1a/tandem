@@ -113,7 +113,7 @@ def test_single_question_in_first_email():
 def test_length_limits():
     long = GOOD.replace("Pasa mucho con las plantillas que se pensaron para ordenador.", "Pasa mucho. " * 40)
     # Sin «Objetivo:», el de serie (mejoras y boceto gratis) con sus longitudes; con otro, las suyas.
-    assert any("máximo 110" in e for e in lint(long)["errors"])
+    assert any("máximo 120" in e for e in lint(long)["errors"])
     contacto = long.replace("Para: ", "Objetivo: contacto\nPara: ", 1)
     assert any("máximo 95" in e for e in lint(contacto)["errors"])
 

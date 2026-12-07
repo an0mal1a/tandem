@@ -32,16 +32,14 @@ from cryptography.fernet import Fernet, InvalidToken
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import common
+import mailer
 
 EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]+\.[A-Za-z]{2,}\Z")
 MIN_PASSWORD = 10
 TEMPLATES = common.CONFIG / "cuenta"
-# Claves de cada cuenta y la variable de entorno que sustituyen (la que leen discovery, llm y mailer).
-SECRETS = {
-    "dataforseo_user": "DATAFORSEO_USERNAME",
-    "dataforseo_password": "DATAFORSEO_PASSWORD",
-    "anthropic_key": "ANTHROPIC_API_KEY",
-    "openai_key": "OPENAI_API_KEY",
+# El correo de un buzón y la variable que sustituye cada campo. El buzón 2 lleva _2 en los dos
+# (smtp_host_2 → PROSPECTING_SMTP_HOST_2), y así hasta mailer.MAX_MAILBOXES.
+MAILBOX_SECRETS = {
     "mail_from": "PROSPECTING_MAIL_FROM",
     "smtp_host": "PROSPECTING_SMTP_HOST",
     "smtp_port": "PROSPECTING_SMTP_PORT",
@@ -54,10 +52,22 @@ SECRETS = {
     "imap_password": "PROSPECTING_IMAP_PASSWORD",
     "imap_folder": "PROSPECTING_IMAP_FOLDER",
     "imap_sent_folder": "PROSPECTING_IMAP_SENT_FOLDER",
+}
+# Claves de cada cuenta y la variable de entorno que sustituyen (la que leen discovery, llm y mailer).
+SECRETS = {
+    "dataforseo_user": "DATAFORSEO_USERNAME",
+    "dataforseo_password": "DATAFORSEO_PASSWORD",
+    "anthropic_key": "ANTHROPIC_API_KEY",
+    "openai_key": "OPENAI_API_KEY",
+    **MAILBOX_SECRETS,
     "test_to": "PROSPECTING_MAIL_TEST_TO",
+    **{f"{name}{mailer.suffix(n)}": f"{variable}{mailer.suffix(n)}"
+       for n in range(2, mailer.MAX_MAILBOXES + 1) for name, variable in MAILBOX_SECRETS.items()},
 }
 # Las que nunca se vuelven a enseñar enteras (solo los cuatro últimos caracteres).
-HIDDEN = frozenset({"dataforseo_password", "anthropic_key", "openai_key", "smtp_password", "imap_password"})
+HIDDEN = frozenset({"dataforseo_password", "anthropic_key", "openai_key"}
+                   | {f"{name}{mailer.suffix(n)}" for n in range(1, mailer.MAX_MAILBOXES + 1)
+                      for name in ("smtp_password", "imap_password")})
 # Variables de la cuenta principal que no pueden llegar a los procesos de otra cuenta: sus claves, su
 # correo y los modelos que fija por entorno (que mandarían sobre la configuración de la otra cuenta).
 PRIVATE_ENV = re.compile(

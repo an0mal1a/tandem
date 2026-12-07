@@ -34,6 +34,12 @@ limits:
   whatsapp_cold_max_per_year: 1
   social_cold_max_per_year: 1
 
+# Buzones (Ajustes › Claves y correo). Una conversación nueva sale del buzón activo que menos
+# ha enviado hoy y una conversación empezada sigue siempre desde el suyo. Los de `paused` no
+# empiezan conversaciones nuevas, pero siguen enviando y leyendo las que ya tienen.
+mailboxes:
+  paused: []
+
 words:
   first: [40, 95]
   followup: [18, 75]
@@ -44,6 +50,9 @@ replies:
   answer_within_hours: 4
   not_now_days: 90
   out_of_office_days: 7
+  # Conversación que contestó y luego calló (lo último es tuyo): «Hoy» avisa a los N días de tu
+  # último mensaje para un seguimiento útil, dos como mucho (playbooks/reply-handling.md). 0 = no avisa.
+  nudge_after_days: 3
   sync_minutes: 15
 
 # Modelo para «Redactar con IA» y «Sugerir respuesta», como «proveedor/modelo». Vacío = Anthropic
@@ -57,12 +66,18 @@ objectives:
   boceto:
     label: Mejoras y boceto gratis
     goal: >-
-      Ir al grano. Cuenta lo que se puede mejorar de su web o su ficha (hasta 3 hechos probados,
-      encadenados y contados como lo ve su cliente) y ofrece prepararles un boceto gratis y sin
-      compromiso de cómo quedaría, que responda a eso mismo. Nada de «he apuntado unas cosas» ni de
-      mandar notas o listas: lo que ofreces es el boceto. Sin precios ni presupuestos.
+      Preséntate en una frase adaptada a su sector («Soy Pablo, diseño webs para empresas de
+      eventos y bodas») y di algo bueno y concreto de su negocio que sea verdad. Cuenta lo que se
+      puede mejorar (hasta 3 hechos probados) como lo vive su cliente y lo que le obliga a hacer
+      («quien llega desde el teléfono tiene que bajar para ver vuestros servicios»), y por qué
+      importa en su negocio, con prudencia («con una pareja que decide en pocos segundos, eso puede
+      costaros consultas»). Después, la solución que ya has pensado, que responde a eso mismo («He
+      pensado en una portada móvil que muestre...»), y ofrece mandarles un boceto sin ningún
+      compromiso, con el plazo del perfil si lo hay. Termina con una pregunta corta de sí («¿Os lo
+      envío?»). Nada de «he apuntado unas cosas» ni de mandar notas. Sin precios ni presupuestos.
+    intro: true
     words:
-      first: [40, 110]
+      first: [50, 120]
       whatsapp: [20, 60]
       social: [20, 55]
   contacto:

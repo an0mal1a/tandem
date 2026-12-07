@@ -103,9 +103,39 @@
   </form>
 </div>
 {% else %}
+{% if section == 'claves' %}
+{# Fuera del formulario de las claves: cada botón es su propio formulario (Intro en un campo guarda las claves). #}
+<div class="settings">
+  <p class="set-intro">{{ sections[section][1] }}</p>
+  <section class="set-group" id="buzones" aria-labelledby="k-buzones">
+    <header class="set-head"><h2 id="k-buzones">Buzones</h2><p class="fine">Cada conversación nueva sale del buzón activo que menos ha enviado hoy, y una conversación empezada sigue siempre desde el suyo. Pausado, un buzón no empieza conversaciones nuevas, pero sigue enviando y leyendo las que ya tiene.{% if owner %} Para añadir otro, pon en el entorno las mismas variables con <span class="mono">_2</span>, <span class="mono">_3</span>… al final (hasta {{ max_mailboxes }}: <span class="mono">PROSPECTING_MAIL_FROM_2</span>, <span class="mono">PROSPECTING_SMTP_HOST_2</span>…) y reinicia la bandeja.{% else %} Para añadir otro, rellena «Añadir otro buzón» más abajo (hasta {{ max_mailboxes }}).{% endif %}</p></header>
+    {% if mail_error %}<p class="set-error is-top">{{ ui.icon('alert') }}{{ mail_error }}</p>{% endif %}
+    {% for b in mailboxes %}
+    <div class="set-row mailbox-row">
+      <div class="set-label">
+        <p class="mailbox-name">{{ b.header }}</p>
+        <p class="fine">Buzón {{ b.number }} · SMTP {{ b.smtp }} · {% if b.receives %}lee respuestas{% else %}<span class="bad-text">no lee respuestas (sin IMAP): sus bajas no llegan a la bandeja</span>{% endif %}</p>
+      </div>
+      <div class="set-control mailbox-state">
+        {{ ui.chip('Pausado: solo sigue las suyas' if b.paused else 'Activo', 'amber' if b.paused else 'emerald') }}
+        <span class="fine num">Hoy {{ b.today }} · {{ b.open }} {{ 'conversación abierta' if b.open == 1 else 'conversaciones abiertas' }}</span>
+        {% if mailboxes|length > 1 or b.paused %}
+        <form method="post" action="{{ url_for('mailbox_pause') }}" class="inline-form">
+          <input type="hidden" name="token" value="{{ token }}">
+          <button class="btn sm" name="buzon" value="{{ b.email }}">{{ 'Reanudar' if b.paused else 'Pausar' }}</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% else %}
+    <p class="set-row fine">Aún no hay ningún buzón: {% if owner %}pon PROSPECTING_MAIL_FROM y PROSPECTING_SMTP_* en el entorno.{% else %}rellena «Envío (SMTP)» más abajo.{% endif %}</p>
+    {% endfor %}
+  </section>
+</div>
+{% endif %}
 <form method="post" action="{{ url_for('ajustes_guardar', section=section) }}" class="settings" novalidate>
   <input type="hidden" name="token" value="{{ token }}">
-  <p class="set-intro">{{ sections[section][1] }}</p>
+  {% if section != 'claves' %}<p class="set-intro">{{ sections[section][1] }}</p>{% endif %}
   {% if errors.get('_') %}<p class="set-error is-top">{{ ui.icon('alert') }}{{ errors['_'] }}</p>{% endif %}
 
   {% if section == 'perfil' %}
@@ -119,9 +149,13 @@
   </section>
 
   {% elif section == 'claves' %}
-  {% for title, help, rows in key_groups %}
-  <section class="set-group" aria-labelledby="k-{{ loop.index }}">
-    <header class="set-head"><h2 id="k-{{ loop.index }}">{{ title }}</h2>{% if help %}<p class="fine">{{ help }}</p>{% endif %}</header>
+  {% for grp in key_groups %}
+  {% if grp.new %}<details class="disclosure set-group new-mailbox"><summary>{{ ui.icon('chevron', 'disclosure-icon') }}Añadir otro buzón (será el buzón {{ grp.number }})</summary>{% else %}
+  <section class="set-group" aria-labelledby="k-{{ loop.index }}">{% endif %}
+    <header class="set-head">{% if not grp.new %}<h2 id="k-{{ loop.index }}">{{ grp.title }}</h2>{% endif %}{% if grp.help %}<p class="fine">{{ grp.help }}</p>{% endif %}
+      {% if grp.extra %}<label class="check"><input type="checkbox" name="quitar_buzon_{{ grp.number }}" value="1">Quitar este buzón</label>{% endif %}
+    </header>
+    {% set rows = grp.rows %}
     {% for r in rows %}
     {% set err = errors.get(r.name) %}
     <div class="set-row{% if err %} has-error{% endif %}">
@@ -140,13 +174,13 @@
         {% elif r.kind == 'choice' %}
         <select id="k-{{ r.name }}" name="{{ r.name }}">{% for key, label in security_choices %}<option value="{{ key }}"{% if key == (r.value or 'ssl') %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
         {% else %}
-        <input id="k-{{ r.name }}" type="text" name="{{ r.name }}" value="{{ r.value }}" autocomplete="off" spellcheck="false"{% if r.name == 'smtp_port' %} inputmode="numeric" placeholder="{{ smtp_ports|join(', ') }}"{% endif %}{% if r.help %} aria-describedby="kh-{{ r.name }}"{% endif %}>
+        <input id="k-{{ r.name }}" type="text" name="{{ r.name }}" value="{{ r.value }}" autocomplete="off" spellcheck="false"{% if r.name.startswith('smtp_port') %} inputmode="numeric" placeholder="{{ smtp_ports|join(', ') }}"{% endif %}{% if r.help %} aria-describedby="kh-{{ r.name }}"{% endif %}>
         {% endif %}
         {% if err %}<span class="set-error">{{ ui.icon('alert') }}{{ err }}</span>{% endif %}
       </div>
     </div>
     {% endfor %}
-  </section>
+  {% if grp.new %}</details>{% else %}</section>{% endif %}
   {% endfor %}
   {% if owner %}<p class="set-intro">La cuenta principal usa las variables de entorno del servidor: se cambian allí y se reinicia la bandeja. Aquí nunca se enseñan sus valores.</p>{% endif %}
 

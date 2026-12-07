@@ -43,7 +43,7 @@ from discovery import (BudgetReached, Business, CategoryCache, DataForSEO, Provi
                        load_settings, unknown_categories, words)
 from crm import CRM, pause_message as crm_pause_message
 from llm import LLM, LLMError, cli_allowed, legacy_role_vars
-from mailer import MailConfig, MailError
+from mailer import MailError, mailboxes
 from review_queue import DISCOVER_BELOW, ReviewQueue
 from egress import EgressProxy
 from site_review import SiteReviewer, Vision
@@ -478,16 +478,31 @@ def rescore_command(args, queue: ReviewQueue, settings: dict) -> int:
 
 
 def sync_command(args, queue: ReviewQueue, settings: dict) -> int:
-    cfg = MailConfig.from_env()
-    if cfg is None or not cfg.can_receive:
+    configs, errors = mailboxes()
+    for error in errors:
+        LOG.warning("Correo: %s", error)
+    seen, boxes = set(), []
+    for cfg in configs:  # cada buzón de entrada una vez (un alias comparte el suyo)
+        if cfg.can_receive and crm_module.mail_key(cfg) not in seen:
+            seen.add(crm_module.mail_key(cfg))
+            boxes.append(cfg)
+    if not boxes:
         LOG.error("Falta configurar el correo (PROSPECTING_SMTP_* y PROSPECTING_IMAP_* en .env).")
         return 1
     crm = CRM(queue, settings=settings)
-    result = crm_module.sync_mail(crm, cfg)
-    LOG.info("Buzón: %s mensajes leídos, %s guardados en conversaciones (%s).", result.get("read", 0),
-             result.get("stored", 0), ", ".join(f"{k} {v}" for k, v in result.items()
-                                                 if k in ("respuesta", "baja", "rebote", "ausencia", "cambio") and v) or "nada nuevo")
-    return 0
+    failed = 0
+    for cfg in boxes:
+        try:
+            result = crm_module.sync_mail(crm, cfg)
+        except MailError as exc:
+            LOG.error("Buzón %s: %s", cfg.from_email, exc)
+            failed += 1
+            continue
+        LOG.info("Buzón %s: %s mensajes leídos, %s guardados en conversaciones (%s).", cfg.from_email,
+                 result.get("read", 0), result.get("stored", 0),
+                 ", ".join(f"{k} {v}" for k, v in result.items()
+                           if k in ("respuesta", "baja", "rebote", "ausencia", "cambio") and v) or "nada nuevo")
+    return 1 if failed == len(boxes) else 0
 
 
 def reset_command(args, queue: ReviewQueue, settings: dict) -> int:

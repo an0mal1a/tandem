@@ -50,3 +50,52 @@ marca en rojo pasadas `replies.answer_within_hours` (config/outreach.yaml).
 4. **Si no se presentan**, una sola propuesta para cambiar de día y sin reproches: «Ayer no
    coincidimos, seguro que se complicó el día. ¿Os va bien el jueves a la misma hora?». Si no
    contestan, se deja.
+
+## Del sí a la venta: qué toca en cada paso
+
+La meta de cada mensaje es el siguiente paso, no cerrarlo todo de golpe. El estado de la
+conversación («Marcar como» en la bandeja) dice en qué paso estás, y «Redactar con IA» lo lee.
+
+| Paso (estado) | Lo que buscas | Qué escribir |
+|---------------|---------------|--------------|
+| **Dicen que sí al boceto** (Interesado) | Que lo vean contigo | Confirma y da fecha: «Perfecto, el jueves os lo mando». Pide solo lo que mejora el boceto (una o dos preguntas del briefing: logo, fotos, qué servicio quieren destacar). Si el boceto aún no existe, no pidas reunión todavía. |
+| **Boceto enviado** (Boceto) | Verlo juntos 15 minutos | Dos o tres líneas de qué resuelve, en el mismo orden que el email 1 («la carta se lee en el móvil y el botón de reservar está arriba»), y dos horarios: «¿Lo vemos 15 minutos el martes a las 10 o el jueves a las 17, en vuestro local o por videollamada?». En la reunión, las preguntas del briefing antes de presupuestar. |
+| **Después de verlo** | Propuesta aceptada | Propuesta corta en 24-48 horas: qué incluye (lo que les preocupaba, con sus palabras), plazo, precio y qué necesitas de ellos. Un solo siguiente paso: «Si os encaja, empiezo el lunes: solo necesito las fotos de la carta». |
+| **Ganado** | Que empiece bien | Gracias, qué pasa ahora y cuándo. |
+
+Precio, plazos y condiciones solo de `config/profile.md` o de lo que diga Pablo. Si faltan, un
+hueco entre corchetes («[precio]») que la bandeja no deja enviar sin rellenar.
+
+## Cuando dejan de contestar (después de haber respondido)
+
+Quien contestó y luego calla casi nunca ha dicho que no: se le ha cruzado el día. Dos
+seguimientos como mucho, cada uno con algo útil, y después se deja (márcalo «Ahora no» con fecha
+o «Perdido»). La bandeja avisa en «Hoy» cuando toca (`replies.nudge_after_days`).
+
+1. **A los pocos días (3 laborables)**: algo concreto que no tenían (un detalle del boceto, la
+   respuesta a una duda que quedó en el aire, una idea para su caso) y una propuesta fácil: dos
+   horarios o una pregunta de sí o no. «He añadido al boceto el botón de pedir presupuesto que
+   comentasteis. ¿Os va bien verlo el martes a las 10 o el jueves a las 17?»
+2. **Una semana después, el último**: corto, sin presión y con la puerta abierta. «Lo dejo aquí
+   para no insistir. Cuando os venga bien retomarlo, me escribís y lo vemos.»
+
+Nada de «¿lo visteis?», «os recuerdo», «solo quería saber» ni de reprochar el silencio.
+
+## Retomar un «ahora no»
+
+Cuando llega la fecha del recordatorio: empieza por lo que dijeron («me dijisteis que después
+del verano»), trae una sola cosa nueva y vuelve a ofrecer lo mismo, sin presión y con una
+pregunta de sí o no. Si no contestan, se deja.
+
+## Objeciones al vender
+
+Se contestan una vez, corto, y con una salida fácil. Nunca se discute.
+
+| Dicen | Qué responder |
+|-------|---------------|
+| «Es caro», «no tenemos presupuesto» | No bajes el precio a la primera: propón hacerlo por fases (primero la portada y el contacto, luego lo demás) o quitar algo concreto. Pregunta qué tenían pensado. |
+| «Ya nos lo lleva alguien» | Respeta al proveedor: «Perfecto. Si os sirve, os paso el boceto para que se lo enseñéis». |
+| «No tengo tiempo para esto» | «Me encargo yo: os pido media hora para textos y fotos, y lo demás lo hago yo». |
+| «Lo tengo que hablar con mi socio» | Propón verlo los tres juntos, con dos horarios. |
+| «Mándame información» | Una sola cosa concreta (el boceto, una página de ejemplo) y una pregunta fácil. |
+| «¿Cuánto cuesta?» antes de ver nada | Horquilla de `config/profile.md` si la hay; si no, «depende de lo que necesitéis; con el boceto delante os doy un precio cerrado». |

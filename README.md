@@ -343,6 +343,16 @@ Para comparar revisores con tus propias decisiones: `prospecting_bot.py review -
    van a ti, con una nota de a quién iban. Quítalo cuando el flujo te convenza.
 4. Abre la bandeja con el `.env` cargado: `uv run --env-file .env python tools/prospecting_bot.py serve`.
 
+**Varios buzones** (hasta 5): las mismas variables con `_2`, `_3`… al final
+(`PROSPECTING_MAIL_FROM_2`, `PROSPECTING_SMTP_HOST_2`, `PROSPECTING_SMTP_PASSWORD_2`,
+`PROSPECTING_IMAP_HOST_2`…); las demás cuentas los añaden en Ajustes › Claves y correo. Cada
+buzón usa solo sus variables. Las conversaciones nuevas salen del buzón activo que menos ha
+enviado hoy (o del que elijas en «Desde» antes del primer email) y cada conversación sigue
+siempre desde el suyo. En Ajustes › Claves y correo se ve cada buzón (lo enviado hoy, sus
+conversaciones abiertas y si lee respuestas) y se **pausa**: un buzón pausado no empieza
+conversaciones nuevas, pero sigue enviando y leyendo las que ya tiene. La bandeja lee las
+respuestas de todos los buzones con IMAP. Los topes diarios cuentan todos los buzones juntos.
+
 Los emails salen en texto plano, sin seguimiento de aperturas ni de clics (se mide la
 respuesta), con cabecera `List-Unsubscribe` y un pie con de dónde sale la dirección y cómo
 darse de baja. Topes diarios en [config/outreach.yaml](config/outreach.yaml) (15 primeros

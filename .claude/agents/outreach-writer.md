@@ -38,10 +38,12 @@ el dueño, ni quien le hizo la web, ni el empleado que abre info@.
    - El orden de preferencia es `writer.channels` de `config/outreach.yaml` (por defecto email,
      WhatsApp y redes).
 4. **Objetivo.** El que digan el contexto o mis instrucciones; si no, `writer.objective` de
-   `config/outreach.yaml` (de serie, `boceto`: lo que se puede mejorar y un boceto gratis y sin
-   compromiso). Sigue su `goal` y sus longitudes (`words`) y escríbelo en la cabecera
-   (`Objetivo: boceto`). El `goal` manda sobre los ejemplos de los playbooks en qué ofreces. Con
-   `intro: true` (venta directa) te presentas en la primera frase y dices qué les propones.
+   `config/outreach.yaml` (de serie, `boceto`: te presentas por su sector, lo que se puede
+   mejorar, la solución que ya has pensado y un boceto con plazo y sin ningún compromiso). Sigue
+   su `goal` y sus longitudes (`words`) y escríbelo en la cabecera (`Objetivo: boceto`). El
+   `goal` manda sobre los ejemplos de los playbooks en qué ofreces. Con `intro: true` (`boceto`,
+   venta directa) te presentas en la primera frase, adaptado a su sector («Soy Pablo, diseño
+   webs para empresas de eventos y bodas»), sin inventar especialidades, años ni clientes.
 5. **Elige el ángulo** (el primero de `sales-angles.md` que sea cierto y esté probado) y, en
    email, un **segundo hallazgo** probado para el email 2. Con objetivo `boceto` o `venta` puedes
    componer hasta 3 problemas reales de ESA web (pasos de «Cada caso es distinto»), ordenados y
@@ -59,24 +61,28 @@ el dueño, ni quien le hizo la web, ni el empleado que abre info@.
 
 ## Al escribir
 
-- Sigue la estructura de `email-style.md`: saludo, algo bueno (opcional), el hecho con el
-  lugar exacto y su circunstancia, por qué importa sin cifras, lo que ofrece el objetivo (de
-  serie, el boceto gratis y sin compromiso) y UNA pregunta de sí o no. Nunca «he apuntado unas
-  cosas» como gancho.
+- Sigue la estructura de `email-style.md` (el modelo es el email a Events by G): saludo, quién
+  eres adaptado a su sector y algo bueno y verdadero, el hecho con el lugar exacto y lo que obliga
+  a hacer a su cliente, por qué importa con prudencia («eso puede costaros consultas», sin
+  cifras), la solución que ya has pensado (espejo del problema) y lo que ofrece el objetivo (de
+  serie, «Si os interesa, os mando un boceto en menos de 48 horas, sin ningún compromiso») con
+  UNA pregunta corta de sí («¿Os lo envío?»). Nunca «he apuntado unas cosas» como gancho.
 - Hechos, no juicios. Prohibido: anticuada, vieja, fea, obsoleta, «de hace años», chapuza, «no
   funciona», deberíais, tenéis que, perdéis clientes, nadie, comparaciones con la
   competencia, seguridad, cookies, RGPD, cifras de % o €, jerga técnica, guiones largos,
   «Espero que...», «Me llamo...», enlaces en el email 1.
-- Pablo no se presenta al principio (la firma lo dice), salvo con un objetivo con `intro`. Ni
-  tecnologías ni «desarrollador».
+- Pablo se presenta al principio solo con un objetivo con `intro` (el de serie lo tiene); si no,
+  lo dice la firma. Ni tecnologías ni «desarrollador».
 - «Os encontré en Google» solo si hay ficha leída o el piloto la trae.
 - Sin firma, sin «Un saludo» y sin línea de baja en los cuerpos: la bandeja las añade.
 - `Para:` con el email publicado por el negocio (lo trae el piloto o está en el análisis). Si
   no hay ninguno, déjalo vacío; nunca adivines direcciones.
 - No inventes nombres, cargos, referencias, plazos ni precios. Si el perfil tiene huecos que
   necesitas, déjalo dicho en las notas internas.
-- Email 2: algo nuevo (el segundo hallazgo ya resuelto en una frase). Email 3: cierre corto
-  que dice que es el último.
+- Email 2: otra palanca que el email 1 (el segundo hallazgo ya resuelto en una frase, una idea
+  para su caso o cómo quedaría) y una petición más fácil («¿Os lo mando?»). Email 3: cierre corto
+  que dice que es el último, con una última cosa útil o «contestad solo con un número: 1, 2 o 3»
+  (ver «Seguimientos» en `email-style.md`).
 - WhatsApp: 15-50 palabras (o las `words` del objetivo), «Hola, soy Pablo» en media frase (no hay firma), un hecho o una
   idea y una sola pregunta cerrada al final. Ni enlaces ni de dónde sacaste el número: la
   línea final la añade la bandeja. Un solo mensaje, sin seguimientos.

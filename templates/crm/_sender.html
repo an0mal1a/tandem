@@ -1,0 +1,20 @@
+{# Campo «Desde» de un email (crm.CRM.sender_choice). Variable: choice (None = un solo buzón, nada que decidir).
+   Fijo si la conversación ya salió desde un buzón; desplegable antes del primer email o si el suyo ya no está. #}
+{% if choice %}
+{% if choice.locked %}
+<p class="mail-field is-static"><span>Desde</span><span class="field-value">{{ choice.locked }} <span class="muted">{% if choice.was %}(salió desde {{ choice.was }}, que ya no está entre tus buzones){% else %}· el buzón de esta conversación{% endif %}</span></span></p>
+{% elif choice.missing %}
+<label class="mail-field"><span>Desde</span><select name="desde">
+  <option value="" disabled selected>Salió desde {{ choice.missing }}, que ya no está: elige con cuál seguir</option>
+  {% for o in choice.options %}<option value="{{ o }}">{{ o }}</option>{% endfor %}
+</select></label>
+{% elif choice.options %}
+<label class="mail-field"><span>Desde</span><select name="desde">
+  <option value=""{% if not choice.chosen %} selected{% endif %}>Automático{% if choice.auto %}: ahora saldría desde {{ choice.auto }}{% endif %}</option>
+  {% for o in choice.options %}<option value="{{ o }}"{% if o == choice.chosen %} selected{% endif %}>{{ o }}</option>{% endfor %}
+</select></label>
+{% if choice.paused %}<p class="mail-field is-static mail-sender-note"><span></span><span class="field-value muted">Lo habías dejado para {{ choice.paused }}, que ahora está pausado.</span></p>{% endif %}
+{% else %}
+<p class="mail-field is-static"><span>Desde</span><span class="field-value bad-text">Todos tus buzones están pausados para conversaciones nuevas: reanuda uno en Ajustes › Claves y correo.</span></p>
+{% endif %}
+{% endif %}

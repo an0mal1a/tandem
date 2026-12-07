@@ -24,9 +24,8 @@ ofender) y Pablo lo revisa antes de enviarlo.
 """
 from __future__ import annotations
 
-import re
-
 import common
+import prospect_context
 import sequence
 import social
 from discovery import Business
@@ -77,23 +76,15 @@ def profile_text(path=None, limit: int = 4000) -> str:
         return ""
 
 
-# Líneas de «evidence» que hablan del propio escaneo, no de su web (site_review.py): no son algo que contarle.
-SCAN_NOTES = re.compile(r"^(?:No se pudo|Las capturas no|La evaluación visual|La revisión automática|La búsqueda por "
-                        r"nombre|Aparecen posibles webs|Web indicada|Dominio localizado|Se obtuvo una página|La web "
-                        r"restringe|La URL|La portada (?:respondió|parece|devolvió))", re.I)
-
-
-def facts(review: dict, ai: dict | None) -> list[str]:
-    """Lo que está comprobado y se puede contar en el email."""
-    found = [str(e) for e in review.get("evidence") or [] if e and not SCAN_NOTES.search(str(e))][:6]
-    if ai and ai.get("hook_evidence") and int(ai.get("hook_strength") or 0) >= 2:
-        found.insert(0, f"{ai.get('hook') or 'Gancho'} (prueba: {ai['hook_evidence']})")
-    return found
+# Lo comprobado sin análisis completo (escaneo y gancho del revisor): ahora vive en prospect_context.
+SCAN_NOTES = prospect_context.SCAN_NOTES
+facts = prospect_context.facts
 
 
 def build_prompt(card: dict, ai: dict | None, cfg: dict, channel: str = "email", instructions: str = "",
-                 objective: str = "", profile: str | None = None) -> str:
-    """`profile` es el perfil de quien escribe (por defecto, el de config/profile.md)."""
+                 objective: str = "", profile: str | None = None, known: dict | None = None) -> str:
+    """`profile` es el perfil de quien escribe (por defecto, el de config/profile.md). `known` es lo que se sabe
+    del negocio (prospect_context.build; con el análisis completo si es la cuenta principal)."""
     import reviewer
 
     business = Business(**{**card["business"], "category_ids": tuple(card["business"].get("category_ids") or ())})
@@ -107,7 +98,12 @@ def build_prompt(card: dict, ai: dict | None, cfg: dict, channel: str = "email",
     lo, hi = (words.get(channel if channel in sequence.MANUAL_CHANNELS else "first") or default)[:2]
     name, what = sequence.identity(cfg)
     intro_line = f"Soy {name}, {what}"
-    proven = facts(review, ai)
+    # Presentación adaptada a su sector: «Soy Pablo, diseño webs para empresas de eventos y bodas».
+    sector_intro = (f"quién eres y qué haces, adaptado a su sector (parte de «{intro_line}» y nombra su tipo de negocio, "
+                    f"como «Soy {name}, diseño webs para empresas de eventos y bodas»; sin inventar especialidades, años "
+                    "ni clientes)")
+    known = known or prospect_context.build(card, ai)
+    proven = [w["text"] + (f" {w['proof']}" if w.get("proof") else "") for w in known.get("weak") or []]
     ai_text = "-"
     if ai:
         ai_text = "\n".join([
@@ -122,10 +118,11 @@ def build_prompt(card: dict, ai: dict | None, cfg: dict, channel: str = "email",
     if dm:
         links = [business.url or ""] + list((review.get("scan") or {}).get("social_links") or [])
         network = next((social.network_label(u) for u in links if social.normalize(u)), "Instagram")
-        intro = (f" En la primera frase di quién eres y qué les propones («{intro_line}»).") if goal.get("intro") else (
-                 " La primera frase es lo único que verán en «Solicitudes de mensajes» antes de abrirlo: que hable de "
-                 f"ellos (algo suyo, concreto y verdadero), no de ti. Quién eres va en media frase después («soy {name}»): "
-                 "tu perfil ya enseña el resto.")
+        # En redes la primera frase es la vista previa de «Solicitudes»: habla de ellos aunque el objetivo se presente.
+        intro = (" La primera frase es lo único que verán en «Solicitudes de mensajes» antes de abrirlo: que hable de "
+                 "ellos (algo suyo, concreto y verdadero), no de ti. "
+                 + (f"Justo después, {sector_intro}." if goal.get("intro") else
+                    f"Quién eres va en media frase después («soy {name}»): tu perfil ya enseña el resto."))
         task = (f"Escribe el primer mensaje directo por {network} para {business.name}. Es un mensaje de una cuenta a "
                 "otra: sin asunto, sin firma, sin despedida y sin hashtags. Empieza con «Hola» o «¡Hola!»." + intro
                 + f" Entre {lo} y {hi} palabras: uno o dos hechos (o una sola idea) y termina con UNA pregunta cerrada, de "
@@ -151,10 +148,11 @@ def build_prompt(card: dict, ai: dict | None, cfg: dict, channel: str = "email",
                 + pitch + ". En fact, el hecho que usas copiado de la lista, o «ninguno». En note, una línea para "
                 f"{name}: qué ángulo has elegido y qué revisar.")
     else:
-        intro = f" y en la primera frase di quién eres y qué haces («{intro_line}»)" if goal.get("intro") else ""
+        intro = f" y en la primera frase di {sector_intro}" if goal.get("intro") else ""
         task = (f"Escribe el email 1 para {business.name}. Empieza con «Hola, equipo de {business.name}:»{intro}. "
-                f"Entre {lo} y {hi} palabras. Una sola pregunta, de las que se contestan con un sí. Lo que ofreces lo "
-                "decide el objetivo (por defecto, un boceto gratis y sin compromiso). Sin despedida ni firma ni línea de "
+                f"Entre {lo} y {hi} palabras. Una sola pregunta, corta, de las que se contestan con un sí. Lo que "
+                "ofreces lo decide el objetivo (por defecto, la solución que ya has pensado y un boceto sin ningún "
+                "compromiso). Sin despedida ni firma ni línea de "
                 "baja: las añade la herramienta. Sin enlaces, sin cifras, sin seguridad ni temas legales, sin jerga "
                 "técnica, sin juicios (anticuada, vieja, fea...), sin reproches ni comparaciones. Si no hay ningún hecho "
                 "comprobado claro, no señales errores: di algo bueno y verdadero de su negocio y ofrece una idea concreta para su caso"
@@ -186,8 +184,19 @@ def build_prompt(card: dict, ai: dict | None, cfg: dict, channel: str = "email",
         "HECHOS COMPROBADOS (lo único que puedes señalar como algo a mejorar"
         + (f", junto con lo que {name} dice haber visto en sus indicaciones" if instructions else "") + "):\n"
         + ("\n".join(f"- {f}" for f in proven) or "- ninguno"),
-        task,
-    ])
+        "LO QUE ESTÁ BIEN (de aquí sale «algo bueno que sea verdad»; nunca lo critiques):\n"
+        + ("\n".join(f"- {g}" for g in known.get("good") or []) or "- nada destacado: no inventes un elogio"),
+    ] + ([analysis_block(known["analysis"])] if known.get("analysis") else []) + [task])
+
+
+def analysis_block(found: dict) -> str:
+    """El resumen del análisis completo (cuenta principal): veredicto y siguiente paso que recomienda."""
+    lines = ["Lo que concluyó el análisis completo (contexto; solo cuenta como hecho lo que está en HECHOS "
+             "COMPROBADOS):", "Veredicto: " + prospect_context.VERDICTS.get(found.get("verdict"), found.get("verdict") or "-")]
+    for label, key in (("Oportunidades", "opportunities"), ("Siguiente paso recomendado", "next_step")):
+        if found.get(key):
+            lines.append(f"{label}: {found[key]}")
+    return "\n".join(lines)
 
 
 def instructions_block(name: str, instructions: str) -> str:
@@ -216,7 +225,7 @@ def instructions_block(name: str, instructions: str) -> str:
 
 def draft(card: dict, ai: dict | None, cfg: dict, llm: LLM | None = None, default: str = "",
           cli_model: str = "sonnet", channel: str = "email", instructions: str = "", objective: str = "",
-          profile: str | None = None, env=None) -> dict:
+          profile: str | None = None, env=None, known: dict | None = None) -> dict:
     """{subjects, body, note, model, channel, objective}. `default` es writer.model de config/outreach.yaml.
     `profile` y `env` son el perfil y las claves de la cuenta (por defecto, los de esta instalación).
 
@@ -225,7 +234,7 @@ def draft(card: dict, ai: dict | None, cfg: dict, llm: LLM | None = None, defaul
     llm = llm or LLM.from_env("WRITER", cli_model=cli_model, default=default, env=env)
     name, what = sequence.identity(cfg)
     system = {"whatsapp": WA_SYSTEM, "social": SOCIAL_SYSTEM}.get(channel, SYSTEM).format(name=name, what=what)
-    answer = llm.json(build_prompt(card, ai, cfg, channel, instructions, objective, profile),
+    answer = llm.json(build_prompt(card, ai, cfg, channel, instructions, objective, profile, known),
                       WA_SCHEMA if manual else SCHEMA, system=system)
     data = answer.data
     subjects = [] if manual else [" ".join(str(s).split()).lower() for s in data.get("subjects") or [] if str(s).strip()][:3]

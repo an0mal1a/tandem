@@ -77,11 +77,17 @@ SOCIAL_FOOTER = "Si no os interesa, decídmelo y no vuelvo a escribiros."
 DEFAULT_OBJECTIVES = {
     "boceto": {
         "label": "Mejoras y boceto gratis",
-        "goal": "Ir al grano. Cuenta lo que se puede mejorar de su web o su ficha (hasta 3 hechos probados, "
-                "encadenados y contados como lo ve su cliente) y ofrece prepararles un boceto gratis y sin compromiso "
-                "de cómo quedaría, que responda a eso mismo. Nada de «he apuntado unas cosas» ni de mandar notas o "
-                "listas: lo que ofreces es el boceto. Sin precios ni presupuestos.",
-        "words": {"first": [40, 110], "whatsapp": [20, 60], "social": [20, 55]},
+        "goal": "Preséntate en una frase adaptada a su sector («Soy Pablo, diseño webs para empresas de eventos y "
+                "bodas») y di algo bueno y concreto de su negocio que sea verdad. Cuenta lo que se puede mejorar (hasta "
+                "3 hechos probados) como lo vive su cliente y lo que le obliga a hacer («quien llega desde el teléfono "
+                "tiene que bajar para ver vuestros servicios»), y por qué importa en su negocio, con prudencia («con "
+                "una pareja que decide en pocos segundos, eso puede costaros consultas»). Después, la solución que ya "
+                "has pensado, que responde a eso mismo («He pensado en una portada móvil que muestre...»), y ofrece "
+                "mandarles un boceto sin ningún compromiso, con el plazo del perfil si lo hay. Termina con una pregunta "
+                "corta de sí («¿Os lo envío?»). Nada de «he apuntado unas cosas» ni de mandar notas. Sin precios ni "
+                "presupuestos.",
+        "intro": True,
+        "words": {"first": [50, 120], "whatsapp": [20, 60], "social": [20, 55]},
     },
     "contacto": {
         "label": "Contacto inicial",

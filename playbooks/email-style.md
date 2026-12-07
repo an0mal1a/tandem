@@ -1,7 +1,8 @@
 # Cómo escribe Pablo a un negocio que no le conoce
 
 La meta de la secuencia es una respuesta, no una venta. Quien contesta «vale, prepáralo» ya
-está medio dentro: el boceto hace el resto. Lo comprueba
+está medio dentro: el boceto hace el resto, y lo que pasa después (enseñarlo, quedar, la
+propuesta) está en `playbooks/reply-handling.md`, «Del sí a la venta». Lo comprueba
 `tools/lint_email.py`, y la bandeja no deja enviar lo que puede ofender.
 
 ## La regla que manda sobre todas
@@ -24,6 +25,9 @@ En la práctica:
    ve directo al hecho.
 4. **Sin reproches ni imperativos.** Nada de «deberíais», «tenéis que», «hay que», «os falta»,
    «estáis perdiendo clientes». Tú no sabes si pierden clientes; sí sabes lo que ve quien entra.
+   Lo que sí vale es una consecuencia prudente, con «puede», atada al hecho y a cómo decide su
+   cliente: «Con una pareja que decide en pocos segundos, eso puede costaros consultas.» Una
+   frase, sin cifras y sin dramatizar.
 5. **Sin comparaciones.** Ni con la competencia ni con «otros restaurantes de la zona».
 6. **Nunca seguridad ni temas legales** (cookies, RGPD, certificados, versiones viejas). Eso va
    por `/disclose`, en otro mensaje y sin venta.
@@ -36,10 +40,12 @@ Cada primer contacto tiene un objetivo («objectives» en `config/outreach.yaml`
 Ajustes › Mensajes, y **el objetivo manda sobre los ejemplos de esta guía** en qué se ofrece y
 cuánto se vende. Va en la cabecera del archivo: `Objetivo: boceto`.
 
-- **Mejoras y boceto gratis** (`boceto`, el de serie): al grano. Cuentas lo que se puede mejorar
-  (hasta 3 hechos probados, encadenados, como lo ve su cliente) y ofreces un boceto gratis y sin
-  compromiso que responde a eso mismo (40-110 palabras). Nada de «he apuntado unas cosas» ni de
-  mandar notas: suena a excusa para escribir y no dice qué ganan.
+- **Mejoras y boceto gratis** (`boceto`, el de serie): te presentas en una frase adaptada a su
+  sector, dices algo bueno y concreto, cuentas lo que se puede mejorar (hasta 3 hechos probados)
+  como lo vive su cliente y por qué importa, con prudencia; luego la solución que ya has pensado
+  y el boceto, con plazo y sin ningún compromiso (50-120 palabras). Es la estructura de abajo.
+  Nada de «he apuntado unas cosas» ni de mandar notas: suena a excusa para escribir y no dice
+  qué ganan.
 - **Contacto inicial** (`contacto`): abrir conversación sin vender todavía. Un hecho probado y
   algo pequeño y útil (notas, vídeo).
 - **Venta directa** (`venta`): que quede claro quién eres y qué les propones. Te presentas en la
@@ -51,43 +57,80 @@ cuánto se vende. Va en la cabecera del archivo: `Objetivo: boceto`.
 Se pueden añadir otros (en Ajustes › Mensajes o en ese archivo). Con cualquier objetivo valen las reglas de no ofender, sin
 seguridad, sin cifras y una sola pregunta.
 
-## Estructura del email 1 (40-110 palabras sin firma; la longitud la fija el objetivo)
+## Estructura del email 1 (50-120 palabras sin firma; la longitud la fija el objetivo)
 
-1. **Saludo.** «Hola, equipo de Can Xumeu:» o «Hola, Marta:» si consta el nombre.
-2. **Lo que has visto de bueno** (una frase, opcional si no hay nada verdadero).
-3. **Lo que se puede mejorar**, en lenguaje de su cliente, con el lugar exacto: «al abrir la web
-   en el móvil, lo primero que sale es...». Con `boceto` o `venta`, hasta 3 hechos probados,
-   encadenados en una o dos frases (ver «Cada caso es distinto» en `sales-angles.md`); con
-   `contacto`, uno.
-4. **Por qué importa**, sin dramatizar y sin cifras: «y quien busca dónde cenar esa noche suele
-   decidir con lo primero que ve».
-5. **Lo que ofreces** y **una sola pregunta**, de las que se contestan con un «sí». Por
-   defecto, el boceto gratis y sin compromiso, que responde a lo que has contado: «¿Os preparo
-   un boceto gratis y sin compromiso de la portada, con la carta y el teléfono a la vista?». Lo
-   que ofreces lo decide el objetivo.
+El modelo es este (objetivo `boceto`). Cada párrafo hace un trabajo:
 
-Sin `intro` en el objetivo (`boceto`, `contacto`), Pablo no se presenta al principio: la firma
-ya dice quién es. Si hace falta, media frase al final («soy de aquí, de Ibiza»). Con venta directa, sí: una
-frase al empezar («Soy Pablo, hago webs y programas a medida en Ibiza»). Ni «Me llamo», ni «Espero que estéis bien», ni «Os escribo
-porque».
+> Hola, equipo de Events by G:
+>
+> Soy Pablo, diseño webs para empresas de eventos y bodas. He visto vuestro portfolio y los
+> montajes están muy cuidados.
+>
+> En el móvil, el logotipo y la foto ocupan casi toda la primera pantalla, así que quien llega
+> desde el teléfono tiene que bajar para ver vuestros servicios y cómo contactaros. Con una
+> pareja que decide en pocos segundos, eso puede costaros consultas.
+>
+> He pensado en una portada móvil que muestre bodas, eventos y un botón de contacto desde el
+> primer vistazo. Si os interesa, os mando un boceto en menos de 48 horas, sin ningún
+> compromiso. ¿Os lo envío?
+
+1. **Saludo.** «Hola, equipo de Events by G:» o «Hola, Marta:» si consta el nombre.
+2. **Quién eres, adaptado a su sector, y algo bueno que sea verdad.** «Soy Pablo, diseño webs
+   para empresas de eventos y bodas.» Nombra su tipo de negocio, no tu tecnología, y no
+   inventes especialidades, años ni clientes. Después, una frase concreta y verdadera de lo
+   suyo: «He visto vuestro portfolio y los montajes están muy cuidados» (sale de «lo que está
+   bien»: reseñas, fotos, su carta, sus proyectos). Si no hay nada bueno y verdadero, no lo
+   inventes.
+3. **El problema, como lo vive su cliente.** El lugar exacto y lo que le obliga a hacer: «En el
+   móvil, el logotipo y la foto ocupan casi toda la primera pantalla, así que quien llega desde
+   el teléfono tiene que bajar para ver vuestros servicios». Hasta 3 hechos probados, encadenados
+   (ver «Cada caso es distinto» en `sales-angles.md`).
+4. **Por qué importa, con prudencia.** Una frase con «puede», atada a cómo decide su cliente:
+   «Con una pareja que decide en pocos segundos, eso puede costaros consultas». Sin cifras.
+5. **La solución que ya has pensado**, espejo del problema: «He pensado en una portada móvil que
+   muestre bodas, eventos y un botón de contacto desde el primer vistazo». Demuestra que has
+   trabajado en su caso y les deja ver el resultado antes de pedir nada.
+6. **La oferta y una sola pregunta corta.** «Si os interesa, os mando un boceto en menos de 48
+   horas, sin ningún compromiso. ¿Os lo envío?». El plazo sale de `config/profile.md` (si está
+   vacío, no se promete ninguno). Lo que ofreces lo decide el objetivo.
+
+Con `contacto` no te presentas al principio (la firma ya dice quién eres) y cuentas un solo
+hecho. Ni «Me llamo», ni «Espero que estéis bien», ni «Os escribo porque».
 
 La firma, la web y la línea de baja **no se escriben en el cuerpo**: las añade la herramienta
 desde `config/outreach.yaml` al enviar.
 
-## Seguimientos (email 2 y 3)
+## Seguimientos (email 2 y 3): cada uno mueve otra palanca
 
-Cada uno trae algo nuevo y se entiende solo, sin haber leído el anterior. Se envían en el mismo
-hilo («Re: asunto original» de verdad, no falso). Si responden, se paran solos.
+Casi la mitad de las respuestas llegan en los seguimientos, pero solo si cada uno trae algo
+nuevo y se entiende solo, sin haber leído el anterior. Se envían en el mismo hilo («Re: asunto
+original» de verdad, no falso). Si responden, se paran solos. Una idea nueva por email.
 
-- **Email 2 (día 4, 18-75 palabras): da algo.** El segundo hallazgo probado, ya resuelto en una
-  frase («la carta en PDF se puede pasar a una página que se lee en el móvil sin ampliar»), o
-  una idea concreta para su caso. Termina con una pregunta suave o sin pregunta.
-- **Email 3 (día 11, cierre): se despide de verdad.** Corto. Dice que es el último y lo cumple.
-  Deja la puerta abierta sin presión: «Si en algún momento os encaja, me escribís y os lo
-  preparo. No os vuelvo a escribir por esto.»
-- Nada de «solo quería saber si lo visteis» ni de «vuelvo a escribiros por si acaso».
+- **Email 2 (día 4, 18-75 palabras): otra palanca y una petición más fácil.** Elige la que más
+  le pueda mover y que no saliera en el email 1:
+  - **otro hecho probado, ya resuelto** en una frase: «la carta en PDF se puede pasar a una
+    página que se lee en el móvil sin ampliar»;
+  - **una idea concreta para su caso**, que se apoye en lo que está bien («con tantas reseñas en
+    inglés, la carta y cómo llegar en inglés le ahorran preguntas a ese cliente»);
+  - **cómo quedaría**, contado como una imagen: «la portada con vuestras tres bodas más
+    recientes y el botón de pedir presupuesto debajo».
+  Termina con una petición más pequeña que la del email 1 («¿Os lo mando?») o sin pregunta.
+- **Email 3 (día 11, cierre): se despide de verdad y pone fácil contestar.** Dice que es el
+  último y lo cumple. Una de dos formas:
+  - **la última cosa útil**: una idea que les sirva aunque no contesten, en una frase, y la
+    puerta abierta: «Si en algún momento os encaja, me escribís y os lo preparo. No os vuelvo a
+    escribir por esto.»;
+  - **contestar con un número**, sin pregunta: «Para no insistir más, si os va mejor contestad
+    solo con un número: 1, me interesa verlo; 2, ahora no, escribidme más adelante; 3, no,
+    gracias.». Un «2» se marca «Ahora no» con la fecha que digan; un «3», «No le interesa».
+- Nada de «solo quería saber si lo visteis», «vuelvo a escribiros por si acaso», «os recuerdo»
+  ni de reprochar que no contesten.
+- Si te despides en el email 3, cúmplelo: la bandeja no redacta otro mensaje en frío a ese
+  negocio salvo que des un motivo nuevo en las indicaciones.
 
-Máximo 3 mensajes (ver el aviso legal en `config/outreach.yaml`).
+Máximo 3 mensajes (ver el aviso legal en `config/outreach.yaml`). Lo que va después de que
+contesten (enseñar el boceto, quedar, la propuesta, cuando dejan de contestar) está en
+`playbooks/reply-handling.md`.
 
 ## Asuntos
 
@@ -157,13 +200,15 @@ Cuerpo:
 
 > Hola, equipo de Can Xumeu:
 >
-> Vuestras reseñas hablan mucho del arroz de los domingos. Al abrir la web en el móvil, lo
-> primero que sale es una foto a pantalla completa, la carta y el teléfono quedan bastante más
-> abajo y la carta es un PDF que en el móvil cuesta leer sin ampliar. Pasa mucho con las
-> plantillas que se pensaron para ordenador.
+> Soy Pablo, hago webs para restaurantes de aquí, de Ibiza. Vuestras reseñas hablan mucho del
+> arroz de los domingos.
 >
-> ¿Os preparo un boceto gratis y sin compromiso con la carta legible en el móvil y el teléfono
-> a la vista nada más entrar?
+> Al abrir la web en el móvil, lo primero que sale es una foto a pantalla completa, y la carta
+> es un PDF que cuesta leer sin ampliar. Con quien decide dónde comer desde el teléfono, eso
+> puede costaros alguna reserva.
+>
+> He pensado en una portada con la carta legible en el móvil y el botón de reservar a la vista.
+> Si os interesa, os mando un boceto en menos de 48 horas, sin ningún compromiso. ¿Os lo envío?
 
 **Asesoría, papeles por email** (software, lector: socia analítica)
 
@@ -175,20 +220,29 @@ Cuerpo:
 > He hecho un boceto rápido de un área donde cada cliente sube lo suyo y ve en qué punto está.
 > ¿Te lo enseño?
 
-**Seguimiento con valor** (email 2)
+**Seguimiento con valor** (email 2: otro hecho, ya resuelto, y una petición más fácil)
 
 > Hola de nuevo:
 >
-> Una cosa más que vi: las reseñas en inglés son casi la mitad, y la web solo está en español.
-> Con una versión en inglés de la carta y de cómo llegar, ese cliente ya no tiene que
-> preguntar por WhatsApp.
+> Una cosa más que vi: muchas de vuestras reseñas están en inglés, y la web solo está en
+> español. Con la carta y cómo llegar también en inglés, ese cliente ya no tiene que preguntar
+> por WhatsApp. ¿Os lo incluyo en el boceto?
 
-**Cierre** (email 3)
+**Cierre con la última cosa útil** (email 3)
 
 > Hola:
 >
-> Os escribo por última vez sobre esto. Si en algún momento queréis ver el boceto, me
-> escribís y os lo preparo. Que vaya muy bien la temporada.
+> Os escribo por última vez sobre esto. Una idea que os sirve igual: poner el teléfono como
+> botón arriba del todo en el móvil ya ahorra el paso de bajar a buscarlo. Si en algún momento
+> queréis ver el boceto, me escribís y os lo preparo. Que vaya muy bien la temporada.
+
+**Cierre con un número** (email 3)
+
+> Hola:
+>
+> Es el último email que os mando sobre esto. Para no insistir más, si os va mejor contestad
+> solo con un número: 1, me interesa ver el boceto; 2, ahora no, escribidme más adelante; 3, no,
+> gracias.
 
 ## Base: skills `cold-email` y `prospecting`
 

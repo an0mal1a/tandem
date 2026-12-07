@@ -1,23 +1,31 @@
 {# Mensaje libre en una conversación (hilo y ficha). Variables: thread, draft (borrador o None),
-   reply (para, asunto y firma por defecto; cold = aún no ha contestado), from_lead (vuelve a la ficha). #}
+   reply (para, asunto y firma por defecto; cold = aún no ha contestado), from_lead (vuelve a la ficha),
+   known (lo que se sabe del negocio, tools/prospect_context.py; opcional). #}
 {% import "crm/_ui.html" as ui with context %}
+{% set talk = known.conversation if known else {} %}
+{% set sit = talk.situation or 'responder' %}
 <section class="composer" id="{{ 'escribir' if from_lead else 'responder' }}" aria-labelledby="resp-{{ thread.id }}">
   <header class="composer-head">
     <h3 id="resp-{{ thread.id }}">{{ ui.icon('pencil') }}Escribir un mensaje</h3>
-    {% if not from_lead %}
-    <form method="post" action="{{ url_for('sugerir', thread_id=thread.id) }}" class="inline">
-      <input type="hidden" name="token" value="{{ token }}">
-      <button class="chip-btn">{{ ui.icon('sparkles') }}Sugerir respuesta con IA</button>
-    </form>
-    {% endif %}
+    {% if talk %}<span class="fine">{{ talk.situation_label }}</span>{% endif %}
   </header>
-  {% if draft and draft.note %}<p class="note">{{ ui.icon('sparkles') }}Sugerencia: {{ draft.note }}</p>{% endif %}
+  {% if known %}{% with open=False %}{% include "crm/_known.html" %}{% endwith %}{% endif %}
+  <form method="post" action="{{ url_for('sugerir', thread_id=thread.id) }}" class="followup-ai composer-ai">
+    <input type="hidden" name="token" value="{{ token }}">
+    {% if from_lead %}<input type="hidden" name="next" value="lead">{% endif %}
+    <p class="fine">{% if sit == 'responder' %}La IA contesta a su último mensaje buscando el siguiente paso de la venta.{% elif sit == 'tras_respuesta' %}Contestaron, pero lo último es tuyo: la IA escribe un seguimiento con algo útil y una propuesta fácil (dos horarios o un sí o no).{% elif sit == 'reactivar' %}Dijeron «ahora no»: la IA lo retoma desde lo que dijeron, con algo nuevo.{% elif sit == 'cerrada' %}Conversación cerrada: la IA solo escribe si le das un motivo en las indicaciones.{% elif talk.farewell %}Ya te despediste en el último email de la secuencia: la IA solo escribe si le das un motivo nuevo en las indicaciones.{% else %}Aún no han contestado: es un mensaje en frío fuera de la secuencia (lleva el pie legal y cuenta para el tope anual).{% endif %} Lee lo de arriba y toda la conversación.</p>
+    <label class="field instructions"><span class="visually-hidden">Indicaciones para la IA</span><textarea name="indicaciones" rows="2" maxlength="{{ max_instructions }}" placeholder="Indicaciones (opcional): qué quieres conseguir, lo que te dijeron por teléfono, el tono, el idioma…"></textarea></label>
+    <button class="btn sm">{{ ui.icon('sparkles') }}{{ 'Sugerir respuesta con IA' if sit == 'responder' else 'Redactar con IA' }}</button>
+    <span class="fine">Sustituye el texto de abajo.</span>
+  </form>
+  {% if draft and draft.note %}<p class="note">{{ ui.icon('sparkles') }}IA: {{ draft.note }}</p>{% endif %}
   {% if draft and draft.status == 'failed' %}<p class="note bad-text">{{ ui.icon('alert') }}No salió: {{ draft.error or 'error del servidor de correo' }}. Sigue aquí para reintentarlo.</p>{% endif %}
   <form method="post" action="{{ url_for('responder', thread_id=thread.id) }}" class="mail-form" enctype="multipart/form-data">
     <input type="hidden" name="token" value="{{ token }}">
     {% if from_lead %}<input type="hidden" name="next" value="lead">{% endif %}
     <div class="mail-fields">
       <label class="mail-field"><span>Para</span><input type="email" name="to" value="{{ reply.to }}" required></label>
+      {% with choice=reply.sender %}{% include "crm/_sender.html" %}{% endwith %}
       <label class="mail-field"><span>Asunto</span><input type="text" name="subject" value="{{ reply.subject }}" maxlength="200" placeholder="Re: …"></label>
       <label class="mail-field"><span>Firma</span>
         <select name="signature">

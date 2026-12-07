@@ -437,7 +437,7 @@ def test_messages_settings_edit_add_drop_and_default(store):
     text = store.paths["outreach"].read_text(encoding="utf-8")
     cfg = yaml.safe_load(text)
     assert cfg["objectives"]["boceto"]["goal"] == goal.strip()
-    assert cfg["objectives"]["boceto"]["words"]["first"] == [40, 110]  # sus longitudes no se tocan
+    assert cfg["objectives"]["boceto"]["words"]["first"] == [50, 120]  # sus longitudes no se tocan
     assert cfg["objectives"]["pedir_un_cafe"]["label"] == "Pedir un café" and "venta" not in cfg["objectives"]
     assert "# Objetivos del primer contacto" in text and "goal: >-" in text  # comentarios y estilo conservados
     assert max(len(line) for line in text.splitlines() if "Ve al grano" in line) < 110

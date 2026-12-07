@@ -34,6 +34,7 @@ from zoneinfo import ZoneInfo
 import common
 import contacts as contacts_module
 import phones
+import prospect_context
 import sequence
 import social
 from review_queue import ReviewQueue
@@ -93,7 +94,7 @@ CREATE INDEX IF NOT EXISTS attachments_message ON attachments(message_id);
 #   threads.objective   objetivo del primer contacto (clave de «objectives» en config/outreach.yaml)
 #   threads.instructions indicaciones de Pablo para la IA en el último borrador (para volver a redactar)
 COLUMNS = {"messages": {"html": "TEXT", "signature": "TEXT"},
-           "threads": {"channel": "TEXT", "objective": "TEXT", "instructions": "TEXT"},
+           "threads": {"channel": "TEXT", "objective": "TEXT", "instructions": "TEXT", "sender": "TEXT"},
            "jobs": {"note": "TEXT"}}
 ANALYSIS_PAUSE = "analysis_queue_pause"
 ANALYSIS_RETRY = "analysis_queue_retry"
@@ -102,6 +103,9 @@ MANUAL = "bandeja"
 # De dónde sale el número de un WhatsApp (la línea final del mensaje lo dice).
 PHONE_SOURCE = "vuestra ficha de Google"
 CLOSED_OUTCOMES = ("baja", "rebote", "no_interesa", "perdido")
+# Un email que ya salió (no un WhatsApp ni un mensaje por redes), con `m` como alias de messages.
+SENT_EMAIL = ("m.direction = 'out' AND m.status = 'sent' AND m.from_addr LIKE '%@%' AND m.kind NOT IN ("
+              + ", ".join(f"'{kind}'" for kind in sequence.MANUAL_CHANNELS) + ")")
 # Adjuntos de los emails: se guardan en <datos de la cuenta>/adjuntos/ y salen con el mensaje al enviarlo.
 ATTACH_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".txt", ".csv", ".doc", ".docx",
                      ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp", ".zip", ".mp4", ".mov"}
@@ -260,6 +264,11 @@ class CRM:
                 for column, kind in columns.items():
                     if column not in have:
                         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+                        if (table, column) == ("threads", "sender"):
+                            # Las conversaciones de antes: su buzón es el del último email que salió.
+                            conn.execute(f"""UPDATE threads SET sender = (SELECT lower(m.from_addr) FROM messages m
+                                             WHERE m.thread_id = threads.id AND {SENT_EMAIL}
+                                             ORDER BY m.sent_at DESC, m.id DESC LIMIT 1)""")
             # Adopta el último fallo de las colas anteriores a la pausa explícita.
             conn.execute("""INSERT OR IGNORE INTO sync_state(key, value)
                             SELECT ?, COALESCE((SELECT CASE WHEN status = 'failed' THEN CAST(id AS TEXT) END
@@ -1230,6 +1239,127 @@ class CRM:
         soft = [e for e in result["errors"] if e not in hard] + result["warnings"]
         return hard, soft
 
+    # --- buzones: desde cuál sale cada conversación -----------------------------------------
+    # Con varios buzones, el transporte de la bandeja lleva `senders` (sus direcciones, en orden) y acepta
+    # `sender=` para elegir desde cuál sale. Una conversación sigue siempre con el buzón que la empezó
+    # (threads.sender); las nuevas salen del activo que menos ha enviado hoy. Un buzón pausado
+    # (mailboxes.paused en outreach.yaml) no empieza conversaciones, pero sigue las suyas.
+
+    def paused_senders(self) -> set[str]:
+        raw = (self.cfg.get("mailboxes") or {}).get("paused") or []
+        return {str(item).strip().lower() for item in raw if str(item).strip()}
+
+    def started_from(self, thread_id: int) -> str:
+        """Dirección desde la que salió el último email de la conversación ('' si aún no ha salido ninguno)."""
+        with closing(self.connect()) as conn:
+            row = conn.execute(f"""SELECT lower(m.from_addr) AS addr FROM messages m WHERE m.thread_id = ? AND {SENT_EMAIL}
+                                   ORDER BY m.sent_at DESC, m.id DESC LIMIT 1""", (thread_id,)).fetchone()
+        return row["addr"] if row else ""
+
+    def thread_sender(self, thread: dict) -> tuple[str, bool]:
+        """(buzón de la conversación, si ya ha salido algún email). Antes del primero puede estar elegido o vacío."""
+        started = self.started_from(thread["id"])
+        return (thread.get("sender") or started or "").lower(), bool(started)
+
+    def sender_load(self) -> dict[str, tuple[int, int]]:
+        """Emails enviados hoy y en los últimos 30 días desde cada dirección."""
+        today = datetime.combine(self.today(), datetime.min.time(), self.tz).astimezone(timezone.utc)
+        month = today - timedelta(days=30)
+        with closing(self.connect()) as conn:
+            rows = conn.execute(f"""SELECT lower(m.from_addr) AS addr, SUM(m.sent_at >= ?) AS today, COUNT(*) AS month
+                                    FROM messages m WHERE {SENT_EMAIL} AND m.sent_at >= ? GROUP BY lower(m.from_addr)""",
+                                (today.strftime("%Y-%m-%dT%H:%M:%SZ"), month.strftime("%Y-%m-%dT%H:%M:%SZ"))).fetchall()
+        return {row["addr"]: (int(row["today"] or 0), int(row["month"] or 0)) for row in rows}
+
+    def active_senders(self, senders: list[str]) -> list[str]:
+        paused = self.paused_senders()
+        return [s for s in senders if s not in paused]
+
+    def next_sender(self, senders: list[str]) -> str:
+        """El buzón activo que menos ha enviado hoy (a igualdad, en el último mes; luego, el primero)."""
+        active = self.active_senders(senders)
+        if not active:
+            return ""
+        load = self.sender_load()
+        return min(active, key=lambda s: (*load.get(s, (0, 0)), active.index(s)))
+
+    def sender_for(self, thread: dict, senders: list[str]) -> tuple[str, str]:
+        """(buzón desde el que sale el próximo email de la conversación, el que tenía si ya no está). Lanza
+        CRMError si no puede salir de ninguno."""
+        current, started = self.thread_sender(thread)
+        if started:
+            if current in senders:
+                return current, ""
+            if len(senders) == 1:  # con un solo buzón no hay nada que elegir: sigue desde él
+                return senders[0], current
+            raise CRMError(f"Esta conversación salió desde {current}, que ya no está entre tus buzones. "
+                           "Elige desde cuál seguirla en «Desde».")
+        if current:  # elegido antes de enviar el primero
+            if current in self.active_senders(senders):
+                return current, ""
+            raise CRMError(f"{current} no está activo para conversaciones nuevas: elige otro buzón en «Desde» "
+                           "o «Automático».")
+        chosen = self.next_sender(senders)
+        if not chosen:
+            raise CRMError("Todos tus buzones están pausados para conversaciones nuevas: reanuda uno en "
+                           "Ajustes › Claves y correo.")
+        return chosen, ""
+
+    def sender_choice(self, thread: dict, senders: list[str]) -> dict | None:
+        """Lo que enseña el campo «Desde» de un email: el buzón fijo de la conversación o los que se pueden
+        elegir. None con un solo buzón y nada que decidir."""
+        if not senders:
+            return None
+        current, started = self.thread_sender(thread)
+        if started and current in senders:
+            return {"locked": current} if len(senders) > 1 else None
+        if started and len(senders) == 1:
+            return {"locked": senders[0], "was": current}
+        if started:  # su buzón ya no está: se elige con cuál seguir (cualquiera, también uno pausado)
+            return {"missing": current, "options": list(senders), "chosen": "", "auto": ""}
+        if len(senders) == 1 and not self.paused_senders() & set(senders):
+            return None
+        active = self.active_senders(senders)
+        return {"missing": "", "options": active, "chosen": current if current in active else "",
+                "auto": self.next_sender(senders), "paused": current if current and current not in active else ""}
+
+    def set_sender(self, thread_id: int, sender: str, senders: list[str]) -> bool:
+        """Elige el buzón de una conversación antes de su primer email (vacío = «Automático») o, si el suyo
+        ya no está entre los buzones, con cuál seguirla. Una conversación empezada no cambia de buzón."""
+        thread = self.thread(thread_id)
+        if not thread:
+            raise CRMError("No existe esa conversación.")
+        sender = (sender or "").strip().lower()
+        current, started = self.thread_sender(thread)
+        if started and current in senders:
+            if sender and sender != current:
+                raise CRMError(f"Esta conversación sigue desde {current}: no cambia de buzón a mitad.")
+            return False
+        if sender == (thread.get("sender") or "").lower() and not started:
+            return False
+        if started:
+            if sender not in senders:
+                raise CRMError("Elige uno de tus buzones para seguir la conversación.")
+        elif sender and sender not in self.active_senders(senders):
+            raise CRMError("Ese buzón no está activo para conversaciones nuevas.")
+        with closing(self.connect()) as conn, conn:
+            conn.execute("UPDATE threads SET sender = ?, updated_at = ? WHERE id = ?",
+                         (sender or None, common.now_iso(), thread_id))
+            detail = (f"Sigue desde {sender} (salió desde {current}, que ya no está)." if started else
+                      f"Saldrá desde {sender}." if sender else "Saldrá desde el buzón que toque al enviarlo.")
+            self.log(conn, "buzon", detail, thread["lead_id"], thread_id)
+        return True
+
+    def mailbox_stats(self) -> dict[str, dict]:
+        """Por dirección: emails de hoy y conversaciones abiertas (para Ajustes › Claves y correo)."""
+        load = self.sender_load()
+        with closing(self.connect()) as conn:
+            rows = conn.execute("""SELECT lower(sender) AS addr, COUNT(*) AS n FROM threads WHERE sender IS NOT NULL
+                                   AND status IN ('active', 'replied') GROUP BY lower(sender)""").fetchall()
+        open_ = {row["addr"]: int(row["n"]) for row in rows}
+        return {addr: {"today": load.get(addr, (0, 0))[0], "open": open_.get(addr, 0)}
+                for addr in set(load) | set(open_)}
+
     def send(self, message_id: int, transport, force: bool = False) -> dict:
         """Envía un borrador. `transport(to, subject, body, in_reply_to, references, html[, attachments=])
         -> (message_id, from)`; `attachments` (nombre, contenido, tipo MIME) solo se pasa si los hay.
@@ -1245,6 +1375,13 @@ class CRM:
         thread = self.thread(msg["thread_id"])
         out = self.preview(message_id)
         problems = self.check_send(msg, thread, out["to"], force=force)
+        senders = [str(s).lower() for s in (getattr(transport, "senders", None) or [])]
+        sender, was = "", ""
+        if senders:  # sale del buzón de la conversación o, si es nueva, del que toque
+            try:
+                sender, was = self.sender_for(thread, senders)
+            except CRMError as exc:
+                problems.append(str(exc))
         hard, _ = self.lint_problems(msg)
         skipped: list[str] = []
         if force:
@@ -1256,8 +1393,11 @@ class CRM:
         files = self.attachment_files(message_id)
         out["attachments"] = [name for name, _, _ in files]
         try:
+            extra = {"attachments": files} if files else {}
+            if sender:
+                extra["sender"] = sender
             mid, sender = transport(out["to"], out["subject"], out["body"], out["in_reply_to"], out["references"],
-                                    out["html"], **({"attachments": files} if files else {}))
+                                    out["html"], **extra)
         except Exception as exc:
             with closing(self.connect()) as conn, conn:
                 conn.execute("UPDATE messages SET status = 'failed', error = ? WHERE id = ?", (str(exc)[:500], message_id))
@@ -1295,8 +1435,12 @@ class CRM:
                 status, outcome = "closed", "sin_respuesta"
             conn.execute("UPDATE threads SET status = ?, outcome = ?, to_addr = ?, updated_at = ? WHERE id = ?",
                          (status, outcome, out["to"], now, thread["id"]))
+            if "@" in (sender or ""):  # la conversación sigue desde este buzón
+                conn.execute("UPDATE threads SET sender = ? WHERE id = ?", (sender.lower(), thread["id"]))
             label = f"Email {msg['step']}" if msg["step"] else "Mensaje"
             detail = f"{label} enviado a {out['to']}: «{out['subject']}»."
+            if senders:
+                detail += f" Desde {sender}" + (f" (salió desde {was}, que ya no está entre tus buzones)." if was else ".")
             if files:
                 detail += f" Adjuntos: {', '.join(out['attachments'])}."
             if skipped:
@@ -1305,6 +1449,7 @@ class CRM:
             if msg["step"] == 1:  # un email 1 sin seguimientos detrás (preparado en la bandeja): sus huecos
                 self._add_followup_slots(conn, {**thread, "to_addr": out["to"]}, self.today())
         out["forced"] = skipped
+        out["from"] = sender
         return out
 
     def mark_whatsapp_sent(self, message_id: int) -> dict:
@@ -1484,6 +1629,12 @@ class CRM:
             self.log(conn, "pausa", "Secuencia pausada." if paused else "Secuencia reanudada.", thread["lead_id"], thread_id)
 
     # --- lo que llega por IMAP -------------------------------------------------------
+
+    def own_addresses(self) -> set[str]:
+        """Las direcciones desde las que han salido nuestros emails (todos los buzones, también los de antes)."""
+        with closing(self.connect()) as conn:
+            rows = conn.execute(f"SELECT DISTINCT lower(m.from_addr) AS addr FROM messages m WHERE {SENT_EMAIL}").fetchall()
+        return {row["addr"] for row in rows}
 
     def our_message_ids(self) -> dict[str, int]:
         with closing(self.connect()) as conn:
@@ -1836,6 +1987,34 @@ class CRM:
                 "bounce_rate": round(100 * bounces / started, 1) if started else None,
                 "sent_today": total, "first_today": first, "limits": self.limits()}
 
+    def nudges(self, now: datetime | None = None) -> list[dict]:
+        """Conversaciones por email que contestaron y luego callaron (lo último es tuyo): a los
+        replies.nudge_after_days de tu último mensaje toca un seguimiento con algo útil, como mucho
+        prospect_context.MAX_NUDGES (ver «Cuando dejan de contestar» en playbooks/reply-handling.md)."""
+        now = now or datetime.now(timezone.utc)
+        wait = int((self.cfg.get("replies") or {}).get("nudge_after_days") or 0)
+        if wait <= 0:
+            return []
+        out = []
+        for thread in self.threads():
+            if (thread["last_direction"] != "out" or not thread["last_at"] or channel_of(thread) != "email"
+                    or thread["status"] == "closed" or (thread["outcome"] or "") in (*CLOSED_OUTCOMES, "ganado", "no_ahora")):
+                continue
+            days = (now - datetime.strptime(thread["last_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).days
+            if days < wait:
+                continue
+            talk = prospect_context.conversation(thread, self.messages(thread["id"]), self.today())
+            if talk["situation"] != "tras_respuesta" or talk["unanswered"] > prospect_context.MAX_NUDGES:
+                continue
+            last = talk["unanswered"] >= prospect_context.MAX_NUDGES
+            out.append({"level": "media" if last else "alta", "kind": "empujar",
+                        "text": f"{thread['name']} contestó, pero lleva {days} días sin escribir",
+                        "detail": ("Ya van dos seguimientos sin respuesta: márcalo «Ahora no» con fecha o «Perdido»."
+                                   if last else "Toca un seguimiento con algo útil y dos horarios: «Redactar con IA» "
+                                                "en la conversación."),
+                        "thread_id": thread["id"], "lead_id": thread["lead_id"]})
+        return out
+
     def suggestions(self) -> list[dict]:
         """Lista de tareas de hoy, de más a menos urgente."""
         out: list[dict] = []
@@ -1849,6 +2028,7 @@ class CRM:
             out.append({"level": "urgente" if hours >= sla else "alta", "kind": "responder",
                         "text": f"{thread['name']} respondió hace {hours} h" if hours else f"{thread['name']} acaba de responder",
                         "detail": (thread["last_body"] or "")[:160], "thread_id": thread["id"], "lead_id": thread["lead_id"]})
+        out += self.nudges(now)
         for thread in self.threads("closed"):
             moved = self.moved(thread) if thread["outcome"] == "cambio" else None
             if not moved:
@@ -1966,6 +2146,7 @@ def sync_mail(crm: CRM, cfg) -> dict:
             crm.sync_state(key, json.dumps({**state, "error": str(exc)[:300], "error_at": common.now_iso()}))
             raise
         ours = crm.our_message_ids()
+        own = crm.own_addresses() | {getattr(cfg, "from_email", "")}
         stored = {"respuesta": 0, "baja": 0, "rebote": 0, "ausencia": 0, "cambio": 0}
         last_uid = start if validity == state.get("validity") else 0
         for uid, data in raw:
@@ -1974,7 +2155,7 @@ def sync_mail(crm: CRM, cfg) -> dict:
                 parsed = mailer.parse(data)
             except Exception:  # un mensaje mal formado no para la sincronización
                 continue
-            if parsed["from_email"] == getattr(cfg, "from_email", ""):
+            if parsed["from_email"] in own:
                 continue
             kind = mailer.classify(parsed)
             if crm.record_inbound(parsed, kind, ours):

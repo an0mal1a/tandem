@@ -47,10 +47,13 @@ problemas. Una sola petición por mensaje. Reglas completas en `playbooks/email-
 
 Voy al grano: cuento lo que se puede mejorar (hechos probados) y ofrezco:
 
-- **Boceto gratis y sin compromiso** de la portada (o de la pantalla clave si es software: área
-  de clientes, reserva, parte de trabajo), que responde a lo que he contado. Por defecto.
+- **Boceto sin ningún compromiso** de la portada (o de la pantalla clave si es software: área
+  de clientes, reserva, parte de trabajo), que responde a lo que he contado. Por defecto: «He
+  pensado en [la solución]. Si os interesa, os mando un boceto en menos de 48 horas, sin ningún
+  compromiso. ¿Os lo envío?».
 - **Vídeo corto** enseñando lo que vi. Solo si está grabado de verdad.
-- Plazo para entregar el boceto: [días]. Si está vacío, no se promete ninguno.
+- Plazo para entregar el boceto: menos de 48 horas («os mando un boceto en menos de 48 horas,
+  sin ningún compromiso»). Si está vacío, no se promete ninguno.
 
 Nada de «he apuntado unas cosas para mejorar» como gancho. El objetivo de cada mensaje (Ajustes ›
 Mensajes) puede cambiar lo que se ofrece.
@@ -60,7 +63,9 @@ concretos (`playbooks/reply-handling.md`).
 
 ## Cómo me presento al vender
 
-- La firma ya dice quién soy. En el cuerpo, como mucho «soy de aquí, de Ibiza».
+- En la primera frase, quién soy y qué hago, adaptado a su sector: «Soy Pablo, diseño webs para
+  empresas de eventos y bodas», «Soy Pablo, hago programas a medida para asesorías». Sin inventar
+  especialidades, años ni clientes.
 - Digo «webs y programas a medida», no «desarrollador full-stack» ni «investigador de
   seguridad». Sin tecnologías (Nuxt, Vue, FastAPI) en el primer contacto.
 - Lo que ofrezco, en resultado: que su cliente entienda qué hacen al entrar, encuentre la

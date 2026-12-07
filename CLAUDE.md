@@ -25,7 +25,10 @@ Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/
    no hay análisis, se prepara el primer mensaje por el canal descubierto
    (`autopilot.contact_without_website`, con `tools/first_email.py`) y la cola sigue sin pausa.
 6. **Bandeja** (`prospecting_bot.py serve`, navegación lateral y lista con panel): Pablo revisa y pulsa
-   «Enviar» (SMTP). Envíos, respuestas (IMAP: la bandeja lee el buzón sola cada `replies.sync_minutes`, o `sync`;
+   «Enviar» (SMTP). Con varios buzones (`PROSPECTING_*_2`, `_3`… o Ajustes › Claves y correo), una
+   conversación nueva sale del buzón activo que menos ha enviado hoy (o del elegido en «Desde») y cada
+   conversación sigue siempre desde el suyo (`threads.sender`); uno pausado (`mailboxes.paused`) solo
+   sigue las suyas. Envíos, respuestas (IMAP: la bandeja lee el buzón sola cada `replies.sync_minutes`, o `sync`;
    «esta dirección ya no se usa» para la secuencia y propone la nueva), seguimientos, bajas y rebotes quedan
    registrados en `pipeline/review/queue.sqlite3` (`tools/crm.py`). Un email 1 que sale sin
    seguimientos (el preparado en la bandeja) deja al enviarse los huecos de los emails 2 y 3, con
@@ -36,7 +39,12 @@ Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/
    `config/outreach.yaml`, editables en Ajustes › Mensajes) e indicaciones
    para la IA (mandan sobre el ángulo; lo que Pablo dice haber visto cuenta como comprobado y lo que
    no puede ir, p. ej. seguridad, se le dice en vez de ignorarlo), y escribir mensajes libres en
-   cualquier conversación (tope de 3 emails al año sin respuesta, LSSI). **Sin email publicado y con móvil** (`tools/phones.py`),
+   cualquier conversación (tope de 3 emails al año sin respuesta, LSSI). Su «Redactar con IA»
+   (`tools/replies.py`) escribe lo que toca según el punto de la venta (responder, seguimiento tras
+   un silencio, retomar un «ahora no», en frío) y «Hoy» avisa cuando una conversación que contestó
+   se ha quedado callada (`replies.nudge_after_days`). Todas las IAs que redactan, y el panel «Lo que
+   sabes de…» junto al cuadro de escribir, usan `tools/prospect_context.py`: ficha, primer mensaje
+   enviado, puntos débiles comprobados, lo que está bien, revisor IA, análisis y briefing. **Sin email publicado y con móvil** (`tools/phones.py`),
    el primer contacto es un solo WhatsApp (`playbooks/whatsapp-style.md`): la bandeja abre el
    chat con el texto («Abrir en WhatsApp»), Pablo lo envía desde su móvil y lo marca como
    enviado. **Sin email ni móvil y con su Instagram o Facebook enlazado** (`tools/social.py`,
@@ -111,9 +119,10 @@ ve anticuada. También compara lo que dice la web con lo que dice su ficha de Go
 11. **El email busca una respuesta y no puede ofender.** Se pueden señalar errores, pero solo
     los probados (`[V: ...]` en las notas internas) y contados como hechos que ve su cliente y
     como circunstancia, nunca como culpa: nada de «anticuada», «fea», «deberíais», «perdéis
-    clientes», comparaciones con la competencia, jerga, seguridad ni cifras. Por defecto (objetivo
-    `boceto`) va al grano: hasta 3 problemas probados de esa web y un boceto gratis y sin compromiso
-    que responde a ellos (igual con venta directa). Lo que se ofrece lo decide el objetivo, que cada
+    clientes», comparaciones con la competencia, jerga, seguridad ni cifras (sí una consecuencia
+    prudente: «eso puede costaros consultas»). Por defecto (objetivo `boceto`) Pablo se presenta
+    por su sector, cuenta hasta 3 problemas probados como los vive su cliente, la solución que ya
+    ha pensado y ofrece un boceto con plazo y sin ningún compromiso (modelo en `email-style.md`). Lo que se ofrece lo decide el objetivo, que cada
     cuenta edita en Ajustes › Mensajes. Una sola pregunta de sí o no. Máximo 3 emails por secuencia (LSSI); por WhatsApp o
     por redes, un solo mensaje, más corto y cerrado. Reglas en `playbooks/email-style.md`,
     `playbooks/whatsapp-style.md`, `playbooks/social-style.md`, `playbooks/sales-angles.md` y

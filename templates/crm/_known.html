@@ -1,0 +1,30 @@
+{# Lo que se sabe del negocio para escribirle (tools/prospect_context.py): lo mismo que lee la IA al redactar.
+   Variables: known (prospect_context.build), open (abierto de entrada). #}
+{% import "crm/_ui.html" as ui with context %}
+{% set talk = known.conversation %}
+<details class="disclosure known"{% if open %} open{% endif %}>
+  <summary>{{ ui.icon('chevron', 'disclosure-icon') }}Lo que sabes de {{ known.name or 'este negocio' }} (lo mismo que lee la IA)</summary>
+  <div class="known-body">
+    <dl class="facts inline">
+      {% if talk.objective %}<div><dt>Objetivo</dt><dd>{{ objective_label(talk.objective) }}</dd></div>{% endif %}
+      {% if talk.angle %}<div><dt>Ángulo</dt><dd>{{ angle_text(talk.angle) }}</dd></div>{% endif %}
+      <div><dt>Mensajes</dt><dd>{{ talk.sent }} tuyos · {{ talk.replies }} suyos</dd></div>
+      {% if talk.last %}<div><dt>Último</dt><dd>{{ 'Suyo' if talk.last.direction == 'in' else 'Tuyo' }}, {{ ago(talk.last.at) }}</dd></div>{% endif %}
+      {% if talk.remind_at %}<div><dt>Recordar</dt><dd>{{ talk.remind_at[8:10] }}/{{ talk.remind_at[5:7] }}</dd></div>{% endif %}
+      {% if known.analysis and known.analysis.verdict %}<div><dt>Análisis</dt><dd>{{ verdict_labels.get(known.analysis.verdict, known.analysis.verdict) }}</dd></div>{% endif %}
+    </dl>
+    {% if talk.first %}
+    <div class="known-first">
+      <h3>Primer mensaje enviado <span class="muted">· {{ fmt(talk.first.at) }}{% if talk.first.subject %} · «{{ talk.first.subject }}»{% endif %}</span></h3>
+      <pre class="mail-body">{{ talk.first.body }}</pre>
+    </div>
+    {% endif %}
+    <div class="procon">
+      <div><h3 class="t-con">Puntos débiles comprobados</h3><ul>{% for w in known.weak %}<li>{{ plain(w.text) }}</li>{% else %}<li class="muted">Ninguno comprobado: no señales errores.</li>{% endfor %}</ul></div>
+      <div><h3 class="t-pro">Lo que está bien</h3><ul>{% for g in known.good %}<li>{{ g }}</li>{% else %}<li class="muted">Nada destacado.</li>{% endfor %}</ul></div>
+    </div>
+    {% if known.against %}<p class="fine known-line"><b>Por qué podría no necesitarlo:</b> {{ known.against|join(' · ') }}</p>{% endif %}
+    {% if known.analysis and known.analysis.next_step %}<p class="fine known-line"><b>Siguiente paso según el análisis:</b> {{ plain(known.analysis.next_step) }}</p>{% endif %}
+    {% if known.briefing %}<details class="disclosure flat"><summary>{{ ui.icon('chevron', 'disclosure-icon') }}Lo que ya te han contado (briefing)</summary><pre class="mail-body">{{ known.briefing }}</pre></details>{% endif %}
+  </div>
+</details>

@@ -58,6 +58,7 @@ import common
 import lead_score
 import mailer
 import phones
+import prospect_context
 import tasks
 import sequence
 import settings_store
@@ -65,7 +66,7 @@ import social
 from accounts import AccountError, Accounts
 from autopilot import ANALYSIS_OFF_MESSAGE, analysis_progress
 from crm import (ATTACH_EXTENSIONS, ATTACH_MAX_BYTES, ATTACH_MAX_FILES, CRM, CRMError, MANUAL, OUTCOMES, STAGES,
-                 channel_of, manual_label, pause_message, size_label, sync_mail, sync_status)
+                 channel_of, mail_key, manual_label, pause_message, size_label, sync_mail, sync_status)
 from discovery import CategoryCache, is_directory, load_settings, website_url
 from llm import CLI_PROVIDERS, api_provider, cli_allowed
 from review_queue import DECISIONS, DISCOVER_BELOW, ReviewQueue
@@ -118,6 +119,22 @@ HOST = re.compile(r"(?=.{1,253}\Z)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(
 FOLDER = re.compile(r"[\w .\-/\[\]]{1,100}\Z")
 # Ajustes › Claves y correo: (grupo, ayuda, [(clave, etiqueta, tipo, ayuda)]). Las de tipo «secret» no se
 # vuelven a enseñar: vacío al guardar es «dejar la que hay».
+# Un buzón de correo: envío (SMTP) y respuestas (IMAP). El buzón 1 usa estos nombres; los demás, con _2, _3...
+SMTP_ROWS = (
+    ("mail_from", "Remitente", "text", "Nombre y dirección: «Ana Pérez <ana@tudominio.es>»."),
+    ("smtp_host", "Servidor SMTP", "text", "Por ejemplo, smtp.tudominio.es."),
+    ("smtp_security", "Seguridad", "choice", "SSL va por el puerto 465 y STARTTLS por el 587."),
+    ("smtp_port", "Puerto", "text", "Vacío: el de la seguridad elegida."),
+    ("smtp_user", "Usuario", "text", "Vacío: la dirección del remitente."),
+    ("smtp_password", "Contraseña", "secret", ""),
+)
+IMAP_ROWS = (
+    ("imap_host", "Servidor IMAP", "text", "Por ejemplo, imap.tudominio.es. Siempre con SSL (puerto 993)."),
+    ("imap_user", "Usuario", "text", ""),
+    ("imap_password", "Contraseña", "secret", ""),
+    ("imap_folder", "Carpeta de entrada", "text", "Vacío: INBOX."),
+    ("imap_sent_folder", "Carpeta de enviados", "text", "Si la pones, se guarda allí una copia de cada envío."),
+)
 KEY_GROUPS = (
     ("DataForSEO", "Para buscar negocios con «Lanzar lote». Cada búsqueda de un sector en una zona es una petición y "
                    "la paga tu cuenta de DataForSEO.", (
@@ -131,25 +148,23 @@ KEY_GROUPS = (
         ("openai_key", "Clave de OpenAI", "secret", "Empieza por sk-."),
     )),
     ("Envío (SMTP)", "El buzón desde el que salen tus emails. Mejor uno de tu dominio: en frío, Gmail y Hotmail "
-                     "entregan mal.", (
-        ("mail_from", "Remitente", "text", "Nombre y dirección: «Ana Pérez <ana@tudominio.es>»."),
-        ("smtp_host", "Servidor SMTP", "text", "Por ejemplo, smtp.tudominio.es."),
-        ("smtp_security", "Seguridad", "choice", "SSL va por el puerto 465 y STARTTLS por el 587."),
-        ("smtp_port", "Puerto", "text", "Vacío: el de la seguridad elegida."),
-        ("smtp_user", "Usuario", "text", "Vacío: la dirección del remitente."),
-        ("smtp_password", "Contraseña", "secret", ""),
-        ("test_to", "Modo prueba: mandar todo a", "text", "Con una dirección aquí, todo lo que envíes llega a ella con "
-                                                          "una nota de a quién iba. Vacío para enviar de verdad."),
-    )),
-    ("Respuestas (IMAP)", "Para leer las respuestas con «Leer buzón» en Lotes. Usuario y contraseña vacíos: los del "
-                          "SMTP.", (
-        ("imap_host", "Servidor IMAP", "text", "Por ejemplo, imap.tudominio.es. Siempre con SSL (puerto 993)."),
-        ("imap_user", "Usuario", "text", ""),
-        ("imap_password", "Contraseña", "secret", ""),
-        ("imap_folder", "Carpeta de entrada", "text", "Vacío: INBOX."),
-        ("imap_sent_folder", "Carpeta de enviados", "text", "Si la pones, se guarda allí una copia de cada envío."),
+                     "entregan mal.", SMTP_ROWS),
+    ("Respuestas (IMAP)", "Para leer las respuestas, bajas y rebotes. Usuario y contraseña vacíos: los del SMTP.",
+     IMAP_ROWS),
+    ("Modo prueba", "", (
+        ("test_to", "Mandar todo a", "text", "Con una dirección aquí, todo lo que envíes, desde cualquier buzón, llega "
+                                             "a ella con una nota de a quién iba. Vacío para enviar de verdad."),
     )),
 )
+
+
+def mailbox_group(number: int) -> tuple[str, str, tuple]:
+    """Los campos del buzón `number` (2 en adelante), con su sufijo: smtp_host_2..."""
+    tail = mailer.suffix(number)
+    rows = tuple((f"{name}{tail}", label, kind, help_row) for name, label, kind, help_row in SMTP_ROWS + IMAP_ROWS)
+    return (f"Buzón {number}", "Otro buzón, con su propio servidor, usuario y contraseña. Para un alias del mismo "
+                               "buzón, repite servidor, usuario y contraseña con otro remitente. Sin IMAP no se leen "
+                               "sus respuestas ni sus bajas.", rows)
 SECURITY_CHOICES = (("ssl", "SSL"), ("starttls", "STARTTLS"))
 # Indicaciones libres para «Redactar con IA» (caracteres).
 MAX_INSTRUCTIONS = 500
@@ -298,65 +313,118 @@ def analysis_file(slug: str) -> Path | None:
     return path if path.is_file() else None
 
 
-def smtp_transport(env=None):
-    cfg = mailer.MailConfig.from_env(env)
-    if cfg is None:
-        return None, None
+class Mailboxes:
+    """El correo de una cuenta como transporte de CRM.send: sus buzones, en orden. Envía desde el que diga el
+    CRM (`sender`, su dirección) o, sin él, desde el primero. Con `check_hosts` (las cuentas que no son la
+    principal) vuelve a comprobar antes de cada envío que el servidor resuelve a una dirección pública."""
 
-    def transport(to, subject, body, in_reply_to, references, html="", attachments=()):
+    def __init__(self, configs, check_hosts: bool = False):
+        self.configs = list(configs)
+        self.check_hosts = check_hosts
+
+    @property
+    def senders(self) -> list[str]:
+        return [cfg.from_email for cfg in self.configs]
+
+    def config(self, sender: str = ""):
+        if not sender:
+            return self.configs[0]
+        for cfg in self.configs:
+            if cfg.from_email == sender.lower():
+                return cfg
+        raise mailer.MailError(f"{sender} no está entre tus buzones.")
+
+    def __call__(self, to, subject, body, in_reply_to, references, html="", attachments=(), sender=""):
+        cfg = self.config(sender)
+        if self.check_hosts:
+            # El envío también deja una copia por IMAP si hay carpeta de enviados.
+            hosts = [cfg.smtp_host] + ([cfg.imap_host] if cfg.imap_host and cfg.sent_folder else [])
+            if not all(public_host(host) for host in hosts):
+                raise mailer.MailError("El servidor de correo no resuelve a una dirección pública.")
         message = mailer.build(cfg, to, subject, body, in_reply_to, references, html, attachments)
         return mailer.send(cfg, message), cfg.from_email
 
-    return transport, cfg
+
+def mail_setup(env=None, check_hosts: bool = False) -> tuple[Mailboxes | None, list, str]:
+    """(transporte, buzones, lo que está mal) del correo de una cuenta: el entorno del proceso en la principal
+    (env=None) o las claves de la cuenta. Un buzón mal escrito no deja sin correo a los demás."""
+    configs, errors = mailer.mailboxes(env)
+    return (Mailboxes(configs, check_hosts) if configs else None), configs, " ".join(errors)
+
+
+def all_key_groups() -> list[tuple[str, str, tuple]]:
+    return list(KEY_GROUPS) + [mailbox_group(n) for n in range(2, mailer.MAX_MAILBOXES + 1)]
 
 
 def check_keys(form, current: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]:
     """(valores a guardar, errores por clave) de Ajustes › Claves y correo. Una clave secreta vacía se queda
-    como está salvo que se marque «Quitar»."""
+    como está salvo que se marque «Quitar»; un campo que no viene en el formulario, también. «Quitar este
+    buzón» (quitar_buzon_N) borra todos los campos del buzón N."""
     values, errors = {}, {}
-    for _, _, rows in KEY_GROUPS:
+    for _, _, rows in all_key_groups():
         for name, _, kind, _ in rows:
+            if name not in form:
+                values[name] = current.get(name, "")
+                continue
             raw = (form.get(name) or "").strip()
             if kind == "secret" and not raw:
                 raw = "" if form.get(f"quitar_{name}") else current.get(name, "")
             if len(raw) > 500 or any(ch in raw for ch in "\r\n\0"):
                 errors[name] = "Demasiado largo o con saltos de línea."
             values[name] = raw
+    for number in range(2, mailer.MAX_MAILBOXES + 1):
+        if form.get(f"quitar_buzon_{number}"):
+            for name, *_ in mailbox_group(number)[2]:
+                values[name], _ = "", errors.pop(name, None)
     if values["dataforseo_user"] and (len(values["dataforseo_user"]) > 200 or " " in values["dataforseo_user"]):
         errors["dataforseo_user"] = "Sin espacios: es el email de tu cuenta de DataForSEO."
     for name in ("anthropic_key", "openai_key", "dataforseo_password"):
         if values[name] and any(ch.isspace() for ch in values[name]):
             errors[name] = "Sin espacios: pega la clave tal cual."
-    if values["mail_from"]:
-        _, address = parseaddr(values["mail_from"])
-        if not accounts_module.EMAIL.fullmatch(address or ""):
-            errors["mail_from"] = "Pon tu nombre y tu dirección, p. ej. «Ana Pérez <ana@tudominio.es>»."
     if values["test_to"] and not accounts_module.EMAIL.fullmatch(values["test_to"]):
         errors["test_to"] = "Pon una dirección válida o déjalo vacío."
-    if values["smtp_user"] and len(values["smtp_user"]) > 200:
-        errors["smtp_user"] = "Demasiado largo."
-    for name in ("smtp_host", "imap_host"):
-        host = values[name].lower().rstrip(".")
-        values[name] = host
-        if host and not HOST.fullmatch(host):
-            errors[name] = "Pon el nombre del servidor, p. ej. smtp.tudominio.es."
-        elif host and not public_host(host):
-            errors[name] = "Ese servidor no existe o no es público."
-    if values["smtp_security"] not in ("", "ssl", "starttls"):
-        errors["smtp_security"] = "Elige SSL o STARTTLS."
-    values["smtp_security"] = (values["smtp_security"] or "ssl") if values["smtp_host"] else ""
-    port = values["smtp_port"]
-    if port and (not port.isdigit() or int(port) not in SMTP_PORTS):
-        errors["smtp_port"] = "Puertos admitidos: " + ", ".join(map(str, SMTP_PORTS)) + "."
-    for name in ("imap_folder", "imap_sent_folder"):
-        if values[name] and not FOLDER.fullmatch(values[name]):
-            errors[name] = "Solo letras, números, espacios y . - / [ ]."
-    if (values["smtp_host"] or values["smtp_password"]) and not (values["smtp_host"] and values["mail_from"]):
-        errors.setdefault("smtp_host" if not values["smtp_host"] else "mail_from",
-                          "Para enviar hacen falta el servidor SMTP y el remitente.")
-    if values["imap_host"] and not (values["imap_password"] or values["smtp_password"]):
-        errors["imap_password"] = "Falta la contraseña (o la del SMTP)."
+    senders: dict[str, int] = {}
+    for number in range(1, mailer.MAX_MAILBOXES + 1):
+        check_mailbox(values, errors, mailer.suffix(number), senders, number)
     return values, errors
+
+
+def check_mailbox(values: dict, errors: dict, tail: str, senders: dict[str, int], number: int) -> None:
+    """Comprueba los campos de un buzón (`tail`: "" el primero, "_2" el segundo...)."""
+    def key(name: str) -> str:
+        return name + tail
+
+    if values[key("mail_from")]:
+        _, address = parseaddr(values[key("mail_from")])
+        if not accounts_module.EMAIL.fullmatch(address or ""):
+            errors[key("mail_from")] = "Pon tu nombre y tu dirección, p. ej. «Ana Pérez <ana@tudominio.es>»."
+        elif address.lower() in senders:
+            errors[key("mail_from")] = f"Esa dirección ya es la del buzón {senders[address.lower()]}."
+        else:
+            senders[address.lower()] = number
+    if values[key("smtp_user")] and len(values[key("smtp_user")]) > 200:
+        errors[key("smtp_user")] = "Demasiado largo."
+    for name in ("smtp_host", "imap_host"):
+        host = values[key(name)].lower().rstrip(".")
+        values[key(name)] = host
+        if host and not HOST.fullmatch(host):
+            errors[key(name)] = "Pon el nombre del servidor, p. ej. smtp.tudominio.es."
+        elif host and not public_host(host):
+            errors[key(name)] = "Ese servidor no existe o no es público."
+    if values[key("smtp_security")] not in ("", "ssl", "starttls"):
+        errors[key("smtp_security")] = "Elige SSL o STARTTLS."
+    values[key("smtp_security")] = (values[key("smtp_security")] or "ssl") if values[key("smtp_host")] else ""
+    port = values[key("smtp_port")]
+    if port and (not port.isdigit() or int(port) not in SMTP_PORTS):
+        errors[key("smtp_port")] = "Puertos admitidos: " + ", ".join(map(str, SMTP_PORTS)) + "."
+    for name in ("imap_folder", "imap_sent_folder"):
+        if values[key(name)] and not FOLDER.fullmatch(values[key(name)]):
+            errors[key(name)] = "Solo letras, números, espacios y . - / [ ]."
+    if (values[key("smtp_host")] or values[key("smtp_password")]) and not (values[key("smtp_host")] and values[key("mail_from")]):
+        errors.setdefault(key("smtp_host") if not values[key("smtp_host")] else key("mail_from"),
+                          "Para enviar hacen falta el servidor SMTP y el remitente.")
+    if values[key("imap_host")] and not (values[key("imap_password")] or values[key("smtp_password")]):
+        errors[key("imap_password")] = "Falta la contraseña (o la del SMTP)."
 
 
 def public_host(host: str) -> bool:
@@ -372,7 +440,7 @@ class Space:
     """Lo que la bandeja usa de una cuenta: su cola, su CRM, su configuración, sus claves y su correo."""
 
     def __init__(self, account, queue: ReviewQueue, settings: dict, outreach: dict | None,
-                 store: settings_store.Store, env, transport=None, mail_cfg=None, mail_error: str = ""):
+                 store: settings_store.Store, env, transport=None, mailboxes=None, mail_error: str = ""):
         self.account = account
         self.owner = bool(account.owner)
         self.queue = queue
@@ -381,9 +449,29 @@ class Space:
         self.store = store
         self.crm = CRM(queue, copy.deepcopy(outreach) if outreach is not None else None, self.settings)
         self.env = env
-        self.transport, self.mail_cfg, self.mail_error = transport, mail_cfg, mail_error
+        self.transport, self.mailboxes, self.mail_error = transport, list(mailboxes or []), mail_error
         self.thresholds: dict = {}
         self.refresh_thresholds()
+
+    @property
+    def mail_cfg(self):
+        """El primer buzón (el remitente que se enseña y el modo prueba, que vale para todos)."""
+        return self.mailboxes[0] if self.mailboxes else None
+
+    @property
+    def senders(self) -> list[str]:
+        """Las direcciones de los buzones desde los que se puede enviar, en orden."""
+        return list(getattr(self.transport, "senders", None) or [])
+
+    @property
+    def receiving(self) -> list:
+        """Los buzones que leen respuestas por IMAP, uno por buzón de entrada (un alias no se lee dos veces)."""
+        seen, out = set(), []
+        for cfg in self.mailboxes:
+            if cfg.can_receive and mail_key(cfg) not in seen:
+                seen.add(mail_key(cfg))
+                out.append(cfg)
+        return out
 
     @property
     def log_path(self) -> Path:
@@ -411,27 +499,7 @@ class Space:
     def set_env(self, env) -> None:
         """Claves nuevas de la cuenta: rehace el correo."""
         self.env = env
-        try:
-            self.transport, self.mail_cfg = account_transport(env)
-            self.mail_error = ""
-        except (mailer.MailError, ValueError) as exc:
-            self.transport, self.mail_cfg, self.mail_error = None, None, str(exc)
-
-
-def account_transport(env):
-    """SMTP de una cuenta que no es la principal: se vuelve a comprobar el servidor antes de cada envío."""
-    transport, cfg = smtp_transport(env)
-    if transport is None:
-        return None, None
-
-    def checked(*args, **kwargs):
-        # El envío también deja una copia por IMAP si hay carpeta de enviados.
-        hosts = [cfg.smtp_host] + ([cfg.imap_host] if cfg.imap_host and cfg.sent_folder else [])
-        if not all(public_host(host) for host in hosts):
-            raise mailer.MailError("El servidor de correo no resuelve a una dirección pública.")
-        return transport(*args, **kwargs)
-
-    return checked, cfg
+        self.transport, self.mailboxes, self.mail_error = mail_setup(env, check_hosts=True)
 
 
 def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None, outreach: dict | None = None,
@@ -470,10 +538,15 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         return "ok"
 
     owner_store = store or settings_store.Store(ibiza=config_path)
+    mail_error = ""
     if transport is None and mail_cfg is None:
-        transport, mail_cfg = smtp_transport()
+        transport, mailboxes, mail_error = mail_setup()
+        if mail_error:
+            LOG.warning("Correo: %s", mail_error)
+    else:
+        mailboxes = [mail_cfg] if mail_cfg else []
     owner_parts = {"queue": queue, "settings": settings, "outreach": outreach, "store": owner_store,
-                   "transport": transport, "mail_cfg": mail_cfg}
+                   "transport": transport, "mailboxes": mailboxes, "mail_error": mail_error}
     spaces: dict[str, Space] = {}
     spaces_lock = threading.Lock()
 
@@ -485,7 +558,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 return found
             if account.owner:
                 found = Space(account, owner_parts["queue"], owner_parts["settings"], owner_parts["outreach"],
-                              owner_parts["store"], os.environ, owner_parts["transport"], owner_parts["mail_cfg"])
+                              owner_parts["store"], os.environ, owner_parts["transport"], owner_parts["mailboxes"],
+                              owner_parts["mail_error"])
             else:
                 place = accounts.workspace(account)
                 if not place.search.exists():
@@ -511,23 +585,28 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             except Exception:  # una cuenta a medio preparar no para las demás
                 LOG.exception("Buzón: no se pudo abrir la cuenta %s", account.id)
                 continue
-            cfg, minutes = current.mail_cfg, sync_minutes(current.crm.cfg)
-            if not (minutes and cfg and cfg.can_receive) or (account.id in last and now - last[account.id] < minutes * 60):
+            boxes, minutes = current.receiving, sync_minutes(current.crm.cfg)
+            if not (minutes and boxes) or (account.id in last and now - last[account.id] < minutes * 60):
                 continue
             last[account.id] = now
-            if not current.owner and not public_host(cfg.imap_host):
-                continue
-            try:
-                result = sync_mail(current.crm, cfg)
-            except mailer.MailError as exc:  # queda apuntado y se ve en Lotes
-                LOG.warning("Buzón de %s: %s", account.email, exc)
-                continue
-            except Exception:
-                LOG.exception("Buzón de %s: la lectura falló", account.email)
-                continue
-            done.append(account.id)
-            if result.get("stored"):
-                LOG.info("Buzón de %s: %s mensajes nuevos de prospectos.", account.email, result["stored"])
+            read = False
+            for cfg in boxes:
+                if not current.owner and not public_host(cfg.imap_host):
+                    continue
+                try:
+                    result = sync_mail(current.crm, cfg)
+                except mailer.MailError as exc:  # queda apuntado y se ve en Lotes
+                    LOG.warning("Buzón %s de %s: %s", cfg.from_email, account.email, exc)
+                    continue
+                except Exception:
+                    LOG.exception("Buzón %s de %s: la lectura falló", cfg.from_email, account.email)
+                    continue
+                read = True
+                if result.get("stored"):
+                    LOG.info("Buzón %s de %s: %s mensajes nuevos de prospectos.", cfg.from_email, account.email,
+                             result["stored"])
+            if read:
+                done.append(account.id)
         return done
 
     app.extensions["tandem_poll_mail"] = poll_mail_once
@@ -699,6 +778,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 "ai_labels": AI_LABELS, "band_labels": BAND_LABELS, "thresholds": current.thresholds,
                 "mail_ready": current.transport is not None,
                 "test_mode": bool(cfg and cfg.test_to), "mail_from": cfg.from_email if cfg else "",
+                "mail_senders": current.senders, "mail_paused": current.crm.paused_senders(),
                 "signature_labels": sequence.SIGNATURE_LABELS, "manual_draft": MANUAL, "cli_allowed": current.cli,
                 "analysis_off": ("Sin análisis completo en esta instalación (TANDEM_ALLOW_CLI=0)" if current.owner
                                  else "El análisis completo todavía solo está en la cuenta principal"),
@@ -706,6 +786,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 "social_pretty": social.pretty, "social_label": social.network_label, "manual_label": manual_label,
                 "manual_channels": sequence.MANUAL_CHANNELS, "channel_labels": sequence.CHANNEL_LABELS,
                 "attach_accept": ",".join(sorted(ATTACH_EXTENSIONS)),
+                "plain": prospect_context.plain, "verdict_labels": prospect_context.VERDICTS,
                 "attach_limits": f"Hasta {ATTACH_MAX_FILES} archivos y {size_label(ATTACH_MAX_BYTES)} entre todos.",
                 "objective_label": lambda key: str(sequence.objective(crm.cfg, key)[1].get("label") or key), "pct": lambda part, whole: max(0, min(100, round(100 * part / whole))) if whole else 0}
 
@@ -940,10 +1021,13 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
     @app.get("/lotes")
     def lotes():
         current = space()
-        mail_cfg = current.mail_cfg
-        mailbox = sync_status(crm, mail_cfg) if mail_cfg else {"at": "", "error": "", "error_at": ""}
-        synced_at = mailbox["at"]
-        sync_error = mailbox["error"] if mailbox["error_at"] > mailbox["at"] else ""
+        boxes = current.receiving
+        states = [(cfg, sync_status(crm, cfg)) for cfg in boxes]
+        read = [state["at"] for _, state in states if state["at"]]
+        # La lectura más antigua: si un buzón lleva tiempo sin leerse, que se vea.
+        synced_at = min(read) if len(read) == len(states) and read else ""
+        failed = [(cfg, state["error"]) for cfg, state in states if state["error"] and state["error_at"] > state["at"]]
+        sync_error = " ".join((f"{cfg.from_email}: {error}" if len(states) > 1 else error) for cfg, error in failed)
         writer = crm.cfg.get("writer") or {}
         autopilot = settings.get("autopilot") or {}
         env = current.env
@@ -967,7 +1051,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         unscanned = queue.unscanned()
         below = int(lot.get("discover_below", DISCOVER_BELOW) or 0)
         return page("crm/lotes.html", "lotes", **analysis_queue_context(), runs=crm.runs(), events=crm.events(limit=40),
-                    sync=synced_at, can_sync=bool(mail_cfg and mail_cfg.can_receive), models=models,
+                    sync=synced_at, can_sync=bool(boxes), models=models,
                     sync_error=sync_error, sync_every=sync_minutes(crm.cfg),
                     lot=lot, zones=list(settings.get("zones") or {}), sector_list=sectors,
                     unscanned=unscanned, will_discover=not below or unscanned < below,
@@ -1042,6 +1126,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         row = next((r for r in crm.lead_rows() if r["id"] == lead_id), {})
         context["lead_live"] = bool(task_rows(lead_id))
         context.update(briefing_context(lead_id, thread, card["business"].get("name") or ""))
+        context["known"] = prospect_known(card, context["ai"], thread, messages) if thread else None
         return page("crm/lead.html", "prospectos", **context, messages=messages, analysis_html=analysis_html,
                     events=crm.events(lead_id), stage=row.get("stage", ""), row=row, analysis_draft=analysis_draft,
                     here=request.full_path.rstrip("?"), default_channel=crm.default_channel(lead_id),
@@ -1066,6 +1151,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             msg["soft"] = crm.manual_warnings(msg["kind"], msg["preview"]["to"]) + msg["soft"]
         else:
             msg["hard"] = crm.discarded_problem(thread) + msg["hard"]
+            if msg["direction"] == "out" and msg["status"] in ("draft", "failed"):
+                msg["sender"] = crm.sender_choice(thread, space().senders)
 
     def composer(thread: dict | None) -> dict:
         """Lo que necesita el cuadro «Escribir» de una conversación (ficha e hilo). En WhatsApp y redes no
@@ -1074,6 +1161,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             return {"draft": None, "reply": None}
         draft = crm.reply_draft(thread["id"])
         reply = crm.reply_defaults(thread)
+        reply["sender"] = crm.sender_choice(thread, space().senders)
         if draft:
             draft["attachments"] = crm.attachments(draft["id"])
             draft["hard"], draft["soft"] = crm.lint_problems(draft)
@@ -1127,9 +1215,11 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 else:
                     import first_email
                     writer = crm.cfg.get("writer") or {}
+                    thread = crm.current_thread(lead_id)
+                    known = prospect_known(card, ai, thread, crm.messages(thread["id"]) if thread else [])
                     result = first_email.draft(card, ai, crm.cfg, default=str(writer.get("model") or ""),
                                                cli_model=str(writer.get("cli_model") or "sonnet"),
-                                               profile=store.read_profile(), env=space().env, **options)
+                                               profile=store.read_profile(), env=space().env, known=known, **options)
                 note = result.get("note", "") + (f" · Indicaciones: {instructions}" if instructions else "")
                 crm.start_draft(lead_id, slug, result.get("subjects") or [], result["body"], note[:900], angle,
                                 channel=channel, replace=replace, objective=objective, instructions=instructions)
@@ -1186,6 +1276,16 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         view = briefing.state(sections, saved, name)
         view["focus"] = briefing.focus(view, outcome)
         return {"brief": view, "brief_error": ""}
+
+    def prospect_known(card: dict, ai: dict | None, thread: dict | None, messages: list[dict]) -> dict:
+        """Lo que se sabe del negocio para escribirle (prospect_context): lo leen las IAs que redactan y se enseña
+        junto al cuadro de escribir. El análisis (prospects/) solo en la cuenta principal."""
+        slug = ""
+        if space().owner:
+            slug = (card.get("analysis") or {}).get("slug") or (thread or {}).get("slug") or ""
+        view = briefing_context(card["id"], thread, (card.get("business") or {}).get("name") or "")["brief"]
+        return prospect_context.build(card, ai, thread, messages, slug=slug,
+                                      briefing=view["summary_text"] if view else "", today=crm.today())
 
     @app.post("/lead/<lead_id>/briefing")
     def guardar_briefing(lead_id: str):
@@ -1311,6 +1411,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
 
     def sent_text(out: dict, current: Space) -> str:
         text = f"Enviado a {out['to']}"
+        if len(current.senders) > 1 and out.get("from"):
+            text += f" desde {out['from']}"
         if out.get("attachments"):
             text += f" con {len(out['attachments'])} {'adjunto' if len(out['attachments']) == 1 else 'adjuntos'}"
         if current.mail_cfg and current.mail_cfg.test_to:
@@ -1320,7 +1422,14 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             text += " Sin restricciones: se saltó " + " ".join(out["forced"])
         return text
 
+    def chosen_sender(thread_id: int) -> None:
+        """El buzón elegido en «Desde» (si el formulario lo trae): antes del primer email o, si el de la
+        conversación ya no está, con cuál seguirla."""
+        if "desde" in request.form:
+            crm.set_sender(thread_id, request.form.get("desde", ""), space().senders)
+
     def edited(msg: dict) -> str:
+        chosen_sender(msg["thread_id"])
         subject = request.form.get("subject_custom", "").strip() or request.form.get("subject", "").strip()
         crm.save_draft(msg["id"], request.form.get("to", msg["to_addr"] or ""), subject or (msg["subject"] or ""),
                        request.form.get("body", msg["body"] or ""))
@@ -1345,6 +1454,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         try:
             if "body" in request.form:
                 edited(msg)  # lo escrito y los adjuntos se guardan aunque luego no se pueda enviar
+            else:
+                chosen_sender(msg["thread_id"])
             if current.transport is None:
                 flash("Guardado. " + mail_missing())
                 return redirect(back_to(msg), code=303)
@@ -1407,7 +1518,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                                               default=str(writer.get("model") or ""),
                                               cli_model=str(writer.get("cli_model") or "sonnet"),
                                               objective=thread["objective"] or "", instructions=instructions,
-                                              analysis=analysis, profile=store.read_profile(), env=current.env)
+                                              analysis=analysis, profile=store.read_profile(), env=current.env,
+                                              known=prospect_known(card, ai, thread, history))
             note = result.get("note", "") + (f" · Indicaciones: {instructions}" if instructions else "")
             crm.write_followup(message_id, result["body"], note[:900])
             skipped = str(result.get("skipped") or "").strip()
@@ -1442,7 +1554,9 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         for msg in messages:
             if msg["direction"] == "out" and msg["status"] in ("draft", "failed") and msg["step"]:
                 decorate(msg, thread)
-        return page("crm/hilo.html", "conversaciones", thread=thread, messages=messages, **composer(thread),
+        card = queue.card(thread["lead_id"])
+        known = prospect_known(card, crm.review(thread["lead_id"]), thread, messages) if card else None
+        return page("crm/hilo.html", "conversaciones", thread=thread, messages=messages, **composer(thread), known=known,
                     moved=crm.moved(thread), max_instructions=MAX_INSTRUCTIONS,
                     pending=[m for m in messages if m["direction"] == "out" and m["status"] == "draft" and m["step"]],
                     can_suggest=True, threads=crm.threads(status), status=status)
@@ -1466,6 +1580,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         current = space()
         try:
             # «Quitar» un adjunto guarda el borrador sin enviarlo.
+            chosen_sender(thread_id)
             if request.form.get("accion") == "guardar" or "quitar_adjunto" in request.form:
                 changes = attach_changes(crm.save_reply_draft(thread_id, body, **fields))
                 flash(f"Mensaje guardado como borrador. {changes}".strip())
@@ -1497,29 +1612,47 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
 
     @app.post("/hilo/<int:thread_id>/sugerir")
     def sugerir(thread_id: int):
+        """«Redactar con IA» del cuadro «Escribir»: el siguiente mensaje según en qué punto está la conversación
+        (responder, retomar tras un silencio, un «ahora no» o un mensaje en frío), con lo que se sabe del negocio
+        y las indicaciones de Pablo. Lo deja en el borrador; enviarlo sigue siendo cosa de Pablo."""
         check_token()
         thread = crm.thread(thread_id) or abort(404)
+        back = url_for("hilo", thread_id=thread_id) + "#responder"
+        if request.form.get("next") == "lead":
+            back = url_for("lead", lead_id=thread["lead_id"]) + "#escribir"
         if channel_of(thread) in sequence.MANUAL_CHANNELS:
             flash(f"Esta conversación va por {manual_label(channel_of(thread), thread['to_addr'] or '')}: sigue desde "
                   "allí y marca aquí cómo va.")
             return redirect(url_for("hilo", thread_id=thread_id), code=303)
+        instructions = " ".join(request.form.get("indicaciones", "").split())[:MAX_INSTRUCTIONS]
+        import replies
         try:
+            messages = crm.messages(thread_id)
+            card = queue.card(thread["lead_id"])
+            known = prospect_known(card, crm.review(thread["lead_id"]), thread, messages) if card else None
+            if known:
+                replies.check(known, instructions)
             if suggester:
-                result = suggester(thread, crm.messages(thread_id))
+                result = suggester(thread, messages, known=known, instructions=instructions)
             else:
-                import replies
                 writer = crm.cfg.get("writer") or {}
                 current = space()
                 # El análisis (prospects/) es de la cuenta principal: las demás no lo leen.
                 seen = thread if current.owner else {**thread, "slug": ""}
-                result = replies.suggest(seen, crm.messages(thread_id), cli_model=writer.get("cli_model") or "sonnet",
+                result = replies.suggest(seen, messages, cli_model=writer.get("cli_model") or "sonnet",
                                          default=str(writer.get("model") or ""), cfg=crm.cfg,
-                                         profile=store.read_profile(), env=current.env)
-            crm.save_reply_draft(thread_id, result["reply"], f"{result['type']}: {result['note']}")
-            flash("Sugerencia lista en el cuadro de respuesta. Revísala antes de enviar.")
+                                         profile=store.read_profile(), env=current.env, known=known,
+                                         instructions=instructions)
+            note = f"{result['type']}: {result['note']}" + (f" · Indicaciones: {instructions}" if instructions else "")
+            crm.save_reply_draft(thread_id, result["reply"], note[:900])
+            skipped = str(result.get("skipped") or "").strip()
+            flash("Borrador listo en el cuadro «Escribir». Revísalo antes de enviar: los [huecos] no dejan enviarlo."
+                  + (f" De tus indicaciones ha dejado fuera: {skipped}" if skipped else ""))
+        except replies.NothingToWrite as exc:
+            flash(str(exc))
         except Exception as exc:  # el modelo puede fallar: la conversación sigue disponible
-            flash(f"No se pudo sugerir una respuesta: {exc}"[:300])
-        return redirect(url_for("hilo", thread_id=thread_id) + "#responder", code=303)
+            flash(f"No se pudo redactar con IA: {exc}"[:300])
+        return redirect(back, code=303)
 
     @app.post("/hilo/<int:thread_id>/estado")
     def estado(thread_id: int):
@@ -1560,18 +1693,21 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
     def sincronizar():
         check_token()
         current = space()
-        mail_cfg = current.mail_cfg
-        if not (mail_cfg and mail_cfg.can_receive):
+        boxes = current.receiving
+        if not boxes:
             flash("Configura PROSPECTING_IMAP_* en las variables de entorno para leer las respuestas." if current.owner
                   else "Para leer las respuestas, configura el IMAP en Ajustes › Claves y correo.")
-        elif not current.owner and not public_host(mail_cfg.imap_host):
-            flash("El servidor IMAP no resuelve a una dirección pública.")
-        else:
+        for cfg in boxes:
+            name = f"{cfg.from_email}: " if len(boxes) > 1 else ""
+            if not current.owner and not public_host(cfg.imap_host):
+                flash(f"{name}el servidor IMAP no resuelve a una dirección pública.")
+                continue
             try:
-                result = sync_mail(crm, mail_cfg)
-                flash(result.get("note") or f"Buzón leído: {result['read']} mensajes, {result['stored']} de prospectos.")
+                result = sync_mail(crm, cfg)
+                flash(name + (result.get("note") or f"Buzón leído: {result['read']} mensajes, "
+                                                    f"{result['stored']} de prospectos."))
             except mailer.MailError as exc:
-                flash(str(exc))
+                flash(f"{name}{exc}")
         return redirect(next_url(url_for("lotes")), code=303)
 
     def custom_lot(form) -> list[str]:
@@ -1655,13 +1791,27 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
     def ajustes():
         return redirect(url_for("ajustes_seccion", section="lotes"))
 
-    def key_rows(current: Space, values: dict | None = None) -> list[tuple[str, str, list[dict]]]:
+    def key_rows(current: Space, values: dict | None = None) -> list[dict]:
         """Grupos de Ajustes › Claves y correo. Las secretas solo enseñan si están puestas y sus 4 últimos
-        caracteres; en la cuenta principal, solo si la variable de entorno está puesta."""
+        caracteres; en la cuenta principal, solo si la variable de entorno está puesta.
+
+        Las demás cuentas ven además sus buzones 2, 3... y, plegado, uno vacío para añadir otro."""
         stored = {} if current.owner else accounts.secrets(current.account.id)
         values = stored if values is None else values
+        groups = [(title, help_text, rows, 0) for title, help_text, rows in KEY_GROUPS]
+        if not current.owner:
+            spare = 0
+            for number in range(2, mailer.MAX_MAILBOXES + 1):
+                title, help_text, rows = mailbox_group(number)
+                if any(values.get(name) or stored.get(name) for name, *_ in rows):
+                    groups.append((title, help_text, rows, number))
+                elif not spare:
+                    spare = number
+            if spare:
+                title, help_text, rows = mailbox_group(spare)
+                groups.append(("Añadir otro buzón", help_text, rows, -spare))
         out = []
-        for title, help_text, rows in KEY_GROUPS:
+        for title, help_text, rows, number in groups:
             shown = []
             for name, label, kind, help_row in rows:
                 variable = accounts_module.SECRETS[name]
@@ -1670,8 +1820,19 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 shown.append({"name": name, "label": label, "kind": kind, "help": help_row, "variable": variable,
                               "set": is_set, "value": "" if secret else values.get(name, ""),
                               "hint": accounts_module.masked(stored[name]) if secret and stored.get(name) else ""})
-            out.append((title, help_text, shown))
+            # number: 0 los de siempre (el buzón 1 incluido), N el buzón N, -N el buzón vacío para añadir.
+            out.append({"title": title, "help": help_text, "rows": shown, "number": abs(number),
+                        "new": number < 0, "extra": number > 0})
         return out
+
+    def mailbox_rows(current: Space) -> list[dict]:
+        """Los buzones de la cuenta tal como los usa la bandeja: remitente, si lee respuestas, si empieza
+        conversaciones nuevas, lo que ha enviado hoy y sus conversaciones abiertas."""
+        stats, paused = current.crm.mailbox_stats(), current.crm.paused_senders()
+        return [{"number": cfg.number, "email": cfg.from_email, "header": cfg.from_header, "smtp": cfg.smtp_host,
+                 "receives": cfg.can_receive, "paused": cfg.from_email in paused,
+                 "today": stats.get(cfg.from_email, {}).get("today", 0),
+                 "open": stats.get(cfg.from_email, {}).get("open", 0)} for cfg in current.mailboxes]
 
     def settings_page(section: str, values: dict | None = None, errors: dict | None = None, form=None, status: int = 200,
                       **extra):
@@ -1694,6 +1855,9 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             context["profile_file"] = store.profile.name
         if section == "claves":
             context["key_groups"] = key_rows(current, values if form else None)
+            context["mailboxes"] = mailbox_rows(current)
+            context["mail_error"] = current.mail_error
+            context["max_mailboxes"] = mailer.MAX_MAILBOXES
             context["security_choices"] = SECURITY_CHOICES
             context["smtp_ports"] = SMTP_PORTS
         return page("crm/ajustes.html", "ajustes", **context), status
@@ -1728,7 +1892,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             current.set_env(accounts.env(current.account))
             if current.mail_error:
                 flash(f"El correo no funcionará así: {current.mail_error}")
-            labels = {name: label for _, _, rows in KEY_GROUPS for name, label, _, _ in rows}
+            labels = {name: (f"{label} (buzón {name.rsplit('_', 1)[1]})" if title.startswith("Buzón") else label)
+                      for title, _, rows in all_key_groups() for name, label, _, _ in rows}
             flash(("Guardado: " + ", ".join(labels[name] for name in changed if name in labels) + ".") if changed
                   else "Sin cambios.")
         else:
@@ -1749,6 +1914,31 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 flash(str(exc))
                 return settings_page(section, form=form, errors={action: str(exc)}, status=400)
         return redirect(url_for("ajustes_seccion", section=section), code=303)
+
+    @app.post("/ajustes/buzones")
+    def mailbox_pause():
+        """Pausa o reanuda un buzón para conversaciones nuevas (mailboxes.paused en outreach.yaml). Pausado,
+        sigue enviando y leyendo las conversaciones que ya empezó."""
+        check_token()
+        current = space()
+        address = (request.form.get("buzon") or "").strip().lower()
+        if address not in current.senders:
+            abort(400)
+        paused = current.crm.paused_senders()
+        pause = address not in paused
+        doc = store.load("outreach")
+        settings_store.set_value(doc, ("mailboxes", "paused"), sorted(paused | {address} if pause else paused - {address}))
+        try:
+            store.save("outreach", doc)
+        except (OSError, settings_store.SettingsError) as exc:
+            flash(f"No se ha guardado: {exc}")
+        else:
+            current.reload()
+            flash(f"{address} pausado: ya no empieza conversaciones nuevas, pero sigue con las suyas." if pause
+                  else f"{address} vuelve a empezar conversaciones nuevas.")
+            if pause and not current.crm.active_senders(current.senders):
+                flash("Ahora no queda ningún buzón activo: no saldrá ningún primer email hasta que reanudes uno.")
+        return redirect(url_for("ajustes_seccion", section="claves") + "#buzones", code=303)
 
     @app.post("/ajustes/<section>")
     def ajustes_guardar(section: str):

@@ -176,7 +176,7 @@ def lint_step(body: str, subjects: list[str], step: int, closing: bool, cfg: dic
         fail(f"El primer email debe tener exactamente una pregunta (tiene {questions}): la petición.")
     elif step > 1 and questions > 1:
         fail(f"Email {step}: {questions} preguntas. Una como mucho.")
-    if closing and not re.search(r"\b(último|ultimo|no vuelvo|no os escribo|lo dejo|cierro)\b", body, re.I):
+    if closing and not re.search(r"\b(último|última|ultimo|ultima|no vuelvo|no os escribo|lo dejo|cierro)\b", body, re.I):
         warnings.append("El email de cierre no dice que es el último. Dilo y cúmplelo.")
 
     if step == 1:

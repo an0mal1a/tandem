@@ -30,10 +30,12 @@ probado a frase) y `playbooks/reader-profiles.md` (quién lo lee):
 
 - Hechos probados (`[V: ...]` en las notas), contados como circunstancia, nunca como culpa.
 - Algo bueno y verdadero si lo hay. Ningún juicio sobre la web ni sobre quien la hizo.
-- Una sola pregunta de sí o no con lo que ofrece el objetivo (de serie, un boceto gratis y sin
-  compromiso). Nada de «he apuntado unas cosas».
-- 3 emails como máximo (email 1, uno con valor nuevo, cierre). Sin firma ni baja en el
-  cuerpo: las pone la bandeja.
+- Con el objetivo de serie (`boceto`), Pablo se presenta por su sector, cuenta el problema como lo
+  vive su cliente, la solución que ya ha pensado y ofrece el boceto con plazo y sin ningún
+  compromiso. Una sola pregunta corta de sí («¿Os lo envío?»). Nada de «he apuntado unas cosas».
+- 3 emails como máximo (email 1, uno con otra palanca y una petición más fácil, cierre con una
+  última cosa útil o con «contestad con un número»). Sin firma ni baja en el cuerpo: las pone la
+  bandeja.
 - `uv run python tools/lint_email.py <slug>` en OK antes de darlo por bueno.
 
 ## Canal

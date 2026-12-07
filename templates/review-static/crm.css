@@ -740,6 +740,17 @@ details[open] > summary .disclosure-icon { transform: rotate(90deg); }
 .followup-ai { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 12px 14px; border-bottom: 1px solid var(--line-soft); }
 .followup-ai > .fine { flex: 1 1 100%; max-width: 92ch; margin: 0; color: var(--ink-2); }
 .followup-ai .field.instructions { max-width: 720px; }
+/* Cuadro «Escribir»: lo que se sabe del negocio (lo mismo que lee la IA) y «Redactar con IA». */
+.known > summary { flex-wrap: wrap; }
+.known-body { padding: 4px 14px 14px; }
+.known-body .procon { margin-top: 12px; }
+.known-first { margin-top: 12px; }
+.known-first h3, .known-body .procon h3 { font-size: 12.5px; font-weight: 650; }
+.known-first h3 { margin-bottom: 6px; }
+.known-first .mail-body { max-height: 220px; overflow: auto; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--raise); }
+.known-line { margin-top: 10px; max-width: 92ch; color: var(--ink-2); }
+.known .disclosure.flat .mail-body { padding: 10px 12px; background: var(--raise); border-radius: 8px; }
+.composer > .known { border-top: 0; border-bottom: 1px solid var(--line-soft); }
 .mail-meta { padding: 10px 16px 0; background: var(--raise); }
 .mail-html { display: block; width: 100%; height: 340px; border: 0; border-top: 1px solid var(--line-soft); background: #fff; }
 .set-control .mail-html { height: 300px; border: 1px solid var(--line); border-radius: 9px; }
@@ -789,6 +800,15 @@ details[open] > summary .disclosure-icon { transform: rotate(90deg); }
 .set-control > input[type="text"], .set-control > input[type="email"], .set-control > input[type="password"], .set-control > textarea, .set-control > select, .set-control > .mail-html { width: 100%; max-width: 560px; }
 .set-row.is-wide { display: block; }
 .settings > form > .set-group:last-child { border-bottom: 0; }
+/* Buzones (Ajustes › Claves y correo): remitente, estado y pausar o reanudar. */
+.mailbox-name { padding-top: 6px; font-size: 13px; font-weight: 550; color: var(--ink); overflow-wrap: anywhere; }
+.set-control.mailbox-state { grid-auto-flow: column; align-items: center; justify-content: start; gap: 12px; }
+.inline-form { display: inline; }
+.set-group.new-mailbox > summary { padding: 14px 24px 8px; font-size: 13px; }
+.set-group.new-mailbox { border-top: 0; }
+.set-head .check { margin-top: 6px; height: auto; }
+.mail-field.is-static .muted, .mail-sender-note { font-size: 12px; }
+.mail-field .field-value { padding-left: 7px; }
 .settings textarea, .sector textarea { width: 100%; padding: 8px 10px; font-size: 13px; line-height: 1.5; resize: vertical; }
 .mono-input { font-family: var(--mono); font-size: 12.5px; }
 .settings textarea.mono-input { font-size: 12px; }

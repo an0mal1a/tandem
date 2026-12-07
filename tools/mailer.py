@@ -13,7 +13,12 @@ Variables de entorno (.env):
                                    (por defecto, los de SMTP)
     PROSPECTING_IMAP_FOLDER        carpeta de entrada (INBOX)
     PROSPECTING_IMAP_SENT_FOLDER   si se rellena, guarda ahí una copia de cada envío
-    PROSPECTING_MAIL_TEST_TO       modo prueba: TODO se envía a esta dirección
+    PROSPECTING_MAIL_TEST_TO       modo prueba: TODO se envía a esta dirección (desde cualquier buzón)
+
+Más buzones (hasta MAX_MAILBOXES): las mismas variables con _2, _3... al final
+(PROSPECTING_MAIL_FROM_2, PROSPECTING_SMTP_HOST_2, PROSPECTING_SMTP_PASSWORD_2...). Cada buzón usa
+solo las suyas: nunca se mezclan servidores y contraseñas de dos buzones. Para un alias del mismo
+buzón, repite servidor, usuario y contraseña con otro remitente. Ver `mailboxes`.
 """
 from __future__ import annotations
 
@@ -33,6 +38,7 @@ from email.utils import formataddr, format_datetime, getaddresses, make_msgid, p
 from bs4 import BeautifulSoup
 
 MID_RX = re.compile(r"<[^<>\s]+>")
+MAX_MAILBOXES = 5
 
 
 class MailError(RuntimeError):
@@ -55,37 +61,78 @@ class MailConfig:
     imap_folder: str = "INBOX"
     sent_folder: str = ""
     test_to: str = ""
+    number: int = 1
 
     @classmethod
-    def from_env(cls, variables=None) -> MailConfig | None:
-        """`variables` sustituye al entorno del proceso (la bandeja pasa las claves de cada cuenta)."""
-        env = (os.environ if variables is None else variables).get
-        host = env("PROSPECTING_SMTP_HOST", "").strip()
-        sender = env("PROSPECTING_MAIL_FROM", "").strip()
+    def from_env(cls, variables=None, number: int = 1) -> MailConfig | None:
+        """`variables` sustituye al entorno del proceso (la bandeja pasa las claves de cada cuenta).
+        `number`: el buzón (1 lee PROSPECTING_SMTP_HOST...; 2, PROSPECTING_SMTP_HOST_2...)."""
+        source = os.environ if variables is None else variables
+        tail = suffix(number)
+
+        def env(name: str, default: str = "") -> str:
+            value = source.get(name + tail)
+            return default if value is None or (default and not str(value).strip()) else str(value)
+
+        def port(name: str, default: str) -> int:
+            raw = env(name, default).strip()
+            if not raw.isdigit():
+                raise MailError(f"{name}{tail} debe ser un número de puerto.")
+            return int(raw)
+
+        host = env("PROSPECTING_SMTP_HOST").strip()
+        sender = env("PROSPECTING_MAIL_FROM").strip()
         if not host or not sender:
             return None
         name, address = parseaddr(sender)
         if "@" not in address:
-            raise MailError("PROSPECTING_MAIL_FROM debe ser una dirección válida, p. ej. «Pablo Diez <hola@dominio.com>».")
+            raise MailError(f"PROSPECTING_MAIL_FROM{tail} debe ser una dirección válida, p. ej. «Pablo Diez <hola@dominio.com>».")
         security = env("PROSPECTING_SMTP_SECURITY", "ssl").strip().lower()
         if security not in {"ssl", "starttls"}:
-            raise MailError("PROSPECTING_SMTP_SECURITY debe ser ssl o starttls.")
+            raise MailError(f"PROSPECTING_SMTP_SECURITY{tail} debe ser ssl o starttls.")
         user = env("PROSPECTING_SMTP_USER", address).strip()
-        password = env("PROSPECTING_SMTP_PASSWORD", "")
+        password = env("PROSPECTING_SMTP_PASSWORD")
         return cls(
-            smtp_host=host, smtp_port=int(env("PROSPECTING_SMTP_PORT", "465" if security == "ssl" else "587")),
+            smtp_host=host, smtp_port=port("PROSPECTING_SMTP_PORT", "465" if security == "ssl" else "587"),
             smtp_user=user, smtp_password=password, security=security,
             from_header=formataddr((name, address)) if name else address, from_email=address.lower(),
-            imap_host=env("PROSPECTING_IMAP_HOST", "").strip(), imap_port=int(env("PROSPECTING_IMAP_PORT", "993")),
+            imap_host=env("PROSPECTING_IMAP_HOST").strip(), imap_port=port("PROSPECTING_IMAP_PORT", "993"),
             imap_user=env("PROSPECTING_IMAP_USER", user).strip(), imap_password=env("PROSPECTING_IMAP_PASSWORD", password),
             imap_folder=env("PROSPECTING_IMAP_FOLDER", "INBOX").strip() or "INBOX",
-            sent_folder=env("PROSPECTING_IMAP_SENT_FOLDER", "").strip(),
-            test_to=env("PROSPECTING_MAIL_TEST_TO", "").strip(),
+            sent_folder=env("PROSPECTING_IMAP_SENT_FOLDER").strip(),
+            # El modo prueba vale para todos los buzones: con él puesto no sale nada de verdad.
+            test_to=str(source.get("PROSPECTING_MAIL_TEST_TO") or "").strip(),
+            number=number,
         )
 
     @property
     def can_receive(self) -> bool:
         return bool(self.imap_host and self.imap_user and self.imap_password)
+
+
+def suffix(number: int) -> str:
+    """Lo que llevan al final las variables de cada buzón: nada el primero, _2 el segundo..."""
+    return "" if number == 1 else f"_{number}"
+
+
+def mailboxes(variables=None) -> tuple[list[MailConfig], list[str]]:
+    """Los buzones configurados, en orden, y lo que está mal en los demás: un buzón mal escrito no para
+    a los otros. Dos buzones con el mismo remitente cuentan como uno (el primero)."""
+    found: list[MailConfig] = []
+    errors: list[str] = []
+    for number in range(1, MAX_MAILBOXES + 1):
+        try:
+            cfg = MailConfig.from_env(variables, number)
+        except MailError as exc:
+            errors.append(f"Buzón {number}: {exc}" if number > 1 else str(exc))
+            continue
+        if cfg is None:
+            continue
+        if any(other.from_email == cfg.from_email for other in found):
+            errors.append(f"Buzón {number}: {cfg.from_email} ya es el remitente de otro buzón.")
+            continue
+        found.append(cfg)
+    return found, errors
 
 
 def build(cfg: MailConfig, to: str, subject: str, body: str, in_reply_to: str = "",

@@ -76,6 +76,7 @@
     {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
     <div class="mail-fields">
       <label class="mail-field"><span>Para</span><input type="email" name="to" value="{{ msg.to_addr or '' }}" {% if msg.step and msg.step > 1 %}readonly{% endif %} required></label>
+      {% with choice=msg.sender %}{% include "crm/_sender.html" %}{% endwith %}
       {% if msg.step == 1 %}
       <label class="mail-field"><span>Asunto</span>
         <select name="subject">
