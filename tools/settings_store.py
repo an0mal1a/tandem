@@ -134,7 +134,8 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
             _f("an_effort", "ibiza", ("autopilot", "effort"), "Razonamiento (solo Codex)", "choice", choices=EFFORT_CHOICES,
                default="medium", owner_only=True),
             _f("an_lot", "ibiza", ("autopilot", "max_analyses_per_lot"), "Análisis por lote", lo=0, hi=50, default=3,
-               owner_only=True),
+               help="Cuántos hace cada lote o «Procesar pendientes» antes de parar. 0 = sin tope: sigue hasta "
+                    "vaciar la cola (solo para si un análisis falla).", owner_only=True),
             _f("an_timeout", "ibiza", ("autopilot", "timeout_minutes"), "Tiempo máximo por análisis", lo=5, hi=240,
                default=30, unit="min", owner_only=True),
             _f("an_budget", "ibiza", ("autopilot", "max_budget_usd"), "Tope por análisis", "float", lo=0, hi=100, default=0,

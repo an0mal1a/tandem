@@ -258,6 +258,30 @@ def jobs(setup, monkeypatch):
     return queue, manager, analyzed, drafts
 
 
+def web_leads(queue, manager, count: int) -> list[str]:
+    """Fichas aprobadas con web propia, ya en la cola de análisis."""
+    ids = []
+    for n in range(count):
+        lead = business(name=f"Can Web {n}", source_id=f"web{n}", url=f"https://canweb{n}.example")
+        queue.add([lead])
+        review = asdict(Review("redesign", "alta", "Web nueva.", ["Carta en PDF."], 90))
+        review.update(website=lead.url, lead={"score": 90, "band": "hot", "parts": [], "notes": []})
+        queue.assess(lead.key, review)
+        assert manager.enqueue(lead.key, "revisor")
+        ids.append(lead.key)
+    return ids
+
+
+@pytest.mark.parametrize("per_lot, expected", [(None, 3), ("", 3), (2, 2), (0, 5)])
+def test_analyses_per_lot_zero_empties_the_queue(jobs, per_lot, expected):
+    queue, manager, analyzed, _ = jobs
+    ids = web_leads(queue, manager, 5)
+    manager.settings.setdefault("autopilot", {})["max_analyses_per_lot"] = per_lot
+    results = prospecting_bot.work_jobs(queue, manager, manager.settings)
+    assert len(results) == expected and analyzed == ids[:expected]
+    assert manager.pending_jobs() == 5 - expected
+
+
 def test_no_website_prepares_whatsapp_and_the_queue_goes_on(jobs):
     queue, manager, analyzed, drafts = jobs
     plain = no_website_lead(queue, manager)

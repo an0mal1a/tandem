@@ -488,16 +488,20 @@ def analyze_one(queue, lead_id: str, business: Business, review: dict, settings:
     return {"slug": slug, "status": status, **result}
 
 
+def analyses_per_lot(settings: dict) -> int:
+    """Análisis completos por ejecución (autopilot.max_analyses_per_lot): 3 si no está puesto, 0 = sin tope."""
+    value = (settings.get("autopilot") or {}).get("max_analyses_per_lot")
+    return 3 if value is None or value == "" else max(int(value), 0)
+
+
 def analyze_hot(queue, settings: dict, limit: int | None = None, dry_run: bool = False) -> list[dict]:
     options = settings.get("autopilot") or {}
-    limit = limit if limit is not None else int(options.get("max_analyses_per_lot") or 0)
-    if limit < 1:
-        return []
+    limit = limit if limit is not None else analyses_per_lot(settings)
     if not dry_run:
         queue.abandon_running()
     minimum = int(options.get("analyze_min_score") or settings.get("scoring", {}).get("hot", 80))
     results = []
-    for lead_id, business, review in queue.for_analysis(minimum, limit):
+    for lead_id, business, review in queue.for_analysis(minimum, limit or -1):  # -1: sin LIMIT en SQLite
         results.append(analyze_one(queue, lead_id, business, review, settings, dry_run))
     return results
 

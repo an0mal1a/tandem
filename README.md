@@ -251,7 +251,7 @@ Para un primer lote pequeño: `run --sector agencias --sector consultoras --limi
 
 - Se encola cuando el revisor IA dice `analizar` (hasta `reviewer.max_auto_analyses_per_day`
   al día) o cuando pulsas **Analizar a fondo** en la bandeja, y se procesa hasta
-  `autopilot.max_analyses_per_lot` (3) por ejecución del `worker`. Usa tu sesión de Codex o de
+  `autopilot.max_analyses_per_lot` (3; 0 = sin tope, hasta vaciar la cola) por ejecución del `worker`. Usa tu sesión de Codex o de
   Claude Code (`autopilot.model`) y el presupuesto de DataForSEO de `deep_analysis` en
   `config/scoring.yaml`. Al terminar, la secuencia aparece en **Para enviar**.
 - En **Lotes → Ver la cola** puedes seguir los pasos guardados. Si un análisis falla, puedes

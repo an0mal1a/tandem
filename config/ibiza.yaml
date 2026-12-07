@@ -254,7 +254,7 @@ reviewer:
 # DataForSEO de deep_analysis en config/scoring.yaml. Nunca envía emails: solo deja borradores.
 autopilot:
   analyze_min_score: 80    # solo para «analyze» sin revisor (modo antiguo)
-  max_analyses_per_lot: 3
+  max_analyses_per_lot: 3   # por lote o «Procesar pendientes»; 0 = sin tope, hasta vaciar la cola
   timeout_minutes: 30
   # Tope en USD por análisis. Déjalo en 0 si usas una suscripción de Claude: Claude Code
   # calcula un coste teórico y cortaría análisis que no te cuestan nada extra.

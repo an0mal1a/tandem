@@ -287,14 +287,16 @@ def work_jobs(queue: ReviewQueue, crm: CRM, settings: dict, maximum: int | None 
     """Procesa la cola de análisis completos. Requiere el bloqueo del trabajador.
 
     Una ficha sin web propia no se analiza a fondo: se prepara su primer mensaje por el canal descubierto
-    (autopilot.contact_without_website), no cuenta para el tope de análisis y la cola sigue sin pausa."""
+    (autopilot.contact_without_website), no cuenta para el tope de análisis y la cola sigue sin pausa.
+    El tope es `maximum` o autopilot.max_analyses_per_lot (3 si no está); 0 es sin tope: toda la cola."""
     crm.reset_running_jobs()
     queue.abandon_running()
-    maximum = maximum or int((settings.get("autopilot") or {}).get("max_analyses_per_lot") or 3)
+    if maximum is None:
+        maximum = autopilot.analyses_per_lot(settings)
     results = []
     analyses = 0
-    total = min(maximum, crm.pending_jobs())
-    while analyses < maximum and (job := crm.next_job()):
+    total = min(maximum, crm.pending_jobs()) if maximum else crm.pending_jobs()
+    while (not maximum or analyses < maximum) and (job := crm.next_job()):
         card = queue.card(job["lead_id"]) or {}
         name = (card.get("business") or {}).get("name") or job["lead_id"]
         what = "Análisis completo" if not card or autopilot.has_website(card) else "Sin web, primer mensaje"
