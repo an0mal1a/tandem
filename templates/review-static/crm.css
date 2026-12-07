@@ -736,6 +736,10 @@ details[open] > summary .disclosure-icon { transform: rotate(90deg); }
   font: 400 13.5px/1.6 var(--font); color: var(--ink-2); resize: none; cursor: text; }
 .mail-note { margin: 0; border-radius: 0; border-bottom: 1px solid var(--accent-line); background: var(--accent-tint); color: var(--accent-ink); font-size: 12.5px; }
 .mail-note .icon { color: var(--accent); }
+/* Seguimiento (email 2 o 3): redactarlo con IA, o volver a redactarlo, encima de su borrador. */
+.followup-ai { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 12px 14px; border-bottom: 1px solid var(--line-soft); }
+.followup-ai > .fine { flex: 1 1 100%; max-width: 92ch; margin: 0; color: var(--ink-2); }
+.followup-ai .field.instructions { max-width: 720px; }
 .mail-meta { padding: 10px 16px 0; background: var(--raise); }
 .mail-html { display: block; width: 100%; height: 340px; border: 0; border-top: 1px solid var(--line-soft); background: #fff; }
 .set-control .mail-html { height: 300px; border: 1px solid var(--line); border-radius: 9px; }

@@ -180,6 +180,13 @@ El bot hace la parte que da pereza y te deja solo lo que necesita tu criterio. C
      ahora») lo envía aunque el lint o los topes lo frenen: salta el lint, los topes diarios y
      anual, el bloqueo de emails gratuitos y el descarte, y lo apunta en el registro. Las bajas, los
      rebotes y las conversaciones cerradas no se saltan nunca.
+   - **Seguimientos de un email preparado en la bandeja**: al enviarlo se crean los emails 2 y 3
+     sin redactar, con su fecha (`sequence.days`, contada desde el envío). Salen en
+     «Seguimientos» y se redactan en la ficha: «Redactar con IA» (`tools/followup_email.py`, lee
+     lo ya enviado, la ficha y el análisis si lo hay) o a mano. Un seguimiento vacío no se envía
+     nunca, ni sin restricciones. Las conversaciones enviadas antes de esto reciben sus huecos una
+     vez, al arrancar la bandeja, con la fecha contada desde su email 1. Si un seguimiento sale
+     tarde, el siguiente se corre para guardar su separación (nunca salen dos seguidos).
    - **Adjuntos**: cualquier email (el primero, los seguimientos o un mensaje libre) puede llevar
      archivos: PDF, imágenes, documentos de Office o LibreOffice, texto, CSV, ZIP o vídeo, hasta
      10 y 15 MB entre todos. Se guardan con el borrador (`<datos de la cuenta>/adjuntos/`), pasan
@@ -224,7 +231,7 @@ El bot hace la parte que da pereza y te deja solo lo que necesita tu criterio. C
    | **Hoy** | Lo que toca hacer, por urgencia: respuestas sin contestar, seguimientos que vencen, borradores listos, dudosos del revisor, recordatorios de «ahora no». Las cifras de los últimos 30 días (respuestas, interesados, rebotes, bajas) y el embudo por fases. |
    | **Prospectos** | Lista y panel lateral: eliges un negocio y a la derecha ves su puntuación desglosada, el veredicto del revisor IA, el contacto, el siguiente paso, tu decisión y las capturas, sin perder la lista. La barra del embudo filtra por fase; además hay filtros por etapa, sector, web y email, búsqueda y orden. |
    | **Para enviar** | Primeros emails listos para revisar y enviar. |
-   | **Seguimientos** | Emails 2 y 3 vencidos, de hoy y de los próximos 7 días, y los recordatorios de «ahora no». |
+   | **Seguimientos** | El siguiente email (2 o 3) de cada secuencia en marcha: vencidos, de hoy, de los próximos 7 días y más adelante, también los aún sin redactar. Y los recordatorios de «ahora no». |
    | **Conversaciones** | Lista de hilos a la izquierda y la conversación a la derecha: los mensajes, un cuadro para escribir, «Sugerir respuesta con IA» y los estados (interesado, ahora no, ganado, baja...). |
    | **Enviados** | Registro de todo lo enviado. |
    | **Lotes** | Lanzar procesos, el modelo que usa cada papel (y de dónde sale), la cola de análisis, los lotes del bot y los últimos eventos. |

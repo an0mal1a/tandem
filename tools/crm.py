@@ -268,6 +268,7 @@ class CRM:
             conn.commit()
         self.tasks = Tasks(self.connect)
         self.prune_attachments()
+        self.fill_followups()
 
     def connect(self) -> sqlite3.Connection:
         return self.queue.connect()
@@ -884,6 +885,113 @@ class CRM:
             conn.execute("UPDATE messages SET status = 'skipped' WHERE id = ?", (message_id,))
             self.log(conn, "saltado", f"Email {msg['step']} saltado.", "", msg["thread_id"])
 
+    # --- seguimientos (emails 2 y 3) ---------------------------------------------------
+
+    def followup_plan(self) -> list[tuple[int, int]]:
+        """(número, días tras el email 1) de cada seguimiento, según sequence.max_steps y sequence.days."""
+        seq = self.cfg.get("sequence") or {}
+        days: list[int] = []
+        for raw in seq.get("days") or [0, 4, 11]:
+            try:
+                days.append(int(raw))
+            except (TypeError, ValueError):
+                pass
+        plan: list[tuple[int, int]] = []
+        last = 0
+        for number in range(2, int(seq.get("max_steps") or 3) + 1):
+            day = days[number - 1] if number <= len(days) else last + 7
+            last = max(day, last + 1)
+            plan.append((number, last))
+        return plan
+
+    def _add_followup_slots(self, conn: sqlite3.Connection, thread: dict, sent: date,
+                            shift: int = 0) -> list[tuple[int, date]]:
+        """Huecos sin redactar de los seguimientos, con su fecha contada desde el email 1 (más `shift` días si
+        hubo una respuesta de ausencia). Solo en una conversación por email que no tenga ninguno: así sale en
+        «Seguimientos» aunque el email 1 se preparara en la bandeja, y los huecos se paran, se aplazan y se
+        saltan como los de la secuencia del análisis. Un hueco vacío no se envía nunca (check_send)."""
+        if channel_of(thread) != "email" or conn.execute(
+                "SELECT 1 FROM messages WHERE thread_id = ? AND step > 1 LIMIT 1", (thread["id"],)).fetchone():
+            return []
+        plan = self.followup_plan()
+        weekdays = (self.cfg.get("sequence") or {}).get("send_weekdays")
+        now = common.now_iso()
+        added: list[tuple[int, date]] = []
+        for number, day in plan:
+            due = sequence.due_date(sent, day, weekdays) + timedelta(days=shift)
+            conn.execute("""INSERT INTO messages(thread_id, direction, step, kind, status, subject, subjects, body,
+                            to_addr, day_offset, due_at, created_at)
+                            VALUES (?, 'out', ?, ?, 'draft', '', '[]', '', ?, ?, ?, ?)""",
+                         (thread["id"], number, "cierre" if number == plan[-1][0] else "secuencia",
+                          thread["to_addr"] or "", day, due.isoformat(), now))
+            added.append((number, due))
+        if added:
+            parts = [f"email {number} el {due.strftime('%d/%m')}" for number, due in added]
+            self.log(conn, "seguimiento", "Seguimientos sin redactar: " + ", ".join(parts[:-1])
+                     + (" y " if len(parts) > 1 else "") + parts[-1] + ". Se redactan en la ficha, con IA o a mano.",
+                     thread["lead_id"], thread["id"])
+        return added
+
+    def fill_followups(self) -> int:
+        """Pone los huecos de los seguimientos a las conversaciones por email que empezaron sin ellos (el email 1
+        se preparó en la bandeja y se envió antes de que existieran), con la fecha contada desde su envío.
+
+        No toca las que ya tienen seguimientos (aunque se saltaran), las que tienen estado (interesado, ahora
+        no...), las que se llevan con mensajes libres ni las que ya recibieron algo que no sea una ausencia.
+        Devuelve cuántas conversaciones ha completado."""
+        with closing(self.connect()) as conn:
+            rows = conn.execute("""
+                SELECT t.*, (SELECT MIN(m.sent_at) FROM messages m WHERE m.thread_id = t.id AND m.step = 1
+                             AND m.status = 'sent') AS first_at,
+                       EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.direction = 'in'
+                               AND m.kind = 'ausencia') AS away
+                FROM threads t
+                WHERE t.status IN ('active', 'paused') AND COALESCE(t.outcome, '') = ''
+                  AND COALESCE(t.channel, '') NOT IN ('whatsapp', 'social')
+                  AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.step = 1 AND m.status = 'sent'
+                              AND COALESCE(m.kind, '') NOT IN ('whatsapp', 'social'))
+                  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.step > 1)
+                  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.direction = 'out'
+                                  AND m.step IS NULL AND m.status = 'sent')
+                  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.direction = 'in'
+                                  AND COALESCE(m.kind, '') != 'ausencia')
+            """).fetchall()
+        if not rows:
+            return 0
+        away = int((self.cfg.get("replies") or {}).get("out_of_office_days") or 7)
+        done = 0
+        for row in rows:
+            sent = self.local(row["first_at"])
+            if sent is None:
+                continue
+            with closing(self.connect()) as conn, conn:
+                if self._add_followup_slots(conn, dict(row), sent.date(), away if row["away"] else 0):
+                    done += 1
+        return done
+
+    def followup_thread(self, msg: dict | None) -> dict:
+        """La conversación de un seguimiento que se puede redactar: email 2 o 3 pendiente de una secuencia por
+        email en preparación o en marcha."""
+        if (not msg or msg["direction"] != "out" or not msg["step"] or msg["step"] < 2
+                or msg["status"] not in ("draft", "failed") or msg["kind"] not in ("secuencia", "cierre")):
+            raise CRMError("Ese mensaje no es un seguimiento pendiente.")
+        thread = self.thread(msg["thread_id"])
+        if not thread or thread["status"] not in ("draft", "active", "paused"):
+            raise CRMError("La secuencia ya no está en marcha: escribe desde la conversación.")
+        return thread
+
+    def write_followup(self, message_id: int, body: str, note: str = "") -> None:
+        """Pone el texto redactado (con IA) en el borrador de un seguimiento. Lo revisa y lo envía Pablo."""
+        msg = self.message(message_id)
+        thread = self.followup_thread(msg)
+        body = body.replace("\r\n", "\n").strip()
+        if not body:
+            raise CRMError("El texto está vacío.")
+        with closing(self.connect()) as conn, conn:
+            conn.execute("UPDATE messages SET body = ?, note = ? WHERE id = ?", (body, note[:900] or None, message_id))
+            self.log(conn, "borrador", f"Email {msg['step']} redactado" + (f" ({note[:160]})" if note else "") + ".",
+                     thread["lead_id"], thread["id"])
+
     # --- envío -----------------------------------------------------------------------
 
     def sent_today(self) -> tuple[int, int]:
@@ -1171,6 +1279,15 @@ class CRM:
                                         (thread["id"],)).fetchall():
                     due = sequence.due_date(self.today(), int(row["day_offset"] or 0), weekdays)
                     conn.execute("UPDATE messages SET due_at = ? WHERE id = ?", (due.isoformat(), row["id"]))
+            elif msg["step"] and msg["step"] > 1:
+                # Si un seguimiento sale tarde, los siguientes guardan su separación con él: nunca dos seguidos.
+                for row in conn.execute("""SELECT id, day_offset, due_at FROM messages WHERE thread_id = ?
+                                           AND status = 'draft' AND step > ? AND due_at IS NOT NULL""",
+                                        (thread["id"], msg["step"])).fetchall():
+                    gap = max(1, int(row["day_offset"] or 0) - int(msg["day_offset"] or 0))
+                    due = sequence.due_date(self.today(), gap, weekdays)
+                    if due.isoformat() > row["due_at"]:
+                        conn.execute("UPDATE messages SET due_at = ? WHERE id = ?", (due.isoformat(), row["id"]))
             if msg["kind"] == "cierre" and status == "active":
                 status, outcome = "closed", "sin_respuesta"
             conn.execute("UPDATE threads SET status = ?, outcome = ?, to_addr = ?, updated_at = ? WHERE id = ?",
@@ -1182,6 +1299,8 @@ class CRM:
             if skipped:
                 detail += f" Sin restricciones (se saltó: {' '.join(skipped)})"
             self.log(conn, "enviado", detail[:2000], thread["lead_id"], thread["id"])
+            if msg["step"] == 1:  # un email 1 sin seguimientos detrás (preparado en la bandeja): sus huecos
+                self._add_followup_slots(conn, {**thread, "to_addr": out["to"]}, self.today())
         out["forced"] = skipped
         return out
 
@@ -1632,6 +1751,8 @@ class CRM:
         return [{**dict(r), "suppressed": (r["to_addr"] or "") in suppressed} for r in rows]
 
     def followups(self, horizon_days: int = 7) -> dict[str, list[dict]]:
+        """El siguiente seguimiento de cada secuencia en marcha: vencidos, hoy, próximos (hasta `horizon_days`)
+        y más adelante, más los recordatorios de «ahora no». `empty`: aún sin redactar."""
         today = self.today()
         with closing(self.connect()) as conn:
             rows = conn.execute("""
@@ -1649,17 +1770,21 @@ class CRM:
                 WHERE t.outcome = 'no_ahora' AND t.remind_at IS NOT NULL AND t.remind_at <= ?
                 ORDER BY t.remind_at
             """, ((today + timedelta(days=horizon_days)).isoformat(),)).fetchall()
-        buckets = {"vencidos": [], "hoy": [], "proximos": [], "recordatorios": [dict(r) for r in reminders]}
+        buckets = {"vencidos": [], "hoy": [], "proximos": [], "despues": [],
+                   "recordatorios": [dict(r) for r in reminders]}
         for row in rows:
             item = dict(row)
             due = date.fromisoformat(item["due_at"])
             item["days"] = (due - today).days
+            item["empty"] = not (item["body"] or "").strip()
             if due < today:
                 buckets["vencidos"].append(item)
             elif due == today:
                 buckets["hoy"].append(item)
             elif due <= today + timedelta(days=horizon_days):
                 buckets["proximos"].append(item)
+            else:
+                buckets["despues"].append(item)
         return buckets
 
     def threads(self, status: str = "") -> list[dict]:
@@ -1733,10 +1858,12 @@ class CRM:
         due = self.followups(0)
         for item in due["vencidos"] + due["hoy"]:
             late = "vencido" if item["days"] < 0 else "toca hoy"
+            detail = ("Aún no está escrito: redáctalo en la ficha, con IA o a mano." if item["empty"]
+                      else (item["body"] or "")[:160])
             out.append({"level": "alta", "kind": "seguimiento",
-                        "text": f"Email {item['step']} a {item['name']} ({late})",
-                        "detail": (item["body"] or "")[:160], "message_id": item["id"], "thread_id": item["thread_id"],
-                        "lead_id": item["lead_id"]})
+                        "text": f"Email {item['step']} a {item['name']} ({late}{', sin redactar' if item['empty'] else ''})",
+                        "detail": detail, "message_id": item["id"], "thread_id": item["thread_id"],
+                        "lead_id": item["lead_id"], "empty": item["empty"]})
         for item in due["recordatorios"]:
             if item["remind_at"] <= self.today().isoformat():
                 out.append({"level": "media", "kind": "recordatorio",

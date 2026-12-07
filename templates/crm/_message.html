@@ -9,7 +9,7 @@
       {% elif msg.status == 'received' %}{{ ui.chip('Recibido', 'emerald') }}<span class="num">{{ fmt(msg.received_at) }}</span><span class="addr">{{ msg.from_addr }}</span>
       {% elif msg.status == 'skipped' %}{{ ui.chip('No se enviará', 'slate') }}
       {% elif msg.status == 'failed' %}{{ ui.chip('Falló', 'rose') }}<span class="bad-text">{{ msg.error }}</span>
-      {% elif msg.due_at %}{{ ui.chip('Toca el ' ~ msg.due_at[8:10] ~ '/' ~ msg.due_at[5:7], 'amber') }}
+      {% elif msg.due_at %}{{ ui.chip('Toca el ' ~ msg.due_at[8:10] ~ '/' ~ msg.due_at[5:7], 'amber') }}{% if msg.empty %}{{ ui.chip('Sin redactar', 'violet') }}{% endif %}
       {% elif msg.step and msg.step > 1 %}{{ ui.chip('Día ' ~ msg.day_offset ~ ' tras el email 1', 'slate') }}
       {% else %}{{ ui.chip('Borrador', 'slate') }}{% endif %}
     </span>
@@ -60,7 +60,17 @@
     </footer>
   </form>
   {% elif editable %}
-  {% if msg.note and msg.step == 1 %}<p class="note mail-note">{{ ui.icon('sparkles') }}<span>{{ msg.note }}</span></p>{% endif %}
+  {% if msg.note %}<p class="note mail-note">{{ ui.icon('sparkles') }}<span>{{ msg.note }}</span></p>{% endif %}
+  {% if msg.step and msg.step > 1 and msg.kind in ['secuencia', 'cierre'] %}
+  <form method="post" action="{{ url_for('draft_followup', message_id=msg.id) }}" class="followup-ai">
+    <input type="hidden" name="token" value="{{ token }}">
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    {% if msg.empty %}<p class="fine">Sin redactar. La IA lo escribe con lo que ya le has enviado y lo que hay en la ficha{% if msg.kind == 'cierre' %} (es el último: se despide){% else %} (algo nuevo, sin repetir el email 1){% endif %}. O escríbelo tú abajo.</p>{% endif %}
+    <label class="field instructions"><span class="visually-hidden">Indicaciones para la IA</span><textarea name="indicaciones" rows="2" maxlength="{{ max_instructions }}" placeholder="Indicaciones (opcional): qué contar en este email, el tono, el idioma…"></textarea></label>
+    <button class="btn sm{{ ' primary' if msg.empty else '' }}">{{ ui.icon('sparkles') }}{{ 'Redactar con IA' if msg.empty else 'Volver a redactar con IA' }}</button>
+    {% if not msg.empty %}<span class="fine">Sustituye el texto de abajo.</span>{% endif %}
+  </form>
+  {% endif %}
   <form method="post" action="{{ url_for('send_message', message_id=msg.id) }}" class="mail-form" enctype="multipart/form-data">
     <input type="hidden" name="token" value="{{ token }}">
     {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
@@ -78,7 +88,7 @@
       <p class="mail-field is-static"><span>Asunto</span>{{ msg.preview.subject if msg.preview else '' }} <span class="muted">en el mismo hilo</span></p>
       {% endif %}
     </div>
-    <textarea name="body" rows="{{ 12 if msg.step == 1 else 7 }}" aria-label="Cuerpo del email {{ msg.step }}">{{ msg.body }}</textarea>
+    <textarea name="body" rows="{{ 12 if msg.step == 1 else 7 }}" aria-label="Cuerpo del email {{ msg.step }}"{% if msg.empty %} placeholder="Escríbelo tú aquí (sin firma ni pie: se añaden al enviar) o pulsa «Redactar con IA»."{% endif %}>{{ msg.body }}</textarea>
     {% if msg.hard or msg.soft %}
     <ul class="lint" aria-label="Avisos del lint">
       {% for e in msg.hard %}<li class="is-hard">{{ ui.icon('alert') }}<span>{{ e }}</span></li>{% endfor %}

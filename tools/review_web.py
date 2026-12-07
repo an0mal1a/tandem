@@ -5,14 +5,16 @@ Secciones (barra lateral):
     Hoy             qué toca hacer ahora, por urgencia, y el embudo de un vistazo
     Prospectos      todo el embudo: lista filtrable y ordenable con panel lateral (?sel=<id>)
     Para enviar     primeros emails listos para revisar y enviar
-    Seguimientos    emails 2 y 3 que vencen, y recordatorios de «ahora no»
+    Seguimientos    el siguiente email (2 o 3) de cada secuencia en marcha, también los aún sin
+                    redactar, y recordatorios de «ahora no»
     Conversaciones  hilos con respuesta o en marcha
     Enviados        registro de todo lo enviado
     Lotes           cola de análisis, lotes del bot (también a medida) y sincronización del correo
     Ajustes         lotes, zonas, sectores, envío, mensajes y firma (escribe en config/*.yaml)
 
-En la ficha se puede preparar el primer email sin análisis completo (a mano o con IA) y, si ya
-hay conversación, escribir un mensaje libre con su asunto y su firma.
+En la ficha se puede preparar el primer email sin análisis completo (a mano o con IA), redactar
+sus seguimientos (los huecos con fecha que se crean al enviarlo) y, si ya hay conversación,
+escribir un mensaje libre con su asunto y su firma.
 
 Cuentas (tools/accounts.py): hay que entrar con email y contraseña, y cada cuenta solo ve lo suyo
 (su base de datos, sus capturas, su configuración, sus claves y su correo). El registro es
@@ -434,12 +436,14 @@ def account_transport(env):
 
 def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None, outreach: dict | None = None,
                suggester=None, spawner=None, drafter=None, store: settings_store.Store | None = None,
-               config_path: Path | None = None, accounts: Accounts | None = None, poll_mail: bool = False) -> Flask:
+               config_path: Path | None = None, accounts: Accounts | None = None, poll_mail: bool = False,
+               followup_writer=None) -> Flask:
     """`queue`, `settings`, `outreach`, `store`, `transport` y `mail_cfg` son los de la cuenta principal
     (`store`, por defecto config/ibiza.yaml, o `config_path` si la bandeja se lanzó con --config, y
     config/outreach.yaml). `accounts` son las cuentas (por defecto, en <queue.root>/cuentas). Las demás
     cuentas tienen su propio espacio (accounts.workspace). `drafter(card, ai, channel=, instructions=)`
-    sustituye a la IA en «Redactar con IA» y `suggester` a la de «Sugerir respuesta» (pruebas). Con
+    sustituye a la IA en «Redactar con IA» del primer mensaje, `followup_writer(card, ai, thread, messages,
+    msg, instructions=)` a la de los seguimientos y `suggester` a la de «Sugerir respuesta» (pruebas). Con
     `poll_mail`, un hilo lee el buzón de cada cuenta cada replies.sync_minutes (lo usa `serve`)."""
     templates = Path(__file__).resolve().parent.parent / "templates"
     app = Flask(__name__, template_folder=str(templates), static_folder=str(templates / "review-static"))
@@ -1053,6 +1057,9 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         """Lint, vista previa y, en WhatsApp y redes, lo que impide abrirlo (el chat se abre fuera de la bandeja)."""
         msg["hard"], msg["soft"] = crm.lint_problems(msg)
         msg["preview"] = crm.preview(msg["id"])
+        msg["empty"] = bool(msg["step"] and msg["step"] > 1 and not (msg["body"] or "").strip())
+        if msg["empty"]:  # hueco de un seguimiento aún sin redactar: no se envía, pero no es un error que marcar
+            msg["hard"], msg["soft"] = [], []
         if msg["kind"] in sequence.MANUAL_CHANNELS:
             msg["blocked"] = crm.check_manual(msg, thread, msg["preview"]["to"]) + msg["hard"]
             msg["soft"] = crm.manual_warnings(msg["kind"], msg["preview"]["to"]) + msg["soft"]
@@ -1373,6 +1380,44 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             flash(f"No se ha registrado: {exc}")
         return redirect(back_to(msg), code=303)
 
+    @app.post("/mensaje/<int:message_id>/redactar")
+    def draft_followup(message_id: int):
+        """Redacta con IA un seguimiento (email 2 o 3) con lo que ya se le ha escrito, la ficha y, en la cuenta
+        principal, el análisis. Sustituye el texto del borrador; enviarlo sigue siendo cosa de Pablo."""
+        check_token()
+        msg = crm.message(message_id) or abort(404)
+        instructions = " ".join(request.form.get("indicaciones", "").split())[:MAX_INSTRUCTIONS]
+        try:
+            thread = crm.followup_thread(msg)
+            card = queue.card(thread["lead_id"])
+            if card is None:
+                raise CRMError("No existe ese negocio.")
+            ai = crm.review(thread["lead_id"])
+            history = crm.messages(thread["id"])
+            if followup_writer:
+                result = followup_writer(card, ai, thread, history, msg, instructions=instructions)
+            else:
+                import followup_email
+                writer = crm.cfg.get("writer") or {}
+                current = space()
+                # El análisis (prospects/) es de la cuenta principal: las demás no lo leen.
+                analysis = followup_email.analysis_text(thread["slug"] or "") if current.owner else ""
+                result = followup_email.draft(card, ai, crm.cfg, history, msg["step"], msg["kind"] == "cierre",
+                                              default=str(writer.get("model") or ""),
+                                              cli_model=str(writer.get("cli_model") or "sonnet"),
+                                              objective=thread["objective"] or "", instructions=instructions,
+                                              analysis=analysis, profile=store.read_profile(), env=current.env)
+            note = result.get("note", "") + (f" · Indicaciones: {instructions}" if instructions else "")
+            crm.write_followup(message_id, result["body"], note[:900])
+            skipped = str(result.get("skipped") or "").strip()
+            flash(f"Email {msg['step']} redactado con IA. Revísalo antes de enviarlo: el lint marca lo que no puede salir."
+                  + (f" De tus indicaciones ha dejado fuera: {skipped}" if skipped else ""))
+        except CRMError as exc:
+            flash(str(exc))
+        except Exception as exc:  # el modelo puede fallar: el borrador sigue como estaba
+            flash(f"No se pudo redactar con IA: {exc}"[:300])
+        return redirect(back_to(msg), code=303)
+
     @app.post("/mensaje/<int:message_id>/saltar")
     def skip_message(message_id: int):
         check_token()
@@ -1397,7 +1442,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             if msg["direction"] == "out" and msg["status"] in ("draft", "failed") and msg["step"]:
                 decorate(msg, thread)
         return page("crm/hilo.html", "conversaciones", thread=thread, messages=messages, **composer(thread),
-                    moved=crm.moved(thread),
+                    moved=crm.moved(thread), max_instructions=MAX_INSTRUCTIONS,
                     pending=[m for m in messages if m["direction"] == "out" and m["status"] == "draft" and m["step"]],
                     can_suggest=True, threads=crm.threads(status), status=status)
 

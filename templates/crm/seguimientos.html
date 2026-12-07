@@ -7,10 +7,10 @@
   <tr class="group-row"><th scope="rowgroup" colspan="4">{{ ui.chip(title, tone) }}<span class="muted num">{{ items|length }}</span></th></tr>
   {% for f in items %}
   <tr>
-    <td class="col-name"><a class="row-link" href="{{ url_for('lead', lead_id=f.lead_id) }}#m{{ f.id }}">{{ f.name }}</a><span class="cell-sub">Email {{ f.step }}{% if f.kind == 'cierre' %} · cierre{% endif %}</span></td>
+    <td class="col-name"><a class="row-link" href="{{ url_for('lead', lead_id=f.lead_id) }}#m{{ f.id }}">{{ f.name }}</a><span class="cell-sub">Email {{ f.step }}{% if f.kind == 'cierre' %} · cierre{% endif %}{% if f.empty %} · sin redactar{% endif %}</span></td>
     <td class="nowrap num">{{ f.due_at[8:10] }}/{{ f.due_at[5:7] }}{% if f.days < 0 %}<span class="cell-sub bad-text">hace {{ -f.days }} d</span>{% elif f.days > 0 %}<span class="cell-sub">en {{ f.days }} d</span>{% else %}<span class="cell-sub">hoy</span>{% endif %}</td>
-    <td class="wrap"><span class="cell-text clamp">{{ (f.body or '')[:180] }}</span></td>
-    <td class="act"><a class="btn sm{{ ' primary' if primary else '' }}" href="{{ url_for('lead', lead_id=f.lead_id) }}#m{{ f.id }}">Revisar y enviar</a></td>
+    <td class="wrap">{% if f.empty %}{{ ui.chip('Sin redactar', 'violet') }} <span class="muted">{{ 'Es el último: se despide.' if f.kind == 'cierre' else 'Algo nuevo, sin repetir el email 1.' }}</span>{% else %}<span class="cell-text clamp">{{ (f.body or '')[:180] }}</span>{% endif %}</td>
+    <td class="act"><a class="btn sm{{ ' primary' if primary else '' }}" href="{{ url_for('lead', lead_id=f.lead_id) }}#m{{ f.id }}">{{ 'Redactar' if f.empty else 'Revisar y enviar' }}</a></td>
   </tr>
   {% endfor %}
 </tbody>
@@ -20,19 +20,20 @@
 <header class="page-head">
   <div>
     <h1>Seguimientos <span class="h-count num">{{ buckets.vencidos|length + buckets.hoy|length }}</span></h1>
-    <p class="sub">Solo aparece el siguiente email de cada secuencia en marcha. Cada uno añade algo nuevo; si no te convence, «No enviar este». En cuanto respondan, se paran todos.</p>
+    <p class="sub">Aquí está el siguiente email de cada secuencia en marcha, con su fecha contada desde el envío del email 1. Si el primero lo preparaste en la bandeja, los seguimientos llegan sin redactar: redáctalos en la ficha, con IA o a mano. Cada uno añade algo nuevo; si no te convence, «No enviar este». En cuanto respondan, se paran todos.</p>
   </div>
 </header>
-{% if not (buckets.vencidos or buckets.hoy or buckets.proximos or buckets.recordatorios) %}
-{% call ui.empty('No hay seguimientos pendientes', 'Aparecen cuando envías el primer email de una secuencia.', 'clock') %}<a class="btn" href="{{ url_for('enviar') }}">{{ ui.icon('send') }}Para enviar</a>{% endcall %}
+{% if not (buckets.vencidos or buckets.hoy or buckets.proximos or buckets.despues or buckets.recordatorios) %}
+{% call ui.empty('No hay seguimientos pendientes', 'Aparecen cuando envías el primer email de una conversación.', 'clock') %}<a class="btn" href="{{ url_for('enviar') }}">{{ ui.icon('send') }}Para enviar</a>{% endcall %}
 {% else %}
-{% if buckets.vencidos or buckets.hoy or buckets.proximos %}
+{% if buckets.vencidos or buckets.hoy or buckets.proximos or buckets.despues %}
 <div class="table-wrap">
   <table class="table">
     <thead><tr><th scope="col" class="col-name">Negocio</th><th scope="col">Fecha</th><th scope="col">Empieza así</th><th scope="col"><span class="visually-hidden">Acción</span></th></tr></thead>
     {{ group(buckets.vencidos, 'Vencidos', 'rose', True) }}
     {{ group(buckets.hoy, 'Hoy', 'amber', True) }}
     {{ group(buckets.proximos, 'Próximos 7 días', 'slate', False) }}
+    {{ group(buckets.despues, 'Más adelante', 'slate', False) }}
   </table>
 </div>
 {% endif %}

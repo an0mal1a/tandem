@@ -25,7 +25,10 @@ Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/
 6. **Bandeja** (`prospecting_bot.py serve`, navegación lateral y lista con panel): Pablo revisa y pulsa
    «Enviar» (SMTP). Envíos, respuestas (IMAP: la bandeja lee el buzón sola cada `replies.sync_minutes`, o `sync`;
    «esta dirección ya no se usa» para la secuencia y propone la nueva), seguimientos, bajas y rebotes quedan
-   registrados en `pipeline/review/queue.sqlite3` (`tools/crm.py`). Desde la ficha se puede
+   registrados en `pipeline/review/queue.sqlite3` (`tools/crm.py`). Un email 1 que sale sin
+   seguimientos (el preparado en la bandeja) deja al enviarse los huecos de los emails 2 y 3, con
+   fecha (`sequence.days`) y sin texto: salen en «Seguimientos» y se redactan en la ficha, con IA
+   (`tools/followup_email.py`) o a mano; vacíos no se envían nunca. Desde la ficha se puede
    preparar el primer mensaje sin análisis (`tools/first_email.py`), por email o por WhatsApp,
    con un objetivo (mejoras y boceto gratis por defecto, contacto inicial, venta directa... en
    `config/outreach.yaml`, editables en Ajustes › Mensajes) e indicaciones

@@ -63,7 +63,7 @@
         <div class="task-act">
           {% if s.kind == 'cambio' %}<a class="btn primary sm" href="{{ url_for('hilo', thread_id=s.thread_id) }}#responder">Ver conversación</a>
           {% elif s.kind == 'responder' or s.kind == 'recordatorio' %}<a class="btn primary sm" href="{{ url_for('hilo', thread_id=s.thread_id) }}#responder">Responder</a>
-          {% elif s.kind == 'seguimiento' %}<a class="btn primary sm" href="{{ url_for('lead', lead_id=s.lead_id) }}#m{{ s.message_id }}">Revisar y enviar</a>
+          {% elif s.kind == 'seguimiento' %}<a class="btn primary sm" href="{{ url_for('lead', lead_id=s.lead_id) }}#m{{ s.message_id }}">{{ 'Redactar' if s.empty else 'Revisar y enviar' }}</a>
           {% elif s.kind == 'enviar' %}<a class="btn primary sm" href="{{ url_for('enviar') }}">Ver borradores</a>
           {% elif s.stage %}<a class="btn sm" href="{{ url_for('prospectos', etapa=s.stage) }}">Ver lista</a>
           {% elif s.kind == 'lote' %}<a class="btn sm" href="{{ url_for('lotes') }}">Lotes</a>
