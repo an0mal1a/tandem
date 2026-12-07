@@ -6,14 +6,14 @@
 <header class="page-head">
   <div>
     <h1>Cuentas <span class="h-count num">{{ rows|length }}</span></h1>
-    <p class="sub">Cada cuenta ve solo sus prospectos, conversaciones y ajustes, y paga sus claves. Desactivar una cierra su sesión y no borra nada. Registro {{ 'abierto' if signup else 'cerrado' }} (variable TANDEM_REGISTRO).</p>
+    <p class="sub">Cada cuenta ve solo sus prospectos, conversaciones y ajustes, y pone y paga sus claves en Ajustes › Conexiones. Desactivar una cierra su sesión y no borra nada.</p>
   </div>
 </header>
 
 <section class="card" aria-label="Cuentas">
   <table class="table">
     <thead>
-      <tr><th scope="col">Cuenta</th><th scope="col">Estado</th><th scope="col">Configurada</th><th scope="col">Alta</th><th scope="col">Última entrada</th><th scope="col" class="act"><span class="visually-hidden">Acciones</span></th></tr>
+      <tr><th scope="col">Cuenta</th><th scope="col">Estado</th><th scope="col">Configurada</th><th scope="col">claude-cli y codex-cli</th><th scope="col">Alta</th><th scope="col">Última entrada</th><th scope="col" class="act"><span class="visually-hidden">Acciones</span></th></tr>
     </thead>
     <tbody>
       {% for r in rows %}
@@ -21,9 +21,17 @@
       <tr{% if not a.active %} class="is-void"{% endif %}>
         <td><span class="row-name">{{ a.name }}</span>{% if a.owner %} {{ ui.chip('Principal', 'accent', False) }}{% elif a.admin %} {{ ui.chip('Administra', 'indigo', False) }}{% endif %}{% if r.self %} <span class="muted">(tú)</span>{% endif %}<span class="cell-sub">{{ a.email }}</span></td>
         <td>{{ ui.chip('Activa', 'emerald') if a.active else ui.chip('Desactivada', 'rose') }}</td>
-        <td>{% if a.owner %}<span class="muted">Variables de entorno</span>{% else %}
-          {{ ui.chip('DataForSEO', 'emerald' if r.dataforseo else 'slate', r.dataforseo) }} {{ ui.chip('IA', 'emerald' if r.ai else 'slate', r.ai) }} {{ ui.chip('Correo', 'emerald' if r.smtp else 'slate', r.smtp) }}
-        {% endif %}</td>
+        <td>{{ ui.chip('DataForSEO', 'emerald' if r.dataforseo else 'slate', r.dataforseo) }} {{ ui.chip('IA', 'emerald' if (r.ai or r.cli) else 'slate', r.ai or r.cli) }} {{ ui.chip('Correo', 'emerald' if r.smtp else 'slate', r.smtp) }}</td>
+        <td>
+          {% if a.owner %}{{ ui.chip('Siempre', 'accent', False) }}<span class="cell-sub">Con la sesión del servidor</span>
+          {% elif principal %}
+          <form method="post" action="{{ url_for('admin_action', account_id=a.id) }}" class="inline-form">
+            <input type="hidden" name="token" value="{{ token }}">
+            {% if a.cli %}{{ ui.chip('Permitidas', 'emerald') }} <button class="btn sm ghost" name="accion" value="quitar_cli">Quitar</button>
+            {% else %}{{ ui.chip('No', 'slate', False) }} <button class="btn sm ghost" name="accion" value="cli">{{ ui.icon('check') }}Permitir</button>{% endif %}
+          </form>
+          {% else %}{{ ui.chip('Permitidas', 'emerald') if a.cli else ui.chip('No', 'slate', False) }}{% endif %}
+        </td>
         <td class="num nowrap">{{ fmt(a.created_at) }}</td>
         <td class="num nowrap">{{ fmt(a.last_login_at) if a.last_login_at else '—' }}</td>
         <td class="act">
@@ -43,5 +51,26 @@
       {% endfor %}
     </tbody>
   </table>
+  <p class="fine pad admin-note">Con claude-cli y codex-cli, una cuenta usa tu sesión de Claude Code y Codex del servidor (tu suscripción) para el revisor IA y para redactar, sin ver nunca tu token. El análisis completo sigue siendo solo de la cuenta principal.</p>
+</section>
+
+<section class="card" aria-labelledby="opciones">
+  <header class="card-head"><h2 id="opciones">{{ ui.icon('sliders') }}Instalación</h2><span class="card-meta">{{ 'Lo decide la cuenta principal' if not principal else 'Vale para todas las cuentas' }}</span></header>
+  {% if principal %}
+  <form method="post" action="{{ url_for('admin_options') }}" class="settings" novalidate>
+    <input type="hidden" name="token" value="{{ token }}">
+    <div class="set-row">
+      <div class="set-label"><label for="f-registro">Registro</label><p class="fine">Abierto, cualquiera con el enlace puede crearse una cuenta. Cerrado, solo entran las que ya existen.</p></div>
+      <div class="set-control"><select id="f-registro" name="registro"><option value="abierto"{% if registro != 'cerrado' %} selected{% endif %}>Abierto</option><option value="cerrado"{% if registro == 'cerrado' %} selected{% endif %}>Cerrado</option></select></div>
+    </div>
+    <div class="set-row">
+      <div class="set-label"><label for="f-tareas">Tareas a la vez</label><p class="fine">Lotes y revisiones de las demás cuentas en marcha al mismo tiempo, en todo el servidor. Las tuyas no cuentan.</p></div>
+      <div class="set-control"><span class="with-unit"><input id="f-tareas" type="number" name="tareas" min="1" max="{{ max_tareas }}" value="{{ tareas }}" required><span class="unit">de {{ max_tareas }}</span></span></div>
+    </div>
+    <footer class="set-actions"><span class="spacer"></span><button class="btn primary">{{ ui.icon('check') }}Guardar</button></footer>
+  </form>
+  {% else %}
+  <p class="fine pad admin-note">Registro {{ 'abierto' if signup else 'cerrado' }} · {{ tareas }} {{ 'tarea' if tareas == 1 else 'tareas' }} a la vez.</p>
+  {% endif %}
 </section>
 {% endblock %}

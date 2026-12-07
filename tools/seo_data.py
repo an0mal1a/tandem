@@ -1,7 +1,7 @@
 """Datos de DataForSEO de la fase 2, traídos por el bot antes de que Codex haga el análisis.
 
 Codex no tiene el MCP de DataForSEO ni claude-seo, y el análisis corre sin las credenciales (ver
-autopilot.STRIPPED_ENV). Para que también tenga fase 2, el bot hace aquí las llamadas de la skill
+llm.cli_env). Para que también tenga fase 2, el bot hace aquí las llamadas de la skill
 deep-analysis y deja cada salida tal cual en prospects/<slug>/raw/seo/, con los nombres de
 playbooks/claude-seo-integration.md:
 

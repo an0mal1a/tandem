@@ -14,6 +14,10 @@
     categories  comprueba gratis que las categorías de config/ibiza.yaml existen
     serve       abre la bandeja en http://127.0.0.1:8765 (Ajustes edita config/ibiza.yaml y outreach.yaml)
 
+Las claves (DataForSEO, IA) y el correo son los que cada cuenta pone en Ajustes › Conexiones, nunca
+las variables de entorno: desde la terminal o el cron se usan los de la cuenta principal (o los de
+--cuenta EMAIL). La bandeja lanza sus procesos con los de la cuenta que los pide.
+
 Nada de esto envía emails: solo se envían desde la bandeja, con el botón «Enviar».
 """
 from __future__ import annotations
@@ -42,6 +46,7 @@ import tasks
 from discovery import (BudgetReached, Business, CategoryCache, DataForSEO, ProviderError, csv_businesses,
                        load_settings, unknown_categories, words)
 from crm import CRM, pause_message as crm_pause_message
+from accounts import ACCOUNT_ENV, CREDENTIAL_ENV, SECRETS, Accounts
 from llm import LLM, LLMError, cli_allowed, legacy_role_vars
 from mailer import MailError, mailboxes
 from review_queue import DISCOVER_BELOW, ReviewQueue
@@ -49,6 +54,8 @@ from egress import EgressProxy
 from site_review import SiteReviewer, Vision
 
 LOG = logging.getLogger("prospecting")
+# Las variables de las claves y el correo de una cuenta: la bandeja no las lee del entorno.
+SECRET_VARIABLES = frozenset(SECRETS.values()) | {"DATAFORSEO_LOGIN"}
 
 
 @contextmanager
@@ -487,7 +494,7 @@ def sync_command(args, queue: ReviewQueue, settings: dict) -> int:
             seen.add(crm_module.mail_key(cfg))
             boxes.append(cfg)
     if not boxes:
-        LOG.error("Falta configurar el correo (PROSPECTING_SMTP_* y PROSPECTING_IMAP_* en .env).")
+        LOG.error("Falta configurar el correo: pon el IMAP de tu buzón en Ajustes › Correo.")
         return 1
     crm = CRM(queue, settings=settings)
     failed = 0
@@ -659,24 +666,40 @@ def accounts_command(args, accounts) -> int:
 
 
 def use_account(args, accounts) -> None:
-    """`--cuenta EMAIL`: el proceso trabaja con los datos, la configuración y las claves de esa cuenta (para
-    el cron de otras cuentas). Sin análisis completo ni claude-cli/codex-cli si no es la principal."""
-    account = accounts.by_email(args.cuenta)
-    if account is None or not account.active:
-        raise RuntimeError(f"No hay ninguna cuenta activa con el email {args.cuenta}.")
-    if account.owner:
-        return
-    if args.action in ("analyze", "worker"):
-        raise RuntimeError("El análisis completo todavía solo está en la cuenta principal.")
-    place = accounts.workspace(account)
-    args.data_dir, args.config = place.root, place.search
-    if args.action == "run":
-        args.no_analyze = True
-    if args.action == "review":
-        args.no_enqueue = True
+    """El proceso trabaja con las claves de una cuenta, las de Ajustes › Conexiones: la de `--cuenta EMAIL` (con
+    sus datos y su configuración, para el cron de otras cuentas) o, sin él, la principal. Las de las demás
+    cuentas, sin análisis completo; claude-cli y codex-cli, solo si la principal se lo permite. La tarea de la
+    bandeja que sigue a este proceso (tasks.ENV), si la hay, se conserva."""
+    task = {tasks.ENV: os.environ[tasks.ENV]} if os.environ.get(tasks.ENV) else {}
+    if args.cuenta:
+        account = accounts.by_email(args.cuenta)
+        if account is None or not account.active:
+            raise RuntimeError(f"No hay ninguna cuenta activa con el email {args.cuenta}.")
+    else:
+        account = accounts.owner()
+        if account is None:
+            LOG.warning("Aún no hay cuenta principal, así que no hay claves ni correo: abre la bandeja (serve), "
+                        "créala y pon tus claves en Ajustes › Conexiones.")
+            env = {key: value for key, value in os.environ.items() if not CREDENTIAL_ENV.fullmatch(key)}
+            os.environ.clear()
+            os.environ.update({**env, **task})
+            return
+        imported = accounts.import_env()
+        if imported:
+            LOG.info("Pasado a la cuenta principal lo que había en el entorno (%s): desde ahora se cambia en "
+                     "Ajustes y ya puedes quitarlo del entorno.", ", ".join(imported))
+    if not account.owner:
+        if args.action in ("analyze", "worker"):
+            raise RuntimeError("El análisis completo todavía solo está en la cuenta principal.")
+        place = accounts.workspace(account)
+        args.data_dir, args.config = place.root, place.search
+        if args.action == "run":
+            args.no_analyze = True
+        if args.action == "review":
+            args.no_enqueue = True
     env = accounts.process_env(account)
     os.environ.clear()
-    os.environ.update(env)
+    os.environ.update({**env, **task})
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -740,7 +763,7 @@ def main(argv: list[str] | None = None) -> int:
     serve = actions.add_parser("serve", help="Abre la bandeja en http://127.0.0.1:8765")
     serve.add_argument("--port", type=positive_int, default=8765, help="Puerto local")
     serve.add_argument("--host", default=os.environ.get("TANDEM_HOST", "127.0.0.1"),
-                       help="Interfaz (0.0.0.0 en contenedor; define también TANDEM_SECRET_KEY)")
+                       help="Interfaz (0.0.0.0 en contenedor)")
     accounts_parser = actions.add_parser("cuentas", help="Cuentas de la bandeja: lista, principal, admin, activar...")
     accounts_actions = accounts_parser.add_subparsers(dest="cuentas_action", required=True)
     accounts_actions.add_parser("lista", help="Lista las cuentas")
@@ -769,15 +792,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cuenta and args.action in ("serve", "cuentas"):
             raise RuntimeError("La bandeja y «cuentas» son de todas las cuentas: lánzalos sin --cuenta.")
-        if args.action == "cuentas" or args.cuenta or args.action == "serve":
-            from accounts import Accounts
-
+        # Lanzado por la bandeja (ACCOUNT_ENV): ya trae las claves de su cuenta. Si no, se cogen de la cuenta.
+        if args.action in ("cuentas", "serve") or args.cuenta or not os.environ.get(ACCOUNT_ENV):
             if args.action == "cuentas" and args.cuentas_action == "clave":
                 return accounts_command(args, None)
             accounts = Accounts(args.accounts_dir, owner_data=args.data_dir, owner_search=args.config)
             if args.action == "cuentas":
                 return accounts_command(args, accounts)
-            if args.cuenta:
+            if args.action != "serve":
                 use_account(args, accounts)
         settings = load_settings(args.config)
         queue = ReviewQueue(args.data_dir)
@@ -793,14 +815,23 @@ def main(argv: list[str] | None = None) -> int:
             return reset_command(args, queue, settings)
         from review_web import create_app
 
-        if args.host not in ("127.0.0.1", "localhost") and not os.environ.get("TANDEM_SECRET_KEY"):
-            LOG.warning("Sin TANDEM_SECRET_KEY: cada reinicio cierra todas las sesiones abiertas.")
+        imported = accounts.import_env()
+        if imported:
+            LOG.info("Pasado a la cuenta principal lo que había en el entorno (%s): desde ahora se cambia en "
+                     "Ajustes y ya puedes quitarlo del entorno.", ", ".join(imported))
+        # Desde aquí nada de la bandeja lee claves ni correo del entorno: cada cuenta usa las suyas.
+        for variable in [key for key in os.environ if key in SECRET_VARIABLES]:
+            del os.environ[variable]
+        if os.environ.get("TANDEM_SECRET_KEY"):
+            LOG.warning("TANDEM_SECRET_KEY ya no se usa: las sesiones se firman con %s.",
+                        args.accounts_dir / ".clave-sesion")
         if legacy_role_vars():
             LOG.warning("Ya no se usan (el modelo de cada papel se elige en Ajustes): %s. Puedes quitarlas del "
                         "entorno.", ", ".join(legacy_role_vars()))
         if os.environ.get("TANDEM_AUTH_USER"):
             LOG.warning("TANDEM_AUTH_USER y TANDEM_AUTH_PASSWORD ya no se usan: la bandeja tiene cuentas.")
-        app = create_app(queue, settings, config_path=args.config, accounts=accounts, poll_mail=True)
+        app = create_app(queue, settings, config_path=args.config, accounts=accounts, poll_mail=True,
+                         import_env=True)
         if app.config["SETUP_TOKEN"]:
             where = f"http://{args.host if args.host not in ('0.0.0.0', '::') else '<tu-dominio>'}:{args.port}"
             LOG.warning("Aún no hay cuenta principal. Créala (enlace de un solo uso, cambia en cada arranque): "

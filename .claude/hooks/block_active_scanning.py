@@ -53,9 +53,9 @@ def program_and_args(segment: str) -> tuple[str, list[str]]:
     return os.path.basename(tokens[0]), tokens[1:]
 
 
-# .env guarda credenciales (DataForSEO, SMTP, IMAP, APIs). Ningún agente lo lee: las herramientas
-# lo cargan con `uv run --env-file .env`. Claude Code ya lo niega con Read(./.env), pero un `cat`
-# desde la shell (o Codex, que lee archivos con la shell) se lo saltaría.
+# .env puede guardar credenciales (DataForSEO, SMTP, IMAP, APIs) de antes de que todo se configurase en
+# la bandeja. Ningún agente lo lee. Claude Code ya lo niega con Read(./.env), pero un `cat` desde la shell
+# (o Codex, que lee archivos con la shell) se lo saltaría.
 ENV_FILE = re.compile(r"(?<![\w.-])\.env(?:\.[\w-]+)?(?![\w.-])")
 ENV_FILE_FLAG = re.compile(r"--env-file(?:=|\s+)\S+")
 ENV_ALLOWED = {".env.example"}
@@ -72,8 +72,8 @@ def touches_env(command: str) -> bool:
 
 def violation(command: str) -> str | None:
     if touches_env(command):
-        return (".env tiene credenciales y ningún agente lo lee ni lo copia. Las herramientas ya lo "
-                "cargan con `uv run --env-file .env`; si falta un valor, pídeselo al usuario.")
+        return (".env tiene credenciales y ningún agente lo lee ni lo copia. Las claves y el correo se "
+                "configuran en la bandeja (Ajustes › Conexiones); si falta un valor, pídeselo al usuario.")
     if SESSION_FILE.search(command):
         return "Las sesiones de Claude Code y de Codex son credenciales: ningún agente las lee ni las copia."
     for seg in segments(command):

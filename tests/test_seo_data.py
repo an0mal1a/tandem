@@ -143,7 +143,7 @@ def test_a_denied_endpoint_is_noted_and_the_rest_is_kept(prospects):
 def test_without_credentials_nothing_is_spent(prospects):
     pick = chooser("arquitecto ibiza")
     log = seo_data.prefetch("riera-example", business(), {}, {}, chooser=pick, config=CONFIG, env={})
-    assert pick.seen == [] and log["calls"] == 0 and "DATAFORSEO_USERNAME" in log["errors"][0]
+    assert pick.seen == [] and log["calls"] == 0 and "Ajustes › DataForSEO" in log["errors"][0]
     assert not seo_data.already_fetched("riera-example")  # solo el registro: un reintento vuelve a probar
 
 

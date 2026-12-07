@@ -222,7 +222,7 @@ def test_vision_comes_from_ajustes_and_uses_the_key_it_has(monkeypatch):
     # Sin CLI (como las demás cuentas), la API pide su clave.
     monkeypatch.delenv("OPENAI_API_KEY")
     monkeypatch.setenv("TANDEM_ALLOW_CLI", "0")
-    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+    with pytest.raises(ValueError, match="openai necesita su clave"):
         Vision.from_env("openai/gpt-6-luna")
 
 
@@ -234,13 +234,13 @@ def test_main_account_never_needs_an_api_key(monkeypatch, caplog):
         monkeypatch.delenv(name, raising=False)
     vision = site_review.Vision.from_env("openai/gpt-6-luna")
     assert (vision.label, vision.key) == ("codex-cli/gpt-6-luna", "")
-    assert "sin OPENAI_API_KEY" in caplog.text
+    assert "openai sin su clave" in caplog.text
     import os
     shown = role_model("VISION", "openai/gpt-6-luna", env=os.environ)
-    assert shown["provider"] == "codex-cli" and "tu sesión" in shown["origin"]
+    assert shown["provider"] == "codex-cli" and "la sesión" in shown["origin"]
     assert LLM.build("REVIEWER", "anthropic", "claude-haiku-5-5").provider == "claude-cli"
     # Las demás cuentas (su propio entorno, sin CLI) siguen necesitando su clave.
-    with pytest.raises(LLMError, match="OPENAI_API_KEY"):
+    with pytest.raises(LLMError, match="openai necesita su clave"):
         LLM.build("REVIEWER", "openai", "gpt-6-luna", env={"TANDEM_ALLOW_CLI": "0"})
     assert role_model("VISION", "openai/x", env={"TANDEM_ALLOW_CLI": "0"})["provider"] == "openai"
     assert role_model("REVIEWER", "", env={"TANDEM_ALLOW_CLI": "0"})["provider"] == ""

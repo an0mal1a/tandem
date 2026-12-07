@@ -113,7 +113,7 @@ scoring:
   chain_min_listings: 3
 
 # Valoración visual de las capturas durante el escaneo (opcional), como «proveedor/modelo»:
-# anthropic/claude-haiku-5-5 u openai/<modelo>, con tu clave de Ajustes › Claves y correo.
+# anthropic/claude-haiku-5-5 u openai/<modelo>, con tu clave de Ajustes › Inteligencia artificial.
 vision:
   model: ""
 

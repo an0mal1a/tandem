@@ -8,7 +8,7 @@ reglas) y, si hay, las capturas de móvil y escritorio. Un modelo barato decide:
     descartar   no merece la pena (competencia, web correcta, fuera de perfil...)
     dudoso      lo decides tú en la bandeja
 
-Criterios en playbooks/reviewer.md. Modelo en .env (ver tools/llm.py).
+Criterios en playbooks/reviewer.md. Modelo en Ajustes › Inteligencia artificial (ver tools/llm.py).
 """
 from __future__ import annotations
 
@@ -254,8 +254,8 @@ def run(queue, crm: CRM, settings: dict, llm: LLM | None = None, ids: list[str] 
     auto = options.get("auto_analyze", True) if enqueue is None else enqueue
     if auto and save and not cli_allowed():
         if pending:
-            LOG.info("Sin análisis completo en esta instalación (TANDEM_ALLOW_CLI=0): lo aprobado queda como "
-                     "«Aprobado por IA».")
+            LOG.info("Sin análisis completo en esta cuenta (no puede usar claude-cli ni codex-cli): lo aprobado "
+                     "queda como «Aprobado por IA».")
         auto = False
     if not pending:
         if auto and save:

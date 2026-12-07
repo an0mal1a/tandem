@@ -1,20 +1,28 @@
-"""Cuentas de la bandeja: registro, entrada, claves cifradas y el espacio de datos de cada una.
+"""Cuentas de la bandeja: registro, entrada, claves cifradas, opciones de la instalación y el espacio
+de datos de cada una.
 
     pipeline/cuentas/
-        cuentas.sqlite3   cuentas, claves (cifradas) e intentos de entrada
+        cuentas.sqlite3   cuentas, claves (cifradas), opciones de la instalación e intentos de entrada
         .clave-datos      clave de cifrado si no se define TANDEM_DATA_KEY. Sin ella las claves
                           guardadas no se pueden leer: va en el mismo volumen que los datos
+        .clave-sesion     firma las sesiones de la bandeja (así un reinicio no cierra ninguna)
         <id>/             espacio de cada cuenta: queue.sqlite3, captures/ y config/
                           (busqueda.yaml, outreach.yaml y profile.md, copiados de config/cuenta/)
 
-La cuenta principal (`owner`) es la de siempre: usa pipeline/review/, config/ y las variables de
-entorno, puede usar claude-cli y codex-cli (su sesión) y tiene el análisis completo. Se crea con
-el enlace de configuración que la bandeja escribe en el registro al arrancar o con
-`prospecting_bot.py cuentas principal <email>`.
+Todo se configura en la bandeja. Cada cuenta, también la principal, pone en Ajustes sus claves de
+DataForSEO, Anthropic u OpenAI y su correo, que se guardan cifrados (`set_secrets`). La bandeja se
+los pasa a los procesos que lanza con los nombres de variable que leen discovery, llm y mailer (`env`,
+`process_env`). Del entorno del servidor no se lee ninguna clave: lo que hubiera de antes (el .env) se
+importa una sola vez a la cuenta principal (`import_env`) y desde entonces se ignora.
 
-Las demás cuentas se registran solas y ponen en Ajustes sus claves de DataForSEO, Anthropic u
-OpenAI y su correo. Nunca usan claude-cli ni codex-cli (sería compartir la suscripción de la cuenta
-principal) ni ven nada de otra cuenta: cada una tiene su base de datos y sus archivos.
+La cuenta principal (`owner`) usa pipeline/review/ y config/, tiene el análisis completo y siempre puede
+usar claude-cli y codex-cli (su sesión de Claude Code o Codex). Se crea con el enlace de configuración
+que la bandeja escribe en el registro al arrancar o con `prospecting_bot.py cuentas principal <email>`.
+
+Las demás cuentas se registran solas y no ven nada de otra cuenta: cada una tiene su base de datos y sus
+archivos. Solo usan claude-cli y codex-cli si la principal se lo permite en Cuentas (`set_cli`), porque
+es gastar de su suscripción. Las opciones de toda la instalación (registro abierto o cerrado, tareas a la
+vez) también se cambian en Cuentas (`option`).
 """
 from __future__ import annotations
 
@@ -53,26 +61,41 @@ MAILBOX_SECRETS = {
     "imap_folder": "PROSPECTING_IMAP_FOLDER",
     "imap_sent_folder": "PROSPECTING_IMAP_SENT_FOLDER",
 }
-# Claves de cada cuenta y la variable de entorno que sustituyen (la que leen discovery, llm y mailer).
+# Claves de cada cuenta y la variable que sustituyen (la que leen discovery, llm y mailer).
 SECRETS = {
     "dataforseo_user": "DATAFORSEO_USERNAME",
     "dataforseo_password": "DATAFORSEO_PASSWORD",
     "anthropic_key": "ANTHROPIC_API_KEY",
     "openai_key": "OPENAI_API_KEY",
+    "claude_token": "CLAUDE_CODE_OAUTH_TOKEN",
     **MAILBOX_SECRETS,
     "test_to": "PROSPECTING_MAIL_TEST_TO",
     **{f"{name}{mailer.suffix(n)}": f"{variable}{mailer.suffix(n)}"
        for n in range(2, mailer.MAX_MAILBOXES + 1) for name, variable in MAILBOX_SECRETS.items()},
 }
 # Las que nunca se vuelven a enseñar enteras (solo los cuatro últimos caracteres).
-HIDDEN = frozenset({"dataforseo_password", "anthropic_key", "openai_key"}
+HIDDEN = frozenset({"dataforseo_password", "anthropic_key", "openai_key", "claude_token"}
                    | {f"{name}{mailer.suffix(n)}" for n in range(1, mailer.MAX_MAILBOXES + 1)
                       for name in ("smtp_password", "imap_password")})
-# Variables de la cuenta principal que no pueden llegar a los procesos de otra cuenta: sus claves, su
-# correo y los modelos que fija por entorno (que mandarían sobre la configuración de la otra cuenta).
-PRIVATE_ENV = re.compile(
+# Solo las pone la cuenta principal: el token de su suscripción de Claude Code (para claude-cli en el
+# servidor, `claude setup-token`). Las cuentas a las que permite claude-cli lo usan sin verlo.
+OWNER_SECRETS = frozenset({"claude_token"})
+# Lo que nunca pasa del entorno del servidor a un proceso de una cuenta: claves y correo (cada cuenta usa
+# las suyas, de Ajustes), los modelos que antes se fijaban por entorno y lo que la bandeja pone a cada
+# proceso (si puede usar las CLI, su carpeta de configuración, su tarea y su cuenta).
+CREDENTIAL_ENV = re.compile(
     r"(ANTHROPIC_API_KEY|OPENAI_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|DATAFORSEO_\w+|PROSPECTING_(SMTP|IMAP|MAIL)_\w+"
-    r"|PROSPECTING_(REVIEWER|ANALYSIS|WRITER|VISION)_\w+|TANDEM_\w+)\Z")
+    r"|PROSPECTING_(REVIEWER|ANALYSIS|WRITER|VISION)_\w+"
+    r"|TANDEM_(ALLOW_CLI|DATA_KEY|SECRET_KEY|CUENTA|CONFIG_DIR|TASK_ID|REGISTRO|MAX_TASKS))\Z")
+# Las demás cuentas tampoco reciben nada del servidor que empiece por TANDEM_.
+PRIVATE_ENV = re.compile(CREDENTIAL_ENV.pattern[:-3] + r"|TANDEM_\w+)\Z")
+# Variable con la que un proceso lanzado por la bandeja sabe que ya lleva las claves de su cuenta.
+ACCOUNT_ENV = "TANDEM_CUENTA"
+# Opciones de toda la instalación (Cuentas) y su valor por defecto.
+OPTIONS = {"registro": "abierto", "tareas": "2"}
+# Variables con las que antes se elegían: se importan una vez (import_env) y ya no se leen.
+OPTION_ENV = {"registro": "TANDEM_REGISTRO", "tareas": "TANDEM_MAX_TASKS"}
+MAX_TASKS = 10  # tope de «tareas a la vez» que se puede poner
 # Intentos de entrada y registros permitidos antes de pedir que se espere.
 LOGIN_LIMIT, LOGIN_WINDOW = 8, 15 * 60
 SIGNUP_LIMIT, SIGNUP_WINDOW = 5, 60 * 60
@@ -84,7 +107,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL,
     password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user', status TEXT NOT NULL DEFAULT 'active',
     owner INTEGER NOT NULL DEFAULT 0, session_version INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL, last_login_at TEXT, accepted_terms_at TEXT
+    created_at TEXT NOT NULL, last_login_at TEXT, accepted_terms_at TEXT, cli INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS accounts_owner ON accounts(owner) WHERE owner = 1;
 CREATE TABLE IF NOT EXISTS secrets (
@@ -93,6 +116,7 @@ CREATE TABLE IF NOT EXISTS secrets (
 );
 CREATE TABLE IF NOT EXISTS attempts (key TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS attempts_key ON attempts(key, at);
+CREATE TABLE IF NOT EXISTS options (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 
@@ -115,10 +139,16 @@ class Account:
     session_version: int
     created_at: str
     last_login_at: str | None
+    cli: bool = False   # la cuenta principal le deja usar claude-cli y codex-cli
 
     @property
     def admin(self) -> bool:
         return self.role == "admin"
+
+    @property
+    def cli_access(self) -> bool:
+        """Si puede usar claude-cli y codex-cli: la principal siempre; las demás, si se lo permite."""
+        return self.owner or self.cli
 
     @property
     def active(self) -> bool:
@@ -174,6 +204,8 @@ class Accounts:
         self._fernet = Fernet(self._data_key())
         with closing(self.connect()) as conn, conn:
             conn.executescript(SCHEMA)
+            if "cli" not in {row[1] for row in conn.execute("PRAGMA table_info(accounts)")}:
+                conn.execute("ALTER TABLE accounts ADD COLUMN cli INTEGER NOT NULL DEFAULT 0")
 
     def connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.root / "cuentas.sqlite3", timeout=10)
@@ -191,11 +223,25 @@ class Accounts:
                 raise RuntimeError("TANDEM_DATA_KEY no es una clave válida. Genera una con "
                                    "`prospecting_bot.py cuentas clave`.") from exc
             return given.encode()
-        path = self.root / ".clave-datos"
+        return self._key_file(".clave-datos", Fernet.generate_key)
+
+    def session_key(self) -> bytes:
+        """La clave que firma las sesiones de la bandeja. Se guarda junto a las cuentas: un reinicio no
+        cierra ninguna sesión."""
+        return self._key_file(".clave-sesion", lambda: secrets.token_urlsafe(48).encode())
+
+    def _key_file(self, name: str, make) -> bytes:
+        """Una clave guardada en un archivo de la carpeta de cuentas (solo la lee el usuario que corre la
+        bandeja), creándola la primera vez."""
+        path = self.root / name
         if not path.exists():
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(Fernet.generate_key())
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:  # otro proceso la acaba de crear
+                pass
+            else:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(make())
         return path.read_bytes().strip()
 
     # --- cuentas ----------------------------------------------------------------------
@@ -205,7 +251,7 @@ class Accounts:
         if row is None:
             return None
         return Account(row["id"], row["email"], row["name"], row["role"], row["status"], bool(row["owner"]),
-                       row["session_version"], row["created_at"], row["last_login_at"])
+                       row["session_version"], row["created_at"], row["last_login_at"], bool(row["cli"]))
 
     def get(self, account_id: str) -> Account | None:
         with closing(self.connect()) as conn:
@@ -329,6 +375,34 @@ class Accounts:
         with closing(self.connect()) as conn, conn:
             conn.execute("UPDATE accounts SET role = ? WHERE id = ?", ("admin" if admin else "user", account_id))
 
+    def set_cli(self, account_id: str, allowed: bool) -> None:
+        """Deja (o no) que una cuenta use claude-cli y codex-cli, es decir, la suscripción de la principal."""
+        account = self.get(account_id)
+        if account is None or account.owner:
+            raise AccountError("La cuenta principal siempre puede usar claude-cli y codex-cli.")
+        with closing(self.connect()) as conn, conn:
+            conn.execute("UPDATE accounts SET cli = ? WHERE id = ?", (int(allowed), account_id))
+
+    # --- opciones de la instalación ---------------------------------------------------
+
+    def option(self, key: str) -> str:
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT value FROM options WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else OPTIONS.get(key, "")
+
+    def set_option(self, key: str, value: str) -> None:
+        with closing(self.connect()) as conn, conn:
+            conn.execute("INSERT OR REPLACE INTO options(key, value) VALUES (?, ?)", (key, str(value)))
+
+    def signup_open(self) -> bool:
+        """Si cualquiera puede crear una cuenta (nunca antes de que exista la principal)."""
+        return self.option("registro") != "cerrado" and self.owner() is not None
+
+    def max_tasks(self) -> int:
+        """Lotes y revisiones a la vez de las cuentas que no son la principal, en todo el servidor."""
+        raw = self.option("tareas")
+        return max(1, min(MAX_TASKS, int(raw))) if raw.isdigit() else int(OPTIONS["tareas"])
+
     # --- límite de intentos -----------------------------------------------------------
 
     def check_rate(self, keys: list[str], limit: int, window: int) -> None:
@@ -397,40 +471,60 @@ class Accounts:
         return out
 
     def env(self, account: Account) -> dict[str, str]:
-        """Las claves de la cuenta como las variables de entorno que leen discovery, llm y mailer, sin
-        claude-cli ni codex-cli. La cuenta principal usa el entorno del proceso más los buzones que haya
-        añadido en Ajustes (ver owner_env)."""
-        if account.owner:
-            return self.owner_env(account)
-        values = {SECRETS[name]: value for name, value in self.secrets(account.id).items() if value}
-        values["TANDEM_ALLOW_CLI"] = "0"
-        return values
-
-    def owner_env(self, account: Account) -> dict[str, str]:
-        """El entorno del proceso con los buzones que la cuenta principal guardó en Ajustes, cada uno en un
-        hueco (1 a mailer.MAX_MAILBOXES) que no ocupe el entorno. Un buzón del entorno manda y nunca se
-        mezcla con uno guardado: en los huecos libres se quitan las variables sueltas del entorno."""
-        values = dict(os.environ)
-        stored = self.secrets(account.id)
-        for number in range(1, mailer.MAX_MAILBOXES + 1):
-            if mailer.has_mailbox(os.environ, number):
-                continue
-            tail = mailer.suffix(number)
-            for name, variable in MAILBOX_SECRETS.items():
-                values.pop(variable + tail, None)
-                if stored.get(name + tail):
-                    values[variable + tail] = stored[name + tail]
+        """Las claves de la cuenta (las de Ajustes, nunca las del entorno del servidor) como las variables
+        que leen discovery, llm y mailer, y si puede usar claude-cli y codex-cli (TANDEM_ALLOW_CLI). Una
+        cuenta a la que la principal se lo permite usa también su token de Claude Code, si lo ha puesto."""
+        values = {SECRETS[name]: value for name, value in self.secrets(account.id).items()
+                  if value and (account.owner or name not in OWNER_SECRETS)}
+        values["TANDEM_ALLOW_CLI"] = "1" if account.cli_access else "0"
+        if account.cli_access and not account.owner:
+            owner = self.owner()
+            token = self.secrets(owner.id).get("claude_token", "") if owner else ""
+            if token:
+                values[SECRETS["claude_token"]] = token
         return values
 
     def process_env(self, account: Account) -> dict[str, str]:
-        """Entorno de un proceso lanzado para la cuenta: el del servidor sin nada privado de la cuenta
-        principal, más las claves de esta cuenta y su carpeta de configuración."""
-        if account.owner:
-            return dict(os.environ)
-        base = {key: value for key, value in os.environ.items() if not PRIVATE_ENV.fullmatch(key)}
+        """Entorno de un proceso lanzado para la cuenta: el del servidor sin claves ni correo (a las demás
+        cuentas tampoco les llega nada de TANDEM_), más lo de esta cuenta, su carpeta de configuración y la
+        marca de que ya lo lleva (ACCOUNT_ENV)."""
+        hidden = CREDENTIAL_ENV if account.owner else PRIVATE_ENV
+        base = {key: value for key, value in os.environ.items() if not hidden.fullmatch(key)}
         base.update(self.env(account))
-        base["TANDEM_CONFIG_DIR"] = str(self.workspace(account).config_dir)
+        if not account.owner:
+            base["TANDEM_CONFIG_DIR"] = str(self.workspace(account).config_dir)
+        base[ACCOUNT_ENV] = account.id
         return base
+
+    def import_env(self, environ=None) -> list[str]:
+        """Una sola vez, con la cuenta principal ya creada: lo que tenía en el entorno (el .env de antes) pasa
+        a sus claves guardadas sin pisar ninguna, y TANDEM_REGISTRO y TANDEM_MAX_TASKS a las opciones de la
+        instalación. Después el entorno no se vuelve a mirar (si quitas una clave en Ajustes, no vuelve).
+        Devuelve los nombres de lo importado."""
+        environ = os.environ if environ is None else environ
+        owner = self.owner()
+        if owner is None or self.option("entorno_importado"):
+            return []
+        stored = self.secrets(owner.id)
+
+        def given(variable: str) -> str:
+            value = str(environ.get(variable) or "").strip()
+            return "" if any(ch in value for ch in "\r\n\0") else value
+
+        found = {name: given(variable) for name, variable in SECRETS.items() if not stored.get(name)}
+        if not found.get("dataforseo_user") and not stored.get("dataforseo_user"):
+            found["dataforseo_user"] = given("DATAFORSEO_LOGIN")
+        found = {name: value for name, value in found.items() if value}
+        if found:
+            self.set_secrets(owner.id, found)
+        imported = sorted(found)
+        for key, variable in OPTION_ENV.items():
+            value = given(variable).lower()
+            if (key == "registro" and value == "cerrado") or (key == "tareas" and value.isdigit()):
+                self.set_option(key, value)
+                imported.append(variable)
+        self.set_option("entorno_importado", common.now_iso())
+        return imported
 
     # --- espacio de datos -------------------------------------------------------------
 

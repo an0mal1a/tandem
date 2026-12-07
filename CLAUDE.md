@@ -25,7 +25,7 @@ Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/
    no hay análisis, se prepara el primer mensaje por el canal descubierto
    (`autopilot.contact_without_website`, con `tools/first_email.py`) y la cola sigue sin pausa.
 6. **Bandeja** (`prospecting_bot.py serve`, navegación lateral y lista con panel): Pablo revisa y pulsa
-   «Enviar» (SMTP). Con varios buzones (`PROSPECTING_*_2`, `_3`… o Ajustes › Claves y correo), una
+   «Enviar» (SMTP). Con varios buzones (Ajustes › Correo), una
    conversación nueva sale del buzón activo que menos ha enviado hoy (o del elegido en «Desde») y cada
    conversación sigue siempre desde el suyo (`threads.sender`); uno pausado (`mailboxes.paused`) solo
    sigue las suyas. Envíos, respuestas (IMAP: la bandeja lee el buzón sola cada `replies.sync_minutes`, o `sync`;
@@ -54,11 +54,17 @@ Perfil, servicios y firma: `config/profile.md`. Umbrales y presupuesto: `config/
    **Ajustes** edita `config/ibiza.yaml` y `config/outreach.yaml` conservando
    comentarios (`tools/settings_store.py`). **Tareas en segundo plano** (lote, revisor IA,
    análisis: `tools/tasks.py`): su progreso se ve en la barra superior, donde se lanzaron y en
-   `/tareas`. **Cuentas** (`tools/accounts.py`): hay que entrar; cada cuenta ve solo lo suyo. La
-   principal (Pablo) usa `pipeline/review/`, `config/` y el entorno, y es la única con análisis
-   completo y claude-cli/codex-cli. Las demás se registran, viven en `pipeline/cuentas/<id>/`
-   (configuración inicial en `config/cuenta/`) y ponen sus claves y su correo, cifrados, en
-   Ajustes › Claves y correo. Nunca les llegan las claves ni la sesión de la principal.
+   `/tareas`. **Cuentas** (`tools/accounts.py`): hay que entrar; cada cuenta ve solo lo suyo.
+   **Todo se configura en la bandeja, nada en el entorno**: cada cuenta, también la principal, pone
+   sus claves (DataForSEO, Anthropic/OpenAI) y sus buzones, cifrados, en Ajustes › Conexiones
+   (Correo, Inteligencia artificial, DataForSEO); el bot, desde la terminal o el cron, usa los de la
+   principal (o los de `--cuenta EMAIL`). Lo que hubiera en un `.env` antiguo se importa una sola
+   vez (`Accounts.import_env`). La principal (Pablo) usa `pipeline/review/` y `config/`, es la única
+   con análisis completo y siempre puede usar claude-cli/codex-cli; las demás, solo si ella lo marca
+   en «Cuentas» (usan su sesión sin ver su token). Ahí decide también el registro y las tareas a la
+   vez. Las demás se registran, viven en `pipeline/cuentas/<id>/` (configuración inicial en
+   `config/cuenta/`) y nunca ven las claves de la principal. Ajustes va por bloques: Prospección,
+   Mensajes y envío, Conexiones y Tu cuenta.
 
 Lo que vendo no es solo web: también software a medida (ángulos S en `playbooks/sales-angles.md`).
 
@@ -107,8 +113,8 @@ ve anticuada. También compara lo que dice la web con lo que dice su ficha de Go
 7. **Hallazgos de seguridad no son un gancho comercial.** Van a la sección 8 del análisis y se
    gestionan con `/disclose` (ver `playbooks/security-disclosure.md`), en un mensaje aparte y
    sin oferta de servicios.
-8. **Datos.** `prospects/`, `pipeline/index.csv` y `.env` no se commitean ni se pegan en
-   ningún sitio. Guarda solo datos de empresa y emails corporativos.
+8. **Datos.** `prospects/`, `pipeline/` (con `pipeline/cuentas/`, sus claves cifradas y
+   `.clave-datos`) y `.env` (si queda uno antiguo) no se commitean ni se pegan en ningún sitio. Guarda solo datos de empresa y emails corporativos.
 9. **Si no estás seguro de que algo sea legal o ético, dilo antes de hacerlo.**
 
 10. **Valoración de web nueva con evidencia.** Cada puntuación de `assessment.json` de 2 o 3
@@ -166,8 +172,8 @@ automático: `lead_score.py` puntúa, `reviewer.py` filtra con IA, `autopilot.py
 análisis, `crm.py` lleva hilos y seguimientos, `mailer.py` envía y lee el correo,
 `contacts.py` saca los emails publicados, `sequence.py` lee las secuencias y monta el email
 en HTML como carta, `replies.py` sugiere respuestas, `seo_data.py` pide los datos de la fase 2
-cuando el análisis va con Codex). Envío y correo se configuran en `.env` (ver `.env.example`) y
-`config/outreach.yaml`.
+cuando el análisis va con Codex). Los buzones y las claves se configuran en la bandeja
+(Ajustes › Conexiones); el resto del envío, en `config/outreach.yaml`.
 Capturas (necesita Chrome y `uv sync --extra render`):
 `uv run --extra render python tools/screenshot.py <slug>`. Esperan a que carguen estilos, fuentes y
 carruseles, ocultan el aviso de cookies sin aceptarlo y marcan `stylesheets_failed` si la página salió

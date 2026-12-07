@@ -5,7 +5,8 @@ agentes llaman a `send`. Correo en texto plano (más una alternativa HTML con el
 la firma elegida tiene versión HTML), sin píxeles ni enlaces de seguimiento, con cabecera
 List-Unsubscribe (mailto) para darse de baja.
 
-Variables de entorno (.env):
+Cada cuenta pone su correo en la bandeja (Ajustes › Correo, cifrado). La bandeja y los procesos que
+lanza se lo pasan a este módulo con los nombres de siempre (`MailConfig.from_env(variables)`):
     PROSPECTING_SMTP_HOST, PROSPECTING_SMTP_PORT (465), PROSPECTING_SMTP_SECURITY (ssl|starttls)
     PROSPECTING_SMTP_USER, PROSPECTING_SMTP_PASSWORD
     PROSPECTING_MAIL_FROM          "Pablo Diez <hola@tudominio.com>"
@@ -188,28 +189,71 @@ def send(cfg: MailConfig, msg: EmailMessage) -> str:
             server.starttls(context=context)
         with server:
             if cfg.smtp_password:
-                server.login(cfg.smtp_user, cfg.smtp_password)
+                smtp_login(server, cfg.smtp_user, cfg.smtp_password)
             refused = server.send_message(msg)
     except (smtplib.SMTPException, OSError) as exc:
         raise MailError(f"El servidor SMTP no aceptó el mensaje: {exc}") from exc
+    except UnicodeError as exc:
+        # Lo que smtplib no sabe escribir (antes salía tal cual: «'ascii' codec can't encode...»).
+        raise MailError("El servidor SMTP no admite ese texto: revisa que el remitente, el usuario y la dirección "
+                        f"de destino no lleven caracteres raros ({getattr(exc, 'reason', exc)}).") from exc
     if refused:
         raise MailError(f"El servidor rechazó el destinatario: {', '.join(refused)}")
     if cfg.sent_folder and cfg.can_receive:
         try:
             save_copy(cfg, msg)
-        except (MailError, imaplib.IMAP4.error, OSError, UnicodeEncodeError):
+        except (MailError, imaplib.IMAP4.error, OSError, UnicodeError):
             pass  # El envío ya está hecho; la copia en Enviados es opcional.
     return msg["Message-ID"]
 
 
+def _utf8_plain(user: str, password: str) -> bytes:
+    """Respuesta de AUTH PLAIN (RFC 4616): usuario y contraseña en UTF-8."""
+    return b"\0" + user.encode("utf-8") + b"\0" + password.encode("utf-8")
+
+
+def smtp_login(server: smtplib.SMTP, user: str, password: str) -> None:
+    """`server.login`, pero con tildes o eñes en el usuario o la contraseña: smtplib los codifica en ASCII y
+    fallaba con «'ascii' codec can't encode character...». En ese caso entra con AUTH PLAIN (o LOGIN) en UTF-8,
+    que es lo que esperan los servidores."""
+    if user.isascii() and password.isascii():
+        server.login(user, password)
+        return
+    server.ehlo_or_helo_if_needed()
+    if not server.has_extn("auth"):
+        raise smtplib.SMTPNotSupportedError("El servidor no admite AUTH.")
+    mechanisms = server.esmtp_features["auth"].upper().split()
+
+    def b64(data: bytes) -> str:
+        return base64.b64encode(data).decode("ascii")
+
+    if "PLAIN" in mechanisms:
+        code, resp = server.docmd("AUTH", "PLAIN " + b64(_utf8_plain(user, password)))
+    elif "LOGIN" in mechanisms:
+        code, resp = server.docmd("AUTH", "LOGIN " + b64(user.encode("utf-8")))
+        if code == 334:
+            code, resp = server.docmd(b64(password.encode("utf-8")))
+    else:
+        raise smtplib.SMTPNotSupportedError("El servidor solo admite contraseñas sin tildes ni eñes "
+                                            f"(AUTH {' '.join(mechanisms)}).")
+    if code not in (235, 503):  # 503: ya había entrado
+        raise smtplib.SMTPAuthenticationError(code, resp)
+
+
 def _imap(cfg: MailConfig) -> imaplib.IMAP4_SSL:
     if not cfg.can_receive:
-        raise MailError("Faltan PROSPECTING_IMAP_HOST y las credenciales IMAP en .env.")
+        raise MailError("Falta el servidor IMAP o su contraseña (Ajustes › Correo).")
     try:
         conn = imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port, ssl_context=ssl.create_default_context(), timeout=30)
-        conn.login(cfg.imap_user, cfg.imap_password)
+        if cfg.imap_user.isascii() and cfg.imap_password.isascii():
+            conn.login(cfg.imap_user, cfg.imap_password)
+        else:
+            # LOGIN de imaplib solo admite ASCII: con tildes o eñes, AUTHENTICATE PLAIN en UTF-8.
+            conn.authenticate("PLAIN", lambda _challenge: _utf8_plain(cfg.imap_user, cfg.imap_password))
     except (imaplib.IMAP4.error, OSError) as exc:
         raise MailError(f"No se pudo entrar en el buzón IMAP: {exc}") from exc
+    except UnicodeError as exc:
+        raise MailError(f"El servidor IMAP no admite ese texto ({getattr(exc, 'reason', exc)}).") from exc
     return conn
 
 

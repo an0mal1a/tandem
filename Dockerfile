@@ -7,8 +7,8 @@ ARG CODEX_VERSION=0.172.0
 RUN --mount=type=cache,target=/root/.npm npm install -g @openai/codex@${CODEX_VERSION}
 
 # Claude Code para claude-cli («Redactar y sugerir respuestas» por defecto es claude-cli/sonnet). Usa tu
-# suscripción: monta /root/.claude y entra una vez con `claude`, o pon CLAUDE_CODE_OAUTH_TOKEN
-# (`claude setup-token`). Versión fija y etapa aparte: a la imagen solo pasa el binario nativo, que va
+# suscripción: monta /root/.claude y entra una vez con `claude`, o pega el token de `claude setup-token`
+# en la bandeja (Ajustes › Inteligencia artificial, cuenta principal). Versión fija y etapa aparte: a la imagen solo pasa el binario nativo, que va
 # solo (npm lo deja duplicado). El postinstall que lo pone en bin/claude.exe no siempre se ejecuta con
 # npm install: se lanza a mano y se comprueba que arranca.
 FROM node:22-bookworm-slim AS claude

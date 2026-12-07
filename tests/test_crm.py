@@ -18,7 +18,7 @@ from discovery import Business, load_settings
 from llm import Answer
 from review_queue import ReviewQueue
 from review_web import create_app
-from web_helpers import signed_in
+from web_helpers import account_for, signed_in
 from site_review import Review
 
 OUTREACH = {
@@ -419,16 +419,16 @@ def test_without_cli_nothing_is_queued_for_analysis(setup, monkeypatch):
                             "max_auto_analyses_per_day": 4}
     assert [r["decision"] for r in reviewer.run(queue, manager, settings, FakeLLM("analizar"))] == ["analizar"]
     assert manager.next_job() is None
+    # En la bandeja manda la cuenta, no el entorno del servidor: la principal siempre puede analizar.
     spawned = []
     app = create_app(queue, settings, transport=Outbox(), outreach=OUTREACH, spawner=spawned.append)
     client = signed_in(app)
-    assert "TANDEM_ALLOW_CLI=0" in client.get(f"/lead/{lead}").data.decode()
-    assert "CLI desactivado aquí" in client.get("/lotes").data.decode()
+    assert "solo está en la cuenta principal" not in client.get(f"/lead/{lead}").data.decode()
+    assert "Sin claude-cli ni codex-cli" not in client.get("/lotes").data.decode()
     with client.session_transaction() as session:
         token = session["token"]
-    page = client.post(f"/lead/{lead}/analizar", data={"token": token}, follow_redirects=True).data.decode()
-    assert "necesita claude-cli o codex-cli" in page
-    assert manager.next_job() is None and spawned == []
+    client.post(f"/lead/{lead}/analizar", data={"token": token})
+    assert manager.next_job()["lead_id"] == lead and spawned and spawned[0][0] == "worker"
 
 
 def test_reviewer_discard_does_not_enqueue(setup):
@@ -464,10 +464,11 @@ def test_web_send_flow_requires_token_and_records(setup, monkeypatch):
 def test_web_list_panel_phases_and_safe_redirects(setup, monkeypatch):
     queue, manager, lead = setup
     settings = load_settings()
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-prueba")
     settings.setdefault("autopilot", {})["model"] = "anthropic/claude-haiku-5-5"  # el análisis solo va con las CLI
     app = create_app(queue, settings, transport=Outbox(), outreach=OUTREACH, spawner=lambda args: None)
-    client = signed_in(app)
+    owner = account_for(app)
+    app.extensions["tandem_accounts"].set_secrets(owner.id, {"anthropic_key": "sk-prueba"})
+    client = signed_in(app, owner)
     page = client.get(f"/prospectos?todo=1&sel={lead}").data.decode()
     assert 'class="panel"' in page and "Can Xumeu" in page and "Abrir ficha" in page
     assert 'aria-current="true"' in page                       # la fila elegida está marcada

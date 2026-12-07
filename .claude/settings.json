@@ -6,9 +6,7 @@
             "Bash(uv run pytest*)",
             "Bash(ls:*)",
             "Bash(git status:*)",
-            "Bash(git diff:*)",
-            "Bash(uv run --env-file .env python tools/prospecting_bot.py *)",
-            "Bash(uv run --env-file .env --extra render python tools/prospecting_bot.py *)"
+            "Bash(git diff:*)"
         ],
         "deny": [
             "Read(./.env)",

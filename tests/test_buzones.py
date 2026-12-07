@@ -17,7 +17,7 @@ from discovery import Business, load_settings
 from site_review import Review
 from test_accounts import app_and_queue, user  # noqa: F401  (app_and_queue es un fixture)
 from test_crm import OUTREACH, Outbox, first_message, setup  # noqa: F401  (setup es un fixture)
-from web_helpers import signed_in, token_of
+from web_helpers import account_for, signed_in, token_of
 
 UNO, DOS = "hola@impablo.dev", "pablo@ibizaweb.es"
 CFG = {**OUTREACH, "limits": {"daily_first_touch": 20, "daily_total": 50}}
@@ -185,7 +185,7 @@ def clear_mail_env(monkeypatch):
         monkeypatch.delenv(name)
 
 
-def test_owner_mailboxes_come_from_the_environment(setup, monkeypatch, tmp_path):
+def test_owner_mailboxes_come_from_settings_not_the_environment(setup, monkeypatch, tmp_path):
     queue, manager, lead = setup
     folder = tmp_path / "config"
     folder.mkdir()
@@ -195,15 +195,19 @@ def test_owner_mailboxes_come_from_the_environment(setup, monkeypatch, tmp_path)
     manager.sync_draft(lead, "can-xumeu")
     thread, msg = first_message(manager, lead)
     clear_mail_env(monkeypatch)
-    for name, value in {"PROSPECTING_SMTP_HOST": "smtp.impablo.dev", "PROSPECTING_MAIL_FROM": f"Pablo <{UNO}>",
-                        "PROSPECTING_SMTP_HOST_2": "smtp.ibizaweb.es", "PROSPECTING_MAIL_FROM_2": f"Pablo <{DOS}>",
-                        "PROSPECTING_SMTP_PASSWORD_2": "pw2"}.items():
-        monkeypatch.setenv(name, value)
+    # Lo que haya en el entorno no cuenta: el correo de la cuenta principal es el de Ajustes › Correo.
+    monkeypatch.setenv("PROSPECTING_SMTP_HOST", "smtp.del-entorno.es")
+    monkeypatch.setenv("PROSPECTING_MAIL_FROM", "Otro <otro@del-entorno.es>")
     sent = []
     monkeypatch.setattr(mailer, "send", lambda cfg, message: sent.append((cfg, message)) or message["Message-ID"])
     app = review_web.create_app(queue, load_settings(), outreach=CFG, store=store, spawner=lambda args: None)
-    client = signed_in(app)
+    owner = account_for(app)
+    app.extensions["tandem_accounts"].set_secrets(owner.id, {
+        "smtp_host": "smtp.impablo.dev", "mail_from": f"Pablo <{UNO}>", "smtp_password": "pw1",
+        "smtp_host_2": "smtp.ibizaweb.es", "mail_from_2": f"Pablo <{DOS}>", "smtp_password_2": "pw2"})
+    client = signed_in(app, owner)
     page = client.get(f"/lead/{lead}").data.decode()
+    assert "del-entorno" not in page
     assert "2 buzones" in page and "Automático: ahora saldría desde hola@impablo.dev" in page
     assert f'<option value="{DOS}"' in page
     reply = client.post(f"/mensaje/{msg['id']}/enviar", data={"token": token_of(client), "desde": DOS})
@@ -213,12 +217,12 @@ def test_owner_mailboxes_come_from_the_environment(setup, monkeypatch, tmp_path)
     hilo = client.get(f"/hilo/{thread['id']}").data.decode()
     assert "el buzón de esta conversación" in hilo
     # Ajustes enseña los dos buzones y cómo añadir otro; pausar el 1 lo apunta en outreach.yaml.
-    keys = client.get("/ajustes/claves").data.decode()
-    assert UNO in keys and DOS in keys and "PROSPECTING_MAIL_FROM_2" in keys
+    keys = client.get("/ajustes/correo").data.decode()
+    assert UNO in keys and DOS in keys and "será el buzón 3" in keys and "pw2" not in keys
     paused = client.post("/ajustes/buzones", data={"token": token_of(client), "buzon": UNO})
     assert paused.status_code == 303
     assert store.plain("outreach")["mailboxes"]["paused"] == [UNO]
-    assert "Pausado: solo sigue las suyas" in client.get("/ajustes/claves").data.decode()
+    assert "Pausado: solo sigue las suyas" in client.get("/ajustes/correo").data.decode()
     assert client.post("/ajustes/buzones", data={"token": token_of(client), "buzon": "otro@x.es"}).status_code == 400
 
 
@@ -228,25 +232,29 @@ def test_accounts_add_a_second_mailbox_in_settings(app_and_queue):
     client = signed_in(app, ana)
     base = {"token": token_of(client), "mail_from": "Ana <ana@estudio.es>", "smtp_host": "smtp.estudio.es",
             "smtp_security": "ssl", "smtp_password": "clave-uno"}
-    page = client.get("/ajustes/claves").data.decode()
-    assert "Añadir otro buzón (será el buzón 2)" in page
+    page = client.get("/ajustes/correo").data.decode()
+    assert "Tu buzón" in page and "será el buzón" not in page  # sin ninguno, el primero se rellena abierto
+    assert "Sin buzón: no se puede enviar" in page  # y el menú lo marca
+    assert client.post("/ajustes/correo", data=base).status_code == 303
+    page = client.get("/ajustes/correo").data.decode()
+    assert "Añadir otro buzón (será el buzón 2)" in page and "Sin buzón" not in page
     form = {**base, "mail_from_2": "Ana <ana@frio-estudio.es>", "smtp_host_2": "smtp.frio-estudio.es",
             "smtp_security_2": "starttls", "smtp_password_2": "clave-dos"}
-    assert client.post("/ajustes/claves", data=form).status_code == 303
+    assert client.post("/ajustes/correo", data=form).status_code == 303
     accounts = app.extensions["tandem_accounts"]
     stored = accounts.secrets(ana.id)
     assert stored["smtp_host_2"] == "smtp.frio-estudio.es" and stored["smtp_password_2"] == "clave-dos"
     assert accounts.env(ana)["PROSPECTING_SMTP_HOST_2"] == "smtp.frio-estudio.es"
-    page = client.get("/ajustes/claves").data.decode()
+    page = client.get("/ajustes/correo").data.decode()
     assert "Buzón 2" in page and "Quitar este buzón" in page and "será el buzón 3" in page
     assert "clave-dos" not in page and "ana@frio-estudio.es" in page and "2 buzones" in page
     # La misma dirección en dos buzones no vale.
-    same = client.post("/ajustes/claves", data={**form, "mail_from_2": "Ana <ANA@estudio.es>"})
+    same = client.post("/ajustes/correo", data={**form, "mail_from_2": "Ana <ANA@estudio.es>"})
     assert same.status_code == 400 and "ya es la del buzón 1" in same.data.decode()
     # Pausar escribe en su propio outreach.yaml, no en el de la cuenta principal.
     client.post("/ajustes/buzones", data={"token": token_of(client), "buzon": "ana@estudio.es"})
     own = yaml.safe_load(accounts.workspace(ana).outreach.read_text(encoding="utf-8"))
     assert own["mailboxes"]["paused"] == ["ana@estudio.es"]
     # «Quitar este buzón» borra todo lo suyo.
-    client.post("/ajustes/claves", data={**form, "quitar_buzon_2": "1"})
+    client.post("/ajustes/correo", data={**form, "quitar_buzon_2": "1"})
     assert not any(name.endswith("_2") for name in accounts.secrets(ana.id))

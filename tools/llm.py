@@ -5,8 +5,8 @@ Proveedores:
                  Para mirar capturas solo puede leer esos archivos.
     codex-cli    Codex en modo no interactivo (`codex exec`). Usa tu sesión de Codex: sin clave de
                  API. Sandbox de solo lectura, sin hooks y con las capturas adjuntas.
-    anthropic    API de Anthropic (ANTHROPIC_API_KEY).
-    openai       API de OpenAI (OPENAI_API_KEY).
+    anthropic    API de Anthropic (la clave de la cuenta, en Ajustes › Inteligencia artificial).
+    openai       API de OpenAI (ídem).
 
 Se configura por papel, solo desde la plataforma (Ajustes, que escribe en config/): REVIEWER
 (revisor IA, reviewer.model), ANALYSIS (análisis completo, autopilot.model), WRITER («Redactar con
@@ -15,13 +15,14 @@ IA» y «Sugerir respuesta», writer.model) y VISION (valoración visual, vision
 por defecto de ROLE_DEFAULTS (salvo VISION: vacío = sin valoración visual). El razonamiento de
 codex-cli es el de DEFAULT_EFFORT (el del análisis, autopilot.effort).
 
-TANDEM_ALLOW_CLI=0 desactiva claude-cli y codex-cli en esa instalación (p. ej. un servidor donde
-no debe correr tu sesión de Claude Code o Codex): solo quedan las APIs y no hay análisis
-completo. Sin la variable, están permitidos. Las cuentas que no son la principal siempre van así:
-sin proveedor configurado, usan la API cuya clave hayan puesto (Anthropic antes que OpenAI).
+claude-cli y codex-cli son de la cuenta principal (su sesión) y de las cuentas a las que ella se los
+permite en Cuentas. La bandeja lo dice con TANDEM_ALLOW_CLI (1 o 0) en las variables de cada cuenta
+(accounts.env), y con ellas lanza sus procesos. Una cuenta sin ese permiso, sin proveedor configurado,
+usa la API cuya clave haya puesto (Anthropic antes que OpenAI).
 
 `env` sustituye a las variables de entorno del proceso: la bandeja lo usa para llamar a la IA con
-las claves de la cuenta que ha entrado.
+las claves de la cuenta que ha entrado. En un proceso lanzado por la bandeja, su entorno ya es el de
+su cuenta.
 """
 from __future__ import annotations
 
@@ -29,11 +30,12 @@ import base64
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
@@ -59,23 +61,39 @@ ROLE_DEFAULTS = {"REVIEWER": "codex-cli/gpt-6-luna", "ANALYSIS": "codex-cli/gpt-
 LEGACY_ROLE_VARS = tuple(f"PROSPECTING_{role}_{part}" for role in ("REVIEWER", "WRITER", "VISION", "ANALYSIS")
                          for part in ("PROVIDER", "MODEL", "EFFORT"))
 # Lo que nunca se pasa a `claude -p` ni a `codex exec`: con una clave de API facturarían por API en
-# vez de usar tu sesión, y el resto son credenciales que el modelo no necesita.
-STRIPPED_ENV = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DATAFORSEO_USERNAME", "DATAFORSEO_LOGIN",
-                "DATAFORSEO_PASSWORD", "PROSPECTING_SMTP_PASSWORD", "PROSPECTING_IMAP_PASSWORD")
+# vez de usar tu sesión, y el resto (DataForSEO, los buzones, la clave de datos) son credenciales que el
+# modelo no necesita.
+SECRET_ENV = re.compile(r"(ANTHROPIC_API_KEY|OPENAI_API_KEY|DATAFORSEO_\w+|PROSPECTING_(SMTP|IMAP|MAIL)_\w+"
+                        r"|TANDEM_(DATA_KEY|SECRET_KEY))\Z")
+# El token de la suscripción de Claude Code (Ajustes de la cuenta principal): solo lo necesita claude-cli.
+SESSION_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
 
 
 class LLMError(RuntimeError):
     pass
 
 
-CLI_OFF_MESSAGE = ("claude-cli y codex-cli están desactivados en esta instalación (TANDEM_ALLOW_CLI=0): "
+CLI_OFF_MESSAGE = ("Tu cuenta no puede usar claude-cli ni codex-cli (los permite la cuenta principal, en Cuentas): "
                    "usa anthropic/<modelo> u openai/<modelo>.")
 
 
 def cli_allowed(env: Mapping[str, str] | None = None) -> bool:
-    """Si esta instalación (o la cuenta de `env`) puede usar claude-cli y codex-cli. Por defecto, sí."""
+    """Si la cuenta de `env` (por defecto, la del proceso) puede usar claude-cli y codex-cli. Sin la marca
+    (la terminal de la cuenta principal), sí."""
     env = os.environ if env is None else env
     return env.get("TANDEM_ALLOW_CLI", "").strip().lower() not in ("0", "false", "no", "off")
+
+
+def cli_env(provider: str, account: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Entorno de `claude -p` o `codex exec`: el del proceso sin credenciales (SECRET_ENV) y, solo para
+    claude-cli, el token de Claude Code de la cuenta (`account`, si lo trae) o el del proceso."""
+    env = {key: value for key, value in os.environ.items() if not SECRET_ENV.fullmatch(key)}
+    token = (account or {}).get(SESSION_TOKEN, "")
+    if token:
+        env[SESSION_TOKEN] = token
+    if provider != "claude-cli":
+        env.pop(SESSION_TOKEN, None)
+    return env
 
 
 def allowed_providers(providers: tuple = PROVIDERS, env: Mapping[str, str] | None = None) -> tuple:
@@ -129,9 +147,9 @@ def infer_provider(model: str, default: str = "", env: Mapping[str, str] | None 
 
 
 def keyless_session(provider: str, env: Mapping[str, str] | None = None) -> str:
-    """Si `provider` es una API sin su clave y aquí se permite tu sesión, la sesión equivalente
-    (openai -> codex-cli, anthropic -> claude-cli). Vacío si no aplica. Solo para la cuenta principal:
-    las demás cuentas llevan TANDEM_ALLOW_CLI=0 y siempre necesitan su clave."""
+    """Si `provider` es una API sin su clave y la cuenta puede usar las CLI, la sesión equivalente
+    (openai -> codex-cli, anthropic -> claude-cli). Vacío si no aplica: una cuenta sin las CLI siempre
+    necesita su clave."""
     env = os.environ if env is None else env
     if provider not in KEYS or env.get(KEYS[provider], "").strip() or not cli_allowed(env):
         return ""
@@ -164,6 +182,8 @@ class LLM:
     key: str = ""
     timeout: int = 120
     effort: str = ""
+    # Variables de la cuenta (las que pasa la bandeja): si puede usar las CLI y su token de Claude Code.
+    account: Mapping[str, str] | None = field(default=None, repr=False)
 
     @property
     def label(self) -> str:
@@ -182,24 +202,24 @@ class LLM:
     @classmethod
     def build(cls, role: str, provider: str, model: str, cli_model: str = "",
               env: Mapping[str, str] | None = None) -> LLM:
-        installation = env is None or env is os.environ  # la cuenta principal (o la terminal)
+        account = env  # None: el proceso ya es el de su cuenta
         env = os.environ if env is None else env
         role = role.upper()
         provider = (provider or "").strip().lower()
         if not provider:
-            # Sin proveedor: tu sesión de Claude Code o, donde no se permite, la API que tenga clave.
+            # Sin proveedor: tu sesión de Claude Code o, sin las CLI, la API que tenga clave.
             provider = "claude-cli" if cli_allowed(env) else api_provider(env)
             if not provider:
-                raise LLMError(CLI_OFF_MESSAGE + " Tampoco hay ANTHROPIC_API_KEY ni OPENAI_API_KEY." if installation else
-                               "Sin modelo de IA: pon tu clave de Anthropic u OpenAI en Ajustes › Claves y correo.")
+                raise LLMError("Sin modelo de IA: pon tu clave de Anthropic u OpenAI en Ajustes › Inteligencia "
+                               "artificial.")
         if provider not in PROVIDERS:
             raise LLMError(f"Proveedor «{provider}» desconocido: usa {', '.join(allowed_providers(env=env))}.")
         if provider in CLI_PROVIDERS and not cli_allowed(env):
             raise LLMError(CLI_OFF_MESSAGE)
-        if installation and (session := keyless_session(provider, env)):
-            # La cuenta principal no necesita claves de API: sin la clave, tu sesión de la misma familia.
-            LOG.warning("%s: %s sin %s; uso %s (tu sesión, sin clave). Cámbialo en Ajustes para no ver "
-                        "este aviso.", role, provider, KEYS[provider], session)
+        if session := keyless_session(provider, env):
+            # Con las CLI no hacen falta claves de API: sin la clave, tu sesión de la misma familia.
+            LOG.warning("%s: %s sin su clave; uso %s (la sesión, sin clave). Cámbialo en Ajustes para no ver "
+                        "este aviso.", role, provider, session)
             provider = session
         fallback = (WRITER_MODELS if role == "WRITER" else {}).get(provider) or DEFAULT_MODELS.get(provider, "")
         model = model or (cli_model if provider == "claude-cli" and cli_model else fallback)
@@ -210,13 +230,13 @@ class LLM:
         if provider in KEYS:
             key = env.get(KEYS[provider], "")
             if not key:
-                raise LLMError(f"El proveedor {provider} necesita su clave ({KEYS[provider]}). En la cuenta "
-                               "principal va en las variables de entorno; en las demás, en Ajustes › Claves y correo.")
-        return cls(provider, model, key, effort=effort if provider == "codex-cli" else "")
+                raise LLMError(f"El proveedor {provider} necesita su clave: ponla en Ajustes › Inteligencia "
+                               "artificial.")
+        return cls(provider, model, key, effort=effort if provider == "codex-cli" else "", account=account)
 
     def json(self, prompt: str, schema: dict, images: list[Path] | tuple = (), system: str = "") -> Answer:
         images = [Path(p) for p in images if Path(p).is_file()]
-        if self.provider in CLI_PROVIDERS and not cli_allowed():
+        if self.provider in CLI_PROVIDERS and not cli_allowed(self.account):
             raise LLMError(CLI_OFF_MESSAGE)
         if self.provider == "claude-cli":
             return self._cli(prompt, schema, images, system)
@@ -243,7 +263,7 @@ class LLM:
                 f"- {p.resolve()}" for p in images)
         else:
             cmd += ["--tools", ""]
-        env = {k: v for k, v in os.environ.items() if k not in STRIPPED_ENV}
+        env = cli_env("claude-cli", self.account)
         cwd = images[0].parent if images else Path.home()
         try:
             done = subprocess.run(cmd, input=prompt, capture_output=True, text=True, env=env, cwd=cwd,
@@ -265,7 +285,7 @@ class LLM:
         binary = shutil.which("codex")
         if not binary:
             raise LLMError("No se encuentra el ejecutable codex. Instala Codex o elige otro proveedor.")
-        env = {k: v for k, v in os.environ.items() if k not in STRIPPED_ENV}
+        env = cli_env("codex-cli", self.account)
         text = (system + "\n\n" if system else "") + prompt
         if images:
             text += "\n\nImágenes adjuntas, en este orden: " + ", ".join(p.stem for p in images) + "."

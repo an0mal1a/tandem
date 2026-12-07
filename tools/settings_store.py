@@ -1,4 +1,5 @@
-"""Ajustes que se cambian desde la bandeja (Ajustes): lotes, zonas, sectores, envío, mensajes y firma.
+"""Ajustes que se cambian desde la bandeja (Ajustes): búsqueda y zonas, sectores, revisor y análisis,
+modelos de IA, envío, mensajes y firma.
 
 Escribe directamente en config/ibiza.yaml y config/outreach.yaml, así que el bot, el cron y la
 bandeja leen siempre lo mismo. Usa ruamel.yaml en modo ida y vuelta para conservar los
@@ -48,7 +49,7 @@ class SettingsError(ValueError):
 
 
 class CLIDisabled(SettingsError):
-    """Modelo claude-cli/codex-cli en una instalación con TANDEM_ALLOW_CLI=0."""
+    """Modelo claude-cli/codex-cli en una cuenta que no puede usarlos."""
 
 
 @dataclass(frozen=True)
@@ -67,7 +68,7 @@ class Field:
     default: object = None
     unit: str = ""
     owner_only: bool = False      # solo en la cuenta principal (análisis completo)
-    account_help: str = ""        # ayuda en las demás cuentas (si cambia)
+    account_help: str = ""        # ayuda en las cuentas sin claude-cli ni codex-cli (si cambia)
 
 
 def _f(*args, **kwargs) -> Field:
@@ -77,25 +78,42 @@ def _f(*args, **kwargs) -> Field:
 EFFORT_CHOICES = (("", "El de Codex"),) + tuple((e, e) for e in EFFORTS)
 
 SECTIONS = {
-    "lotes": ("Lotes y revisor", "Lo que usan «Lanzar lote», el cron, el revisor IA y la cola de análisis."),
+    "busqueda": ("Búsqueda", "Dónde busca negocios cada lote y cuánto gasta. Lo usan «Lanzar lote» y el cron."),
     "sectores": ("Sectores", "A quién se busca y cuánto encaja cada sector. Se aplica desde el próximo lote."),
-    "envio": ("Envío", "Topes diarios y legales, calendario de la secuencia y avisos de respuesta."),
+    "revisor": ("Revisor y análisis", "Qué pasa por el revisor IA, qué se analiza a fondo y cómo se puntúa cada "
+                                      "ficha."),
     "mensajes": ("Mensajes", "Cómo prepara la IA el primer contacto: qué busca y qué ofrece cada objetivo, y cuál "
                              "se usa por defecto. Lo leen «Redactar con IA» en la ficha y el análisis completo. Las "
                              "reglas de no ofender, sin seguridad, sin cifras y una sola pregunta valen siempre."),
-    "firma": ("Firma", "Lo que la bandeja añade debajo de cada email al enviarlo."),
+    "envio": ("Envío", "Topes diarios y legales, calendario de la secuencia y avisos de respuesta."),
+    "firma": ("Firma y pie legal", "Lo que la bandeja añade debajo de cada email al enviarlo."),
+    "correo": ("Correo", "Los buzones desde los que envías y en los que lees las respuestas. Se guardan cifrados y "
+                         "solo los usa tu cuenta."),
+    "ia": ("Inteligencia artificial", "Qué modelo hace cada tarea y con qué clave. Las claves se guardan cifradas y "
+                                      "solo las usa tu cuenta."),
+    "dataforseo": ("DataForSEO", "La cuenta con la que «Lanzar lote» busca negocios en las fichas de Google. Se "
+                                 "guarda cifrada y solo la usa tu cuenta."),
     "perfil": ("Perfil", "Quién eres y qué vendes. Lo leen «Redactar con IA» y «Sugerir respuesta»: no se inventa "
                          "nada que no esté aquí."),
-    "claves": ("Claves y correo", "Tus claves de DataForSEO y de la IA, y el correo desde el que envías. Se guardan "
-                                  "cifradas y solo las usa tu cuenta."),
     "cuenta": ("Cuenta", "Tu nombre, tu email de acceso y tu contraseña."),
 }
+# El menú de Ajustes, por bloques.
+SECTION_GROUPS = (
+    ("Prospección", ("busqueda", "sectores", "revisor")),
+    ("Mensajes y envío", ("mensajes", "envio", "firma")),
+    ("Conexiones", ("correo", "ia", "dataforseo")),
+    ("Tu cuenta", ("perfil", "cuenta")),
+)
 # Secciones que no viven en los YAML: las guarda la bandeja (review_web.py).
-ACCOUNT_SECTIONS = ("perfil", "claves", "cuenta")
+ACCOUNT_SECTIONS = ("correo", "dataforseo", "perfil", "cuenta")
+# Secciones con claves de la cuenta (cifradas). «ia» tiene además los modelos, que sí van en los YAML.
+KEY_SECTIONS = ("correo", "ia", "dataforseo")
+# Nombres de antes (enlaces guardados): llevan a la sección donde está ahora lo mismo.
+MOVED_SECTIONS = {"lotes": "busqueda", "claves": "correo"}
 MAX_PROFILE = 8000
 
 GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
-    "lotes": [
+    "busqueda": [
         ("Lote por defecto", "Los usan «Lanzar lote» y el cron. En «Lotes» puedes lanzar uno a medida sin cambiarlos.", [
             _f("lot_limit", "ibiza", ("lot", "limit"), "Webs a revisar por lote", lo=1, hi=500, default=45,
                help="Las fichas que no encajan con los sectores se descartan sin descargar nada y no cuentan."),
@@ -110,12 +128,10 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
             _f("region", "ibiza", ("search", "region"), "Región o ciudad", "text", empty=True,
                help="Se añade al buscar la web de cada negocio y el revisor IA la usa para situarse. Ejemplo: Valencia."),
         ]),
-        ("Revisor IA", "Decide qué merece el análisis completo. Criterios en playbooks/reviewer.md.", [
-            _f("rev_model", "ibiza", ("reviewer", "model"), "Modelo", "model", empty=True,
-               help="«proveedor/modelo»: codex-cli/gpt-6-luna, claude-cli/haiku, anthropic/... u openai/.... "
-                    "Vacío: codex-cli/gpt-6-luna.",
-               account_help="«anthropic/modelo» u «openai/modelo», con tu clave. Vacío: el modelo barato de la "
-                            "API cuya clave hayas puesto."),
+    ],
+    "revisor": [
+        ("Revisor IA", "Decide qué merece el análisis completo. Criterios en playbooks/reviewer.md. Su modelo se "
+                       "elige en Inteligencia artificial.", [
             _f("rev_min", "ibiza", ("reviewer", "min_score"), "Puntuación mínima para revisar", lo=0, hi=100, default=85,
                help="0 = todo lo que encaja con algún sector.", unit="/100"),
             _f("rev_max", "ibiza", ("reviewer", "max_per_lot"), "Revisiones por lote", lo=1, hi=500, default=40),
@@ -126,13 +142,8 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
                default=4, help="Lo aprobado que no cabe entra al día siguiente, solo. Los que pides tú con "
                                "«Analizar a fondo» no cuentan.", owner_only=True),
         ]),
-        ("Análisis completo", "/analyze en modo no interactivo. Nunca envía nada: deja la secuencia como borrador.", [
-            _f("an_model", "ibiza", ("autopilot", "model"), "Modelo", "model", empty=True, providers=CLI_PROVIDERS,
-               help="codex-cli/gpt-6-luna, claude-cli/haiku... Vacío: codex-cli/gpt-6-luna. Los datos de "
-                    "DataForSEO de la fase 2 los trae el bot antes de empezar, con cualquiera de los dos.",
-               owner_only=True),
-            _f("an_effort", "ibiza", ("autopilot", "effort"), "Razonamiento (solo Codex)", "choice", choices=EFFORT_CHOICES,
-               default="medium", owner_only=True),
+        ("Análisis completo", "/analyze en modo no interactivo. Nunca envía nada: deja la secuencia como borrador. "
+                              "Su modelo se elige en Inteligencia artificial.", [
             _f("an_lot", "ibiza", ("autopilot", "max_analyses_per_lot"), "Análisis por lote", lo=0, hi=50, default=3,
                help="Cuántos hace cada lote o «Procesar pendientes» antes de parar. 0 = sin tope: sigue hasta "
                     "vaciar la cola (solo para si un análisis falla).", owner_only=True),
@@ -148,14 +159,28 @@ GROUPS: dict[str, list[tuple[str, str, list[Field]]]] = {
             _f("chain", "ibiza", ("scoring", "chain_min_listings"), "Fichas con el mismo nombre para ser cadena",
                lo=2, hi=50, default=3),
         ]),
-        ("Otros modelos", "", [
-            _f("vision", "ibiza", ("vision", "model"), "Valoración visual de las capturas", "model", empty=True,
-               help="Por ejemplo codex-cli/gpt-6-luna. Vacío = sin valoración visual durante el escaneo."),
+    ],
+    "ia": [
+        ("Qué modelo hace cada tarea", "Como «proveedor/modelo».", [
+            _f("rev_model", "ibiza", ("reviewer", "model"), "Revisor IA", "model", empty=True,
+               help="Decide qué merece la pena de cada lote. Por ejemplo codex-cli/gpt-6-luna o claude-cli/haiku. "
+                    "Vacío: codex-cli/gpt-6-luna.",
+               account_help="Decide qué merece la pena de cada lote. «anthropic/modelo» u «openai/modelo». Vacío: "
+                            "el modelo barato de la API cuya clave hayas puesto."),
             _f("writer", "outreach", ("writer", "model"), "Redactar y sugerir respuestas", "model", empty=True,
-               help="Lo usan «Redactar con IA» en la ficha y «Sugerir respuesta» en las conversaciones. "
-                    "Vacío: claude-cli/sonnet.",
-               account_help="Lo usan «Redactar con IA» y «Sugerir respuesta». Vacío: el modelo de redacción de la "
-                            "API cuya clave hayas puesto."),
+               help="«Redactar con IA» en la ficha y «Sugerir respuesta» en las conversaciones. Vacío: claude-cli/sonnet.",
+               account_help="«Redactar con IA» en la ficha y «Sugerir respuesta» en las conversaciones. Vacío: el "
+                            "modelo de redacción de la API cuya clave hayas puesto."),
+            _f("vision", "ibiza", ("vision", "model"), "Valoración visual de las capturas", "model", empty=True,
+               help="Mira las capturas durante el escaneo. Por ejemplo codex-cli/gpt-6-luna. Vacío: sin valoración "
+                    "visual."),
+            _f("an_model", "ibiza", ("autopilot", "model"), "Análisis completo", "model", empty=True,
+               providers=CLI_PROVIDERS,
+               help="Solo con claude-cli o codex-cli: codex-cli/gpt-6-luna, claude-cli/opus... Vacío: "
+                    "codex-cli/gpt-6-luna. Los datos de DataForSEO de la fase 2 los trae el bot antes de empezar.",
+               owner_only=True),
+            _f("an_effort", "ibiza", ("autopilot", "effort"), "Razonamiento del análisis (solo Codex)", "choice",
+               choices=EFFORT_CHOICES, default="medium", owner_only=True),
         ]),
     ],
     "envio": [
@@ -445,24 +470,21 @@ def _wrap(text: str) -> str:
 
 class Store:
     """Los archivos que se editan desde la bandeja: búsqueda (config/ibiza.yaml en la cuenta principal),
-    outreach.yaml y el perfil. Con `owner=False` (otra cuenta) no hay análisis completo ni claude-cli ni
-    codex-cli."""
+    outreach.yaml y el perfil. Con `owner=False` (otra cuenta) no hay análisis completo. `cli`: si la cuenta
+    puede elegir claude-cli y codex-cli (por defecto, la principal sí y las demás no)."""
 
     def __init__(self, ibiza: Path | None = None, outreach: Path | None = None, profile: Path | None = None,
-                 owner: bool = True):
+                 owner: bool = True, cli: bool | None = None):
         self.paths = {"ibiza": Path(ibiza or common.CONFIG / "ibiza.yaml"),
                       "outreach": Path(outreach or common.CONFIG / "outreach.yaml")}
         self.profile = Path(profile or common.CONFIG / "profile.md")
         self.owner = owner
-
-    @property
-    def cli(self) -> bool:
-        return self.owner and cli_allowed()
+        self.cli = owner if cli is None else cli
 
     def groups(self, section: str) -> list[tuple[str, str, list[Field]]]:
         out = []
         for title, help_text, group in GROUPS.get(section, []):
-            shown = [f if self.owner or not f.account_help else replace(f, help=f.account_help)
+            shown = [f if self.cli or not f.account_help else replace(f, help=f.account_help)
                      for f in group if self.owner or not f.owner_only]
             if shown:
                 out.append((title, help_text, shown))
@@ -557,9 +579,10 @@ class Store:
                     errors[f.name] = str(exc)
             except SettingsError as exc:
                 errors[f.name] = str(exc)
-        if section == "lotes":
-            if "hot" in values and "warm" in values and values["warm"] >= values["hot"]:
-                errors["warm"] = "Tiene que quedar por debajo de «caliente»."
+        if section == "revisor" and "hot" in values and "warm" in values and values["warm"] >= values["hot"]:
+            errors["warm"] = "Tiene que quedar por debajo de «caliente»."
+        zones = None
+        if section == "busqueda":
             zones, zone_errors = self._zones(form)
             errors.update(zone_errors)
         if section == "envio" and "first" in values and "total" in values and values["first"] > values["total"]:
@@ -575,7 +598,7 @@ class Store:
         for f in self.fields(section):
             if set_value(docs[f.file], f.path, values[f.name]):
                 changed[f.file].append(f.label)
-        if section == "lotes" and zones is not None and self._set_zones(docs["ibiza"], zones):
+        if zones is not None and self._set_zones(docs["ibiza"], zones):
             changed["ibiza"].append("Zonas")
         for name, labels in changed.items():
             if labels:
@@ -907,10 +930,8 @@ def _model(raw: str, field: Field, cli: bool | None = None) -> str:
         raise SettingsError(f"Proveedor «{head}» desconocido: usa {', '.join(field.providers)}.")
     provider = head.lower() if sep else "claude-cli"
     if provider in CLI_PROVIDERS and not (cli_allowed() if cli is None else cli):
-        raise CLIDisabled("Aquí no se puede usar claude-cli ni codex-cli: usa anthropic/<modelo> u openai/<modelo> "
-                          "(con tu clave en Ajustes › Claves y correo)." if cli is False and cli_allowed() else
-                          "Esta instalación no permite claude-cli ni codex-cli (TANDEM_ALLOW_CLI=0): "
-                          "usa anthropic/<modelo> u openai/<modelo>.")
+        raise CLIDisabled("Tu cuenta no puede usar claude-cli ni codex-cli (los permite la cuenta principal, en "
+                          "Cuentas): usa anthropic/<modelo> u openai/<modelo>, con tu clave de aquí abajo.")
     if provider not in field.providers:
         raise SettingsError(f"Aquí solo vale {' o '.join(field.providers)}.")
     if not MODEL_NAME.fullmatch(name if sep else value):
@@ -920,7 +941,7 @@ def _model(raw: str, field: Field, cli: bool | None = None) -> str:
 
 def parse(field: Field, form, cli: bool | None = None) -> tuple[object, list[str]]:
     """Valor validado de un campo y avisos que no impiden guardar. `cli` dice si se admiten claude-cli y
-    codex-cli (por defecto, lo que permita la instalación)."""
+    codex-cli (por defecto, lo que diga el proceso: llm.cli_allowed)."""
     raw = form.get(field.name, "")
     kind = field.kind
     if kind == "bool":

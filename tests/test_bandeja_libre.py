@@ -312,7 +312,7 @@ def form_for(store, section, **changes):
             data.add(f.name, ", ".join(str(v) for v in value))
         else:
             data.add(f.name, "" if value is None else str(value))
-    if section == "lotes":
+    if section == "busqueda":
         zones = store.zones()
         data.add("zone-count", str(len(zones)))
         for i, (name, coords) in enumerate(zones):
@@ -325,36 +325,44 @@ def form_for(store, section, **changes):
 
 def test_settings_roundtrip_keeps_comments_and_validates(store):
     before = store.paths["ibiza"].read_text(encoding="utf-8")
-    changed, errors, _ = store.apply("lotes", form_for(store, "lotes"))
-    assert (changed, errors) == ([], {})
+    for section in ("busqueda", "revisor", "ia"):
+        changed, errors, _ = store.apply(section, form_for(store, section))
+        assert (changed, errors) == ([], {}), section
     assert store.paths["ibiza"].read_text(encoding="utf-8") == before  # sin cambios no se reescribe
-    changed, errors, _ = store.apply("lotes", form_for(store, "lotes", lot_limit="20", rev_min="70",
-                                                       zone__new__name="Sant Antoni", zone__new__coords="38.98,1.30,6"))
+    changed, errors, _ = store.apply("busqueda", form_for(store, "busqueda", lot_limit="20",
+                                                          zone__new__name="Sant Antoni", zone__new__coords="38.98,1.30,6"))
     assert errors == {} and "Webs a revisar por lote" in changed and "Zonas" in changed
+    changed, errors, _ = store.apply("revisor", form_for(store, "revisor", rev_min="71"))
+    assert errors == {} and changed == ["Puntuación mínima para revisar"]
     after = store.paths["ibiza"].read_text(encoding="utf-8")
     comments = [line.strip() for line in before.splitlines() if line.strip().startswith("#")]
     assert all(c in after for c in comments)
     plain = yaml.safe_load(after)
-    assert plain["lot"]["limit"] == 20 and plain["reviewer"]["min_score"] == 70
+    assert plain["lot"]["limit"] == 20 and plain["reviewer"]["min_score"] == 71
     assert plain["zones"]["Sant Antoni"] == "38.98,1.30,6"
     assert load_settings(store.paths["ibiza"])["lot"]["limit"] == 20
-    _, errors, _ = store.apply("lotes", form_for(store, "lotes", lot_limit="0", warm="95", zone__0__coords="norte"))
-    assert {"lot_limit", "warm", "zone-0"} <= set(errors)
+    _, errors, _ = store.apply("busqueda", form_for(store, "busqueda", lot_limit="0", zone__0__coords="norte"))
+    assert {"lot_limit", "zone-0"} <= set(errors)
+    assert "warm" in store.apply("revisor", form_for(store, "revisor", warm="95"))[1]
     assert yaml.safe_load(store.paths["ibiza"].read_text(encoding="utf-8"))["lot"]["limit"] == 20  # nada a medias
 
 
 def test_settings_without_cli_reject_new_cli_models_only(store, monkeypatch):
-    monkeypatch.setenv("TANDEM_ALLOW_CLI", "0")
+    monkeypatch.setenv("TANDEM_ALLOW_CLI", "1")  # lo que cuenta es la cuenta, no el proceso
+    limited = settings_store.Store(store.paths["ibiza"], store.paths["outreach"], store.profile, cli=False)
     # El codex-cli que ya tiene el revisor no impide guardar lo demás...
-    changed, errors, _ = store.apply("lotes", form_for(store, "lotes", lot_limit="20"))
-    assert errors == {} and changed == ["Webs a revisar por lote"]
+    changed, errors, _ = limited.apply("ia", form_for(limited, "ia", writer="anthropic/claude-sonnet-5-5"))
+    assert errors == {} and changed == ["Redactar y sugerir respuestas"]
     # ...pero no se puede poner uno nuevo.
-    _, errors, _ = store.apply("lotes", form_for(store, "lotes", rev_model="claude-cli/haiku"))
-    assert "TANDEM_ALLOW_CLI" in errors["rev_model"]
-    _, errors, _ = store.apply("lotes", form_for(store, "lotes", an_model="claude-cli/opus"))
-    assert "TANDEM_ALLOW_CLI" in errors["an_model"]
-    changed, errors, _ = store.apply("lotes", form_for(store, "lotes", rev_model="anthropic/claude-haiku-5-5"))
-    assert errors == {} and changed == ["Modelo"]
+    _, errors, _ = limited.apply("ia", form_for(limited, "ia", rev_model="claude-cli/haiku"))
+    assert "Tu cuenta no puede usar claude-cli" in errors["rev_model"]
+    _, errors, _ = limited.apply("ia", form_for(limited, "ia", an_model="claude-cli/opus"))
+    assert "an_model" in errors
+    changed, errors, _ = limited.apply("ia", form_for(limited, "ia", rev_model="anthropic/claude-haiku-5-5"))
+    assert errors == {} and changed == ["Revisor IA"]
+    # Con permiso (la principal siempre lo tiene), sí.
+    changed, errors, _ = store.apply("ia", form_for(store, "ia", rev_model="claude-cli/haiku"))
+    assert errors == {} and changed == ["Revisor IA"]
 
 
 def test_settings_envio_and_firma(store):
@@ -471,10 +479,10 @@ def test_web_settings_pages_save_and_reload(setup, store):
     saved = client.post("/ajustes/mensajes", data=messages_form(store, token=token, **{"o-new-label": "Pedir un café",
                                                                                       "o-new-goal": "Un café de 15 minutos."}))
     assert saved.status_code == 303 and "pedir_un_cafe" in store.messages()["objectives"]
-    assert client.post("/ajustes/lotes", data=form_for(store, "lotes")).status_code == 403
-    bad = client.post("/ajustes/lotes", data=form_for(store, "lotes", token=token, lot_limit="abc"))
+    assert client.post("/ajustes/busqueda", data=form_for(store, "busqueda")).status_code == 403
+    bad = client.post("/ajustes/busqueda", data=form_for(store, "busqueda", token=token, lot_limit="abc"))
     assert bad.status_code == 400 and "No se ha guardado nada".encode() in bad.data
-    ok = client.post("/ajustes/lotes", data=form_for(store, "lotes", token=token, lot_limit="12"))
+    ok = client.post("/ajustes/busqueda", data=form_for(store, "busqueda", token=token, lot_limit="12"))
     assert ok.status_code == 303
     assert "hasta <span class=\"num\">12</span> webs" in client.get("/lotes").data.decode()  # recargado al momento
     preview = client.get("/ajustes/firma/vista?cual=corta")

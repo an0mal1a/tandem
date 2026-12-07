@@ -1,5 +1,5 @@
 # Contacto y envío: lo usan tools/crm.py, tools/mailer.py, tools/lint_email.py y la bandeja.
-# Las credenciales SMTP/IMAP van en .env (ver .env.example), nunca aquí.
+# Los buzones (SMTP/IMAP) se configuran en la bandeja, Ajustes › Correo (cifrados), nunca aquí.
 
 sender:
   name: Pablo Diez
@@ -62,7 +62,7 @@ limits:
   # redes limitan las cuentas que escriben a desconocidos y los mensajes acaban en «Solicitudes».
   social_cold_max_per_year: 1
 
-# Buzones (Ajustes › Claves y correo). Una conversación nueva sale del buzón activo que menos
+# Buzones (Ajustes › Correo). Una conversación nueva sale del buzón activo que menos
 # ha enviado hoy y una conversación empezada sigue siempre desde el suyo. Los de `paused` no
 # empiezan conversaciones nuevas, pero siguen enviando y leyendo las que ya tienen.
 mailboxes:
@@ -94,7 +94,7 @@ replies:
 #   claude-cli/sonnet      Claude Code con tu sesión (sin clave)
 #   codex-cli/gpt-6.2-sol  Codex con tu sesión (sin clave)
 #   anthropic/claude-sonnet-5-5 u openai/<modelo>  por API (necesitan su clave)
-# Se elige aquí o en Ajustes (las variables PROSPECTING_WRITER_* de .env ya no se usan).
+# Se elige aquí o en Ajustes › Inteligencia artificial (PROSPECTING_WRITER_* ya no se usan).
 # Vacío: claude-cli/sonnet.
 writer:
   model: claude-cli/sonnet

@@ -1,5 +1,5 @@
 # Contacto y envío de una cuenta nueva. Se cambia en Ajustes (Envío, Firma). Las credenciales
-# SMTP/IMAP van en Ajustes › Claves y correo, nunca aquí.
+# SMTP/IMAP van en Ajustes › Correo, nunca aquí.
 
 sender:
   # Al crear la cuenta se rellenan con tu nombre.
@@ -34,7 +34,7 @@ limits:
   whatsapp_cold_max_per_year: 1
   social_cold_max_per_year: 1
 
-# Buzones (Ajustes › Claves y correo). Una conversación nueva sale del buzón activo que menos
+# Buzones (Ajustes › Correo). Una conversación nueva sale del buzón activo que menos
 # ha enviado hoy y una conversación empezada sigue siempre desde el suyo. Los de `paused` no
 # empiezan conversaciones nuevas, pero siguen enviando y leyendo las que ya tienen.
 mailboxes:

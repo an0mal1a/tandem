@@ -2,7 +2,7 @@
 {% block title %}Cuenta principal{% endblock %}
 {% block card %}
 <h1>Cuenta principal</h1>
-<p class="sub">Es la tuya: usa los datos de siempre (pipeline/review/, config/ y las variables de entorno), tiene el análisis completo y administra las demás cuentas. Este enlace sirve una sola vez.</p>
+<p class="sub">Es la tuya: usa los datos de siempre (pipeline/review/ y config/), tiene el análisis completo, puede usar claude-cli y codex-cli y administra las demás cuentas. Tus claves y tu correo se ponen después en Ajustes › Conexiones. Este enlace sirve una sola vez.</p>
 {% if error %}<p class="auth-error" role="alert">{{ ui.icon('alert') }}<span>{{ error }}</span></p>{% endif %}
 <form class="auth-form" method="post" action="{{ url_for('configurar') }}">
   <input type="hidden" name="token" value="{{ token }}">

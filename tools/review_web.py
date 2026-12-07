@@ -10,17 +10,21 @@ Secciones (barra lateral):
     Conversaciones  hilos con respuesta o en marcha
     Enviados        registro de todo lo enviado
     Lotes           cola de análisis, lotes del bot (también a medida) y sincronización del correo
-    Ajustes         lotes, zonas, sectores, envío, mensajes y firma (escribe en config/*.yaml)
+    Ajustes         por bloques: prospección (búsqueda y zonas, sectores, revisor y análisis), mensajes
+                    y envío (objetivos, topes, firma), conexiones (correo, IA y DataForSEO, cifrados
+                    en la cuenta) y tu cuenta (perfil, acceso). Lo de los YAML va a config/*.yaml
 
 En la ficha se puede preparar el primer email sin análisis completo (a mano o con IA), redactar
 sus seguimientos (los huecos con fecha que se crean al enviarlo) y, si ya hay conversación,
 escribir un mensaje libre con su asunto y su firma.
 
 Cuentas (tools/accounts.py): hay que entrar con email y contraseña, y cada cuenta solo ve lo suyo
-(su base de datos, sus capturas, su configuración, sus claves y su correo). El registro es
-abierto; cada cuenta nueva pone sus claves y su SMTP en Ajustes › Claves y correo. La cuenta
-principal (la de siempre) es la única con análisis completo y con claude-cli o codex-cli.
-«Cuentas» (solo administración) activa, desactiva y da permisos.
+(su base de datos, sus capturas, su configuración, sus claves y su correo). Todas, también la
+principal, ponen sus claves y su correo en Ajustes › Conexiones: nada se lee del entorno. La cuenta
+principal (la de siempre) es la única con análisis completo y siempre puede usar claude-cli y
+codex-cli; las demás, solo si ella se lo permite. «Cuentas» (solo administración) activa, desactiva
+y da permisos; la cuenta principal decide además quién usa las CLI, si el registro está abierto y
+cuántas tareas van a la vez.
 
 Sin JavaScript y con CSP estricta. Los emails se envían únicamente al pulsar «Enviar» en un
 borrador o en una conversación.
@@ -64,7 +68,7 @@ import sequence
 import settings_store
 import social
 from accounts import AccountError, Accounts
-from autopilot import ANALYSIS_OFF_MESSAGE, analysis_progress
+from autopilot import analysis_progress
 from crm import (ATTACH_EXTENSIONS, ATTACH_MAX_BYTES, ATTACH_MAX_FILES, CRM, CRMError, MANUAL, OUTCOMES, STAGES,
                  channel_of, mail_key, manual_label, pause_message, size_label, sync_mail, sync_status)
 from discovery import CategoryCache, is_directory, load_settings, website_url
@@ -108,17 +112,16 @@ def sync_minutes(outreach: dict) -> int:
         return max(0, int(SYNC_MINUTES if raw is None or raw == "" else raw))
     except (TypeError, ValueError):
         return SYNC_MINUTES
-# Procesos en marcha a la vez de las cuentas que no son la principal (lotes y revisor), en todo el servidor.
-MAX_ACCOUNT_TASKS = int(os.environ.get("TANDEM_MAX_TASKS") or 2)
 ACCOUNT_ANALYSIS_MESSAGE = ("El análisis completo todavía solo está en la cuenta principal. Prepara el primer mensaje "
                             "con «Redactar con IA» o a mano.")
 # Puertos de correo que se admiten en las cuentas (nada de apuntar el SMTP a otros servicios del servidor).
+# La cuenta principal puede usar cualquiera (p. ej. un servidor de correo en su red).
 SMTP_PORTS = (25, 465, 587, 2525)
 IMAP_PORTS = (993,)  # la bandeja lee el buzón siempre con SSL
 HOST = re.compile(r"(?=.{1,253}\Z)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+\Z")
 FOLDER = re.compile(r"[\w .\-/\[\]]{1,100}\Z")
-# Ajustes › Claves y correo: (grupo, ayuda, [(clave, etiqueta, tipo, ayuda)]). Las de tipo «secret» no se
-# vuelven a enseñar: vacío al guardar es «dejar la que hay».
+# Claves de Ajustes › Conexiones: (clave, etiqueta, tipo, ayuda). Las de tipo «secret» no se vuelven a
+# enseñar: vacío al guardar es «dejar la que hay». Se guardan cifradas en la cuenta (accounts.SECRETS).
 # Un buzón de correo: envío (SMTP) y respuestas (IMAP). El buzón 1 usa estos nombres; los demás, con _2, _3...
 SMTP_ROWS = (
     ("mail_from", "Remitente", "text", "Nombre y dirección: «Ana Pérez <ana@tudominio.es>»."),
@@ -129,42 +132,67 @@ SMTP_ROWS = (
     ("smtp_password", "Contraseña", "secret", ""),
 )
 IMAP_ROWS = (
-    ("imap_host", "Servidor IMAP", "text", "Por ejemplo, imap.tudominio.es. Siempre con SSL (puerto 993)."),
-    ("imap_user", "Usuario", "text", ""),
-    ("imap_password", "Contraseña", "secret", ""),
+    ("imap_host", "Servidor IMAP", "text", "Por ejemplo, imap.tudominio.es. Siempre con SSL."),
+    ("imap_port", "Puerto", "text", "Vacío: 993."),
+    ("imap_user", "Usuario", "text", "Vacío: el del envío."),
+    ("imap_password", "Contraseña", "secret", "Vacía: la del envío."),
     ("imap_folder", "Carpeta de entrada", "text", "Vacío: INBOX."),
     ("imap_sent_folder", "Carpeta de enviados", "text", "Si la pones, se guarda allí una copia de cada envío."),
 )
-KEY_GROUPS = (
-    ("DataForSEO", "Para buscar negocios con «Lanzar lote». Cada búsqueda de un sector en una zona es una petición y "
-                   "la paga tu cuenta de DataForSEO.", (
-        ("dataforseo_user", "Usuario de la API", "text", "El email con el que entras en DataForSEO."),
-        ("dataforseo_password", "Contraseña de la API", "secret",
-         "La de «API Access» en tu panel de DataForSEO (no es la de entrar)."),
-    )),
-    ("Inteligencia artificial", "Basta con una. La usan el revisor IA, «Redactar con IA» y «Sugerir respuesta», y lo "
-                                "que gastan lo paga tu cuenta.", (
-        ("anthropic_key", "Clave de Anthropic", "secret", "Empieza por sk-ant-."),
-        ("openai_key", "Clave de OpenAI", "secret", "Empieza por sk-."),
-    )),
-    ("Envío (SMTP)", "El buzón desde el que salen tus emails. Mejor uno de tu dominio: en frío, Gmail y Hotmail "
-                     "entregan mal.", SMTP_ROWS),
-    ("Respuestas (IMAP)", "Para leer las respuestas, bajas y rebotes. Usuario y contraseña vacíos: los del SMTP.",
-     IMAP_ROWS),
-    ("Modo prueba", "", (
-        ("test_to", "Mandar todo a", "text", "Con una dirección aquí, todo lo que envíes, desde cualquier buzón, llega "
-                                             "a ella con una nota de a quién iba. Vacío para enviar de verdad."),
-    )),
+MAILBOX_HELP = ("Su propio servidor, usuario y contraseña: nunca se mezclan con los de otro buzón. Para un alias del "
+                "mismo buzón, repite servidor, usuario y contraseña con otro remitente. Mejor un dominio tuyo: en frío, "
+                "Gmail y Hotmail entregan mal.")
+TEST_ROWS = (
+    ("test_to", "Mandar todo a", "text", "Con una dirección aquí, todo lo que envíes, desde cualquier buzón, llega "
+                                         "a ella con una nota de a quién iba. Vacío para enviar de verdad."),
+)
+AI_ROWS = (
+    ("anthropic_key", "Clave de Anthropic", "secret", "Empieza por sk-ant-. Para los modelos anthropic/…"),
+    ("openai_key", "Clave de OpenAI", "secret", "Empieza por sk-. Para los modelos openai/…"),
+)
+CLAUDE_ROWS = (
+    ("claude_token", "Token de Claude Code", "secret",
+     "Para claude-cli en el servidor: el que da «claude setup-token». Vacío: la sesión con la que entraste con "
+     "«claude» en el servidor. Lo usan también las cuentas a las que permitas claude-cli, sin verlo."),
+)
+DATAFORSEO_ROWS = (
+    ("dataforseo_user", "Usuario de la API", "text", "El email con el que entras en DataForSEO."),
+    ("dataforseo_password", "Contraseña de la API", "secret",
+     "La de «API Access» en tu panel de DataForSEO (no es la de entrar)."),
 )
 
 
-def mailbox_group(number: int) -> tuple[str, str, tuple]:
-    """Los campos del buzón `number` (2 en adelante), con su sufijo: smtp_host_2..."""
+def mailbox_fields(number: int) -> tuple:
+    """Los campos del buzón `number`, con su sufijo (smtp_host, smtp_host_2...)."""
     tail = mailer.suffix(number)
-    rows = tuple((f"{name}{tail}", label, kind, help_row) for name, label, kind, help_row in SMTP_ROWS + IMAP_ROWS)
-    return (f"Buzón {number}", "Otro buzón, con su propio servidor, usuario y contraseña. Para un alias del mismo "
-                               "buzón, repite servidor, usuario y contraseña con otro remitente. Sin IMAP no se leen "
-                               "sus respuestas ni sus bajas.", rows)
+    return tuple((f"{name}{tail}", label, kind, help_row) for name, label, kind, help_row in SMTP_ROWS + IMAP_ROWS)
+
+
+KEY_ROWS = {row[0]: row for row in AI_ROWS + CLAUDE_ROWS + DATAFORSEO_ROWS + TEST_ROWS
+            + tuple(r for n in range(1, mailer.MAX_MAILBOXES + 1) for r in mailbox_fields(n))}
+# Solo los ve y los pone la cuenta principal: el token de su Claude Code y un puerto IMAP que no sea el 993.
+OWNER_ROWS = frozenset({"claude_token"} | {f"imap_port{mailer.suffix(n)}" for n in range(1, mailer.MAX_MAILBOXES + 1)})
+SMTP_NAMES = {name for name, *_ in SMTP_ROWS}
+MAIL_KEYS = frozenset(row[0] for n in range(1, mailer.MAX_MAILBOXES + 1) for row in mailbox_fields(n)) | {"test_to"}
+
+
+def key_label(name: str) -> str:
+    """Cómo se nombra una clave en «Guardado: ...»: los campos de un buzón dicen de qué parte y de qué buzón."""
+    base, _, number = name.rpartition("_")
+    if not (number.isdigit() and base in accounts_module.MAILBOX_SECRETS):
+        base, number = name, "1"
+    label = KEY_ROWS[name][1] if name in KEY_ROWS else name
+    if base not in accounts_module.MAILBOX_SECRETS:
+        return label
+    return f"{label} ({'envío' if base in SMTP_NAMES else 'respuestas'}, buzón {number})"
+
+
+def page_keys(section: str, owner: bool) -> list[str]:
+    """Las claves que se cambian en una página de Ajustes."""
+    rows = {"ia": AI_ROWS + CLAUDE_ROWS, "dataforseo": DATAFORSEO_ROWS,
+            "correo": tuple(r for n in range(1, mailer.MAX_MAILBOXES + 1) for r in mailbox_fields(n)) + TEST_ROWS
+            }.get(section, ())
+    return [row[0] for row in rows if owner or row[0] not in OWNER_ROWS]
 SECURITY_CHOICES = (("ssl", "SSL"), ("starttls", "STARTTLS"))
 # Indicaciones libres para «Redactar con IA» (caracteres).
 MAX_INSTRUCTIONS = 500
@@ -278,10 +306,10 @@ def angle_text(angle: str | None) -> str:
 
 def role_model(role: str, default: str, effort: str = "", env=None) -> dict:
     """Proveedor y modelo de un papel tal y como los resolverá la herramienta (sin claves): lo de Ajustes
-    o, vacío, el valor por defecto del papel. `env` son las variables de la cuenta (por defecto, las del
-    proceso); de ahí solo cuentan las claves de API y TANDEM_ALLOW_CLI."""
+    o, vacío, el valor por defecto del papel. `env` son las variables de la cuenta (accounts.env); de ahí
+    solo cuentan las claves de API y TANDEM_ALLOW_CLI (si la cuenta puede usar claude-cli y codex-cli)."""
     from llm import DEFAULT_EFFORT, DEFAULT_MODELS, PROVIDERS, WRITER_MODELS, keyless_session, parse_spec, role_spec
-    env = os.environ if env is None else env
+    env = {} if env is None else env
     spec, origin = role_spec(role, default, env)
     provider, model = parse_spec(spec)
     if not provider and role in ("REVIEWER", "WRITER") and not cli_allowed(env):
@@ -289,9 +317,9 @@ def role_model(role: str, default: str, effort: str = "", env=None) -> dict:
         provider = api_provider(env)
         model = (WRITER_MODELS if role == "WRITER" else {}).get(provider) or DEFAULT_MODELS.get(provider, "")
         origin = "tu clave de API" if provider else ""
-    if env is os.environ and (session := keyless_session(provider, env)):
-        # Igual que LLM.build: la cuenta principal usa su sesión cuando falta la clave de la API.
-        provider, origin = session, f"{origin}, sin clave de {provider}: tu sesión"
+    if session := keyless_session(provider, env):
+        # Igual que LLM.build: con las CLI, sin la clave de la API se usa la sesión.
+        provider, origin = session, f"{origin}, sin clave de {provider}: la sesión"
     chosen = effort.strip().lower() or DEFAULT_EFFORT.get(role, "")
     effort_origin = "autopilot.effort" if effort.strip() else ("Valor por defecto de Tándem" if chosen
                                                                 else "Valor por defecto de Codex")
@@ -345,60 +373,58 @@ class Mailboxes:
         return mailer.send(cfg, message), cfg.from_email
 
 
-def mail_setup(env=None, check_hosts: bool = False) -> tuple[Mailboxes | None, list, str]:
-    """(transporte, buzones, lo que está mal) del correo de una cuenta: el entorno del proceso en la principal
-    (env=None) o las claves de la cuenta. Un buzón mal escrito no deja sin correo a los demás."""
+def mail_setup(env, check_hosts: bool = False) -> tuple[Mailboxes | None, list, str]:
+    """(transporte, buzones, lo que está mal) del correo de una cuenta, con sus claves (accounts.env). Un
+    buzón mal escrito no deja sin correo a los demás."""
     configs, errors = mailer.mailboxes(env)
     return (Mailboxes(configs, check_hosts) if configs else None), configs, " ".join(errors)
 
 
-def env_mailbox_slots() -> set[int]:
-    """Los huecos de buzón (1 a mailer.MAX_MAILBOXES) que ocupa el entorno en la cuenta principal."""
-    return {n for n in range(1, mailer.MAX_MAILBOXES + 1) if mailer.has_mailbox(os.environ, n)}
-
-
-def all_key_groups() -> list[tuple[str, str, tuple]]:
-    return list(KEY_GROUPS) + [mailbox_group(n) for n in range(2, mailer.MAX_MAILBOXES + 1)]
-
-
-def check_keys(form, current: dict[str, str], taken: dict[str, int] | None = None) -> tuple[dict[str, str], dict[str, str]]:
-    """(valores a guardar, errores por clave) de Ajustes › Claves y correo. Una clave secreta vacía se queda
-    como está salvo que se marque «Quitar»; un campo que no viene en el formulario, también. «Quitar este
-    buzón» (quitar_buzon_N) borra todos los campos del buzón N. `taken`: remitentes que ya usan otros
-    buzones (los del entorno, en la cuenta principal) y su número."""
-    values, errors = {}, {}
-    for _, _, rows in all_key_groups():
-        for name, _, kind, _ in rows:
-            if name not in form:
-                values[name] = current.get(name, "")
-                continue
-            raw = (form.get(name) or "").strip()
-            if kind == "secret" and not raw:
-                raw = "" if form.get(f"quitar_{name}") else current.get(name, "")
-            if len(raw) > 500 or any(ch in raw for ch in "\r\n\0"):
-                errors[name] = "Demasiado largo o con saltos de línea."
-            values[name] = raw
-    for number in range(1, mailer.MAX_MAILBOXES + 1):
+def check_keys(form, current: dict[str, str], names=None, trusted: bool = False) -> tuple[dict[str, str], dict[str, str]]:
+    """(valores a guardar, errores por clave) de una página de Ajustes con claves: `names` son las suyas (por
+    defecto, todas) y las demás ni se tocan ni se comprueban. Una clave secreta vacía se queda como está salvo
+    que se marque «Quitar»; un campo que no viene en el formulario, también. «Quitar este buzón»
+    (quitar_buzon_N) borra todos los campos del buzón N. `trusted` (la cuenta principal): sus servidores de
+    correo pueden estar en su red y usar cualquier puerto."""
+    names = list(KEY_ROWS) if names is None else [name for name in names if name in KEY_ROWS]
+    values = {name: current.get(name, "") for name in KEY_ROWS}
+    errors: dict[str, str] = {}
+    for name in names:
+        if name not in form:
+            continue
+        raw = (form.get(name) or "").strip()
+        if KEY_ROWS[name][2] == "secret" and not raw:
+            raw = "" if form.get(f"quitar_{name}") else current.get(name, "")
+        if len(raw) > 500 or any(ch in raw for ch in "\r\n\0"):
+            errors[name] = "Demasiado largo o con saltos de línea."
+        values[name] = raw
+    mailboxes = [n for n in range(1, mailer.MAX_MAILBOXES + 1) if any(row[0] in names for row in mailbox_fields(n))]
+    for number in mailboxes:
         if form.get(f"quitar_buzon_{number}"):
-            for name, *_ in mailbox_group(number)[2]:
+            for name, *_ in mailbox_fields(number):
                 values[name], _ = "", errors.pop(name, None)
-    if values["dataforseo_user"] and (len(values["dataforseo_user"]) > 200 or " " in values["dataforseo_user"]):
+    user = values["dataforseo_user"]
+    if "dataforseo_user" in names and user and (len(user) > 200 or " " in user):
         errors["dataforseo_user"] = "Sin espacios: es el email de tu cuenta de DataForSEO."
-    for name in ("anthropic_key", "openai_key", "dataforseo_password"):
-        if values[name] and any(ch.isspace() for ch in values[name]):
+    for name in ("anthropic_key", "openai_key", "dataforseo_password", "claude_token"):
+        if name in names and values[name] and any(ch.isspace() for ch in values[name]):
             errors[name] = "Sin espacios: pega la clave tal cual."
-    if values["test_to"] and not accounts_module.EMAIL.fullmatch(values["test_to"]):
+    if "test_to" in names and values["test_to"] and not accounts_module.EMAIL.fullmatch(values["test_to"]):
         errors["test_to"] = "Pon una dirección válida o déjalo vacío."
-    senders: dict[str, int] = dict(taken or {})
-    for number in range(1, mailer.MAX_MAILBOXES + 1):
-        check_mailbox(values, errors, mailer.suffix(number), senders, number)
-    return values, errors
+    senders: dict[str, int] = {}
+    for number in mailboxes:
+        check_mailbox(values, errors, mailer.suffix(number), senders, number, trusted)
+    return {name: values[name] for name in names}, errors
 
 
-def check_mailbox(values: dict, errors: dict, tail: str, senders: dict[str, int], number: int) -> None:
+def check_mailbox(values: dict, errors: dict, tail: str, senders: dict[str, int], number: int,
+                  trusted: bool = False) -> None:
     """Comprueba los campos de un buzón (`tail`: "" el primero, "_2" el segundo...)."""
     def key(name: str) -> str:
         return name + tail
+
+    def port_ok(raw: str, allowed: tuple) -> bool:
+        return raw.isdigit() and (int(raw) in allowed or (trusted and 1 <= int(raw) <= 65535))
 
     if values[key("mail_from")]:
         _, address = parseaddr(values[key("mail_from")])
@@ -413,16 +439,18 @@ def check_mailbox(values: dict, errors: dict, tail: str, senders: dict[str, int]
     for name in ("smtp_host", "imap_host"):
         host = values[key(name)].lower().rstrip(".")
         values[key(name)] = host
-        if host and not HOST.fullmatch(host):
+        if host and not (HOST.fullmatch(host) or (trusted and host == "localhost")):
             errors[key(name)] = "Pon el nombre del servidor, p. ej. smtp.tudominio.es."
-        elif host and not public_host(host):
+        elif host and not trusted and not public_host(host):
             errors[key(name)] = "Ese servidor no existe o no es público."
     if values[key("smtp_security")] not in ("", "ssl", "starttls"):
         errors[key("smtp_security")] = "Elige SSL o STARTTLS."
     values[key("smtp_security")] = (values[key("smtp_security")] or "ssl") if values[key("smtp_host")] else ""
-    port = values[key("smtp_port")]
-    if port and (not port.isdigit() or int(port) not in SMTP_PORTS):
-        errors[key("smtp_port")] = "Puertos admitidos: " + ", ".join(map(str, SMTP_PORTS)) + "."
+    for name, allowed in (("smtp_port", SMTP_PORTS), ("imap_port", IMAP_PORTS)):
+        port = values[key(name)]
+        if port and not port_ok(port, allowed):
+            errors[key(name)] = ("Pon un puerto entre 1 y 65535." if trusted else
+                                 "Puertos admitidos: " + ", ".join(map(str, allowed)) + ".")
     for name in ("imap_folder", "imap_sent_folder"):
         if values[key(name)] and not FOLDER.fullmatch(values[key(name)]):
             errors[key(name)] = "Solo letras, números, espacios y . - / [ ]."
@@ -485,8 +513,8 @@ class Space:
 
     @property
     def cli(self) -> bool:
-        """claude-cli y codex-cli: solo la cuenta principal, y si la instalación los permite."""
-        return self.owner and cli_allowed()
+        """claude-cli y codex-cli: la cuenta principal siempre; las demás, si ella se lo permite en Cuentas."""
+        return self.account.cli_access
 
     def refresh_thresholds(self) -> None:
         rules = self.settings.get("scoring", {})
@@ -502,27 +530,31 @@ class Space:
         self.crm.cfg.update(self.store.plain("outreach"))
         self.refresh_thresholds()
 
-    def set_env(self, env) -> None:
-        """Claves nuevas de la cuenta: rehace el correo."""
+    def set_env(self, env, mail: bool = True) -> None:
+        """Claves nuevas de la cuenta: rehace el correo (salvo `mail=False`: las pruebas dan su transporte)."""
         self.env = env
-        self.transport, self.mailboxes, self.mail_error = mail_setup(env, check_hosts=not self.owner)
+        if mail:
+            self.transport, self.mailboxes, self.mail_error = mail_setup(env, check_hosts=not self.owner)
 
 
 def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None, outreach: dict | None = None,
                suggester=None, spawner=None, drafter=None, store: settings_store.Store | None = None,
                config_path: Path | None = None, accounts: Accounts | None = None, poll_mail: bool = False,
-               followup_writer=None) -> Flask:
+               followup_writer=None, import_env: bool = False) -> Flask:
     """`queue`, `settings`, `outreach`, `store`, `transport` y `mail_cfg` son los de la cuenta principal
     (`store`, por defecto config/ibiza.yaml, o `config_path` si la bandeja se lanzó con --config, y
     config/outreach.yaml). `accounts` son las cuentas (por defecto, en <queue.root>/cuentas). Las demás
     cuentas tienen su propio espacio (accounts.workspace). `drafter(card, ai, channel=, instructions=)`
     sustituye a la IA en «Redactar con IA» del primer mensaje, `followup_writer(card, ai, thread, messages,
     msg, instructions=)` a la de los seguimientos y `suggester` a la de «Sugerir respuesta» (pruebas). Con
-    `poll_mail`, un hilo lee el buzón de cada cuenta cada replies.sync_minutes (lo usa `serve`)."""
+    `poll_mail`, un hilo lee el buzón de cada cuenta cada replies.sync_minutes (lo usa `serve`). Con
+    `import_env` (también `serve`), al crear la cuenta principal en /configurar se pasa a sus Ajustes, una
+    sola vez, lo que hubiera en el entorno (accounts.import_env)."""
     templates = Path(__file__).resolve().parent.parent / "templates"
     app = Flask(__name__, template_folder=str(templates), static_folder=str(templates / "review-static"))
+    accounts = accounts or Accounts(queue.root / "cuentas", owner_data=queue.root, owner_search=config_path)
     app.config.update(
-        SECRET_KEY=os.environ.get("TANDEM_SECRET_KEY") or secrets.token_bytes(32),
+        SECRET_KEY=accounts.session_key(),
         SESSION_COOKIE_SAMESITE="Strict",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SECURE=os.environ.get("TANDEM_SECURE_COOKIE", "").strip() == "1",
@@ -534,7 +566,6 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
     if os.environ.get("TANDEM_PROXY", "").strip() == "1":
         # Detrás de un proxy (Coolify, Traefik...): la IP real del visitante, para el límite de intentos.
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
-    accounts = accounts or Accounts(queue.root / "cuentas", owner_data=queue.root, owner_search=config_path)
     app.extensions["tandem_accounts"] = accounts
     # Enlace de un solo uso para crear la cuenta principal (se escribe en el registro al arrancar).
     app.config["SETUP_TOKEN"] = secrets.token_urlsafe(24) if accounts.owner() is None else ""
@@ -544,18 +575,11 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         return "ok"
 
     owner_store = store or settings_store.Store(ibiza=config_path)
-    mail_error = ""
-    # Sin transporte dado (las pruebas lo dan), el correo de la cuenta principal es el del entorno más los
-    # buzones que añade en Ajustes: se rehace al abrir su espacio.
+    # El correo de cada cuenta, también el de la principal, sale de sus claves de Ajustes y se hace al abrir su
+    # espacio. Las pruebas dan su propio transporte.
     own_mail = transport is None and mail_cfg is None
-    if own_mail:
-        transport, mailboxes, mail_error = mail_setup()
-        if mail_error:
-            LOG.warning("Correo: %s", mail_error)
-    else:
-        mailboxes = [mail_cfg] if mail_cfg else []
     owner_parts = {"queue": queue, "settings": settings, "outreach": outreach, "store": owner_store,
-                   "transport": transport, "mailboxes": mailboxes, "mail_error": mail_error}
+                   "transport": transport, "mailboxes": [mail_cfg] if mail_cfg else []}
     spaces: dict[str, Space] = {}
     spaces_lock = threading.Lock()
 
@@ -567,15 +591,16 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 return found
             if account.owner:
                 found = Space(account, owner_parts["queue"], owner_parts["settings"], owner_parts["outreach"],
-                              owner_parts["store"], os.environ, owner_parts["transport"], owner_parts["mailboxes"],
-                              owner_parts["mail_error"])
-                if own_mail:
-                    found.set_env(accounts.env(account))
+                              owner_parts["store"], {}, owner_parts["transport"], owner_parts["mailboxes"])
+                found.set_env(accounts.env(account), mail=own_mail)
+                if found.mail_error:
+                    LOG.warning("Correo de la cuenta principal: %s", found.mail_error)
             else:
                 place = accounts.workspace(account)
                 if not place.search.exists():
                     accounts._prepare(account)
-                account_store = settings_store.Store(place.search, place.outreach, place.profile, owner=False)
+                account_store = settings_store.Store(place.search, place.outreach, place.profile, owner=False,
+                                                     cli=account.cli_access)
                 found = Space(account, ReviewQueue(place.root), load_settings(place.search),
                               account_store.plain("outreach"), account_store, {})
                 found.set_env(accounts.env(account))
@@ -654,20 +679,21 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 return ACCOUNT_ANALYSIS_MESSAGE
             if args[0] == "run":
                 if not (current.env.get("DATAFORSEO_USERNAME") and current.env.get("DATAFORSEO_PASSWORD")):
-                    return "Para buscar negocios, pon tu usuario y contraseña de DataForSEO en Ajustes › Claves y correo."
+                    return "Para buscar negocios, pon tu usuario y contraseña de DataForSEO en Ajustes › DataForSEO."
                 if not current.settings.get("zones"):
-                    return "Añade al menos una zona de búsqueda en Ajustes › Lotes y revisor."
+                    return "Añade al menos una zona de búsqueda en Ajustes › Búsqueda."
                 if "--no-analyze" not in args:
                     args.append("--no-analyze")
             if args[0] == "review":
-                if not api_provider(current.env):
-                    return "Para el revisor IA, pon tu clave de Anthropic u OpenAI en Ajustes › Claves y correo."
+                if not current.cli and not api_provider(current.env):
+                    return "Para el revisor IA, pon tu clave de Anthropic u OpenAI en Ajustes › Inteligencia artificial."
                 if "--no-enqueue" not in args:
                     args.append("--no-enqueue")
             reap()
-            if sum(1 for _, owner in children if not owner) >= MAX_ACCOUNT_TASKS:
+            if sum(1 for _, owner in children if not owner) >= accounts.max_tasks():
                 return "El servidor está ocupado con otras tareas. Prueba otra vez en unos minutos."
-        env = os.environ.copy() if current.owner else accounts.process_env(current.account)
+        # Sus claves de Ajustes (nunca las del entorno del servidor) y si puede usar las CLI.
+        env = accounts.process_env(current.account)
         kind = TASK_KINDS.get(args[0], "")
         if kind and not (kind == "analisis" and any(t["kind"] in ("analisis", "lote") for t in crm.tasks.active())):
             origin = url_for("lead", lead_id=lead_id) if lead_id else url_for("lotes")
@@ -791,8 +817,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 "test_mode": bool(cfg and cfg.test_to), "mail_from": cfg.from_email if cfg else "",
                 "mail_senders": current.senders, "mail_paused": current.crm.paused_senders(),
                 "signature_labels": sequence.SIGNATURE_LABELS, "manual_draft": MANUAL, "cli_allowed": current.cli,
-                "analysis_off": ("Sin análisis completo en esta instalación (TANDEM_ALLOW_CLI=0)" if current.owner
-                                 else "El análisis completo todavía solo está en la cuenta principal"),
+                "can_analyze": current.owner,
+                "analysis_off": "El análisis completo todavía solo está en la cuenta principal",
                 "fmt": fmt_time, "ago": ago, "angle_text": angle_text, "phone_kind": phones.kind, "phone_pretty": phones.pretty,
                 "social_pretty": social.pretty, "social_label": social.network_label, "manual_label": manual_label,
                 "manual_channels": sequence.MANUAL_CHANNELS, "channel_labels": sequence.CHANNEL_LABELS,
@@ -1043,7 +1069,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         autopilot = settings.get("autopilot") or {}
         env = current.env
         search_file, outreach_file = ("config/ibiza.yaml", "config/outreach.yaml") if current.owner else \
-            ("Ajustes › Lotes y revisor", "Ajustes › Lotes y revisor")
+            ("Ajustes › Inteligencia artificial", "Ajustes › Inteligencia artificial")
         models = [
             ("Revisor IA", "decide qué merece el análisis completo" if current.owner else "decide qué merece la pena",
              f"reviewer.model ({search_file})",
@@ -1088,8 +1114,6 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             abort(400)
         if not space().owner:
             flash(ACCOUNT_ANALYSIS_MESSAGE)
-        elif not cli_allowed():
-            flash(ANALYSIS_OFF_MESSAGE)
         elif action == "procesar" and crm.paused_analysis():
             flash("Elige si quieres saltar o reintentar el análisis que falló.")
         else:
@@ -1328,8 +1352,6 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             abort(404)
         if not space().owner:
             flash(ACCOUNT_ANALYSIS_MESSAGE)
-        elif not cli_allowed():
-            flash(ANALYSIS_OFF_MESSAGE)
         elif crm.enqueue(lead_id, "manual"):
             pause = crm.analysis_pause()
             if pause:  # el trabajador no haría nada: se explica en vez de lanzarlo
@@ -1694,11 +1716,8 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
 
     def mail_missing() -> str:
         current = space()
-        if current.owner:
-            return ("Configura el correo en las variables de entorno (PROSPECTING_SMTP_HOST, PROSPECTING_MAIL_FROM...) "
-                    "y reinicia la bandeja.")
         return (f"El correo no funciona: {current.mail_error}" if current.mail_error else
-                "Para enviar, configura tu correo (SMTP) en Ajustes › Claves y correo.")
+                "Para enviar, configura tu correo (SMTP) en Ajustes › Correo.")
 
     @app.post("/lotes/sincronizar")
     def sincronizar():
@@ -1706,8 +1725,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         current = space()
         boxes = current.receiving
         if not boxes:
-            flash("Configura PROSPECTING_IMAP_* en las variables de entorno para leer las respuestas." if current.owner
-                  else "Para leer las respuestas, configura el IMAP en Ajustes › Claves y correo.")
+            flash("Para leer las respuestas, configura el IMAP de tu buzón en Ajustes › Correo.")
         for cfg in boxes:
             name = f"{cfg.from_email}: " if len(boxes) > 1 else ""
             if not current.owner and not public_host(cfg.imap_host):
@@ -1755,7 +1773,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                     raise CRMError(reason)
                 lot = settings.get("lot") or {}
                 flash(f"Lote lanzado: hasta {lot.get('limit', 45)} webs y {lot.get('max_api_calls', 45)} peticiones a "
-                      "DataForSEO (se cambian en Ajustes › Lotes).")
+                      "DataForSEO (se cambian en Ajustes › Búsqueda).")
             elif kind == "lote_medida":
                 args = custom_lot(request.form)
                 if reason := spawn(*args):
@@ -1780,8 +1798,6 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             elif kind == "cola":
                 if not space().owner:
                     flash(ACCOUNT_ANALYSIS_MESSAGE)
-                elif not cli_allowed():
-                    flash(ANALYSIS_OFF_MESSAGE)
                 elif not crm.paused_analysis() and crm.pending_jobs():
                     if reason := spawn("worker", "--wait"):
                         flash(reason)
@@ -1800,68 +1816,94 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
 
     @app.get("/ajustes")
     def ajustes():
-        return redirect(url_for("ajustes_seccion", section="lotes"))
+        return redirect(url_for("ajustes_seccion", section="busqueda"))
 
-    def key_rows(current: Space, values: dict | None = None) -> list[dict]:
-        """Grupos de Ajustes › Claves y correo. Las secretas solo enseñan si están puestas y sus 4 últimos
-        caracteres; las del entorno (cuenta principal), solo si la variable está puesta.
-
-        Cada cuenta ve sus buzones guardados y, plegado, uno vacío para añadir otro. En la cuenta principal,
-        DataForSEO, la IA, el modo prueba y los buzones del entorno solo se enseñan (se cambian allí)."""
+    def key_rows(current: Space, section: str, values: dict | None = None) -> list[dict]:
+        """Grupos de claves de una página de Ajustes › Conexiones. Las secretas solo enseñan si están puestas y
+        sus 4 últimos caracteres. En Correo, cada buzón guardado es un grupo y, plegado, hay uno vacío para
+        añadir otro (abierto si aún no hay ninguno)."""
         stored = accounts.secrets(current.account.id)
-        values = stored if values is None else values
-        if current.owner:
-            env_slots = env_mailbox_slots()
-            groups = [(title, help_text, rows, 0, "env") for title, help_text, rows in KEY_GROUPS
-                      if 1 in env_slots or not any(name in accounts_module.MAILBOX_SECRETS for name, *_ in rows)]
-            free = [n for n in range(1, mailer.MAX_MAILBOXES + 1) if n not in env_slots]
-        else:
-            groups = [(title, help_text, rows, 0, "keys") for title, help_text, rows in KEY_GROUPS]
-            free = list(range(2, mailer.MAX_MAILBOXES + 1))
-        spare = 0
-        for number in free:
-            title, help_text, rows = mailbox_group(number)
-            if any(values.get(name) or stored.get(name) for name, *_ in rows):
-                groups.append((title, help_text, rows, number, "extra"))
-            elif not spare:
-                spare = number
-        if spare:
-            title, help_text, rows = mailbox_group(spare)
-            groups.append(("Añadir otro buzón", help_text, rows, spare, "new"))
+        values = {**stored, **(values or {})}
+        groups: list[tuple[str, str, tuple, int, str]] = []
+        if section == "correo":
+            used = [n for n in range(1, mailer.MAX_MAILBOXES + 1)
+                    if any(values.get(name) for name, *_ in mailbox_fields(n))]
+            for number in used:
+                sender = values.get(f"mail_from{mailer.suffix(number)}", "")
+                groups.append((f"Buzón {number}" + (f" · {sender}" if sender else ""), "", mailbox_fields(number),
+                               number, "extra"))
+            spare = next((n for n in range(1, mailer.MAX_MAILBOXES + 1) if n not in used), 0)
+            if spare:
+                groups.append(("Añadir otro buzón" if used else "Tu buzón", MAILBOX_HELP, mailbox_fields(spare), spare,
+                               "new" if used else "first"))
+            groups.append(("Modo prueba", "Para probar la bandeja sin escribir a nadie de verdad.", TEST_ROWS, 0, ""))
+        elif section == "ia":
+            groups.append(("Claves de la API", "Para los modelos anthropic/… y openai/… de arriba. Basta con la del "
+                                               "proveedor que uses, y lo que gasta lo paga tu cuenta.", AI_ROWS, 0, ""))
+            if current.owner:
+                groups.append(("Claude Code en el servidor", "", CLAUDE_ROWS, 0, ""))
+        elif section == "dataforseo":
+            groups.append(("Acceso a la API", "Para buscar negocios con «Lanzar lote». Cada búsqueda de un sector en "
+                                              "una zona es una petición y la paga tu cuenta de DataForSEO.",
+                           DATAFORSEO_ROWS, 0, ""))
         out = []
         for title, help_text, rows, number, kind in groups:
             shown = []
             for name, label, kind_row, help_row in rows:
-                variable = accounts_module.SECRETS[name]
-                is_set = bool(os.environ.get(variable)) if kind == "env" else bool(stored.get(name))
+                if name in OWNER_ROWS and not current.owner:
+                    continue
                 secret = kind_row == "secret"
-                shown.append({"name": name, "label": label, "kind": kind_row, "help": help_row, "variable": variable,
-                              "set": is_set, "value": "" if secret or kind == "env" else values.get(name, ""),
-                              "hint": accounts_module.masked(stored[name]) if secret and kind != "env" and stored.get(name) else ""})
-            out.append({"title": title, "help": help_text, "rows": shown, "number": number, "env": kind == "env",
-                        "new": kind == "new", "extra": kind == "extra"})
+                base = name.rsplit("_", 1)[0] if number > 1 else name
+                part = ("Envío (SMTP)" if base in SMTP_NAMES else "Respuestas (IMAP)") if number else ""
+                shown.append({"name": name, "label": label, "kind": kind_row, "help": help_row, "part": part,
+                              "set": bool(stored.get(name)), "value": "" if secret else values.get(name, ""),
+                              "hint": accounts_module.masked(stored[name]) if secret and stored.get(name) else ""})
+            out.append({"title": title, "help": help_text, "rows": shown, "number": number, "new": kind == "new",
+                        "extra": kind == "extra"})
         return out
 
     def mailbox_rows(current: Space) -> list[dict]:
         """Los buzones de la cuenta tal como los usa la bandeja: remitente, si lee respuestas, si empieza
         conversaciones nuevas, lo que ha enviado hoy y sus conversaciones abiertas."""
         stats, paused = current.crm.mailbox_stats(), current.crm.paused_senders()
-        env_slots = env_mailbox_slots() if current.owner else set()
         return [{"number": cfg.number, "email": cfg.from_email, "header": cfg.from_header, "smtp": cfg.smtp_host,
-                 "source": ("del entorno" if cfg.number in env_slots else "añadido aquí") if current.owner else "",
                  "receives": cfg.can_receive, "paused": cfg.from_email in paused,
                  "today": stats.get(cfg.from_email, {}).get("today", 0),
                  "open": stats.get(cfg.from_email, {}).get("open", 0)} for cfg in current.mailboxes]
 
+    def connection_gaps(current: Space) -> dict[str, str]:
+        """Lo que le falta a cada página de Conexiones para que funcione, para marcarlo en el menú."""
+        env = current.env
+        gaps = {}
+        if not current.mailboxes:
+            gaps["correo"] = "Sin buzón: no se puede enviar"
+        if not current.cli and not api_provider(env):
+            gaps["ia"] = "Sin clave: no hay IA"
+        if not (env.get("DATAFORSEO_USERNAME") and env.get("DATAFORSEO_PASSWORD")):
+            gaps["dataforseo"] = "Sin cuenta: no se pueden lanzar lotes"
+        return gaps
+
+    def refresh_env(current: Space, changed: list[str]) -> None:
+        """Tras guardar claves: rehace el entorno (y el correo) de la cuenta. Si la principal cambia el token de
+        Claude Code, también el de las cuentas a las que deja usar claude-cli."""
+        current.set_env(accounts.env(current.account), mail=own_mail or not current.owner)
+        if current.owner and "claude_token" in changed:
+            with spaces_lock:
+                others = [s for key, s in spaces.items() if key != current.account.id]
+            for other in others:
+                other.set_env(accounts.env(other.account))
+
     def settings_page(section: str, values: dict | None = None, errors: dict | None = None, form=None, status: int = 200,
                       **extra):
         current = space()
-        context = {"section": section, "sections": settings_store.SECTIONS, "groups": store.groups(section),
-                   "values": values or {}, "errors": errors or {},
+        context = {"section": section, "sections": settings_store.SECTIONS,
+                   "section_groups": settings_store.SECTION_GROUPS,
+                   "section_group": next(title for title, keys in settings_store.SECTION_GROUPS if section in keys),
+                   "groups": store.groups(section), "values": values or {}, "errors": errors or {},
                    "files": {name: store.shown(name) for name in store.paths} if current.owner else {},
                    "weekdays": settings_store.WEEKDAYS, "offers": settings_store.OFFERS, "tiers": settings_store.TIERS,
-                   "form": form, **extra}
-        if section == "lotes":
+                   "form": form, "gaps": connection_gaps(current), **extra}
+        if section == "busqueda":
             context["zones"] = store.zones()
         if section == "sectores":
             context["sec"] = store.sectors()
@@ -1872,26 +1914,42 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             context["profile_text"] = form.get("perfil", "") if form else store.read_profile()
             context["max_profile"] = settings_store.MAX_PROFILE
             context["profile_file"] = store.profile.name
-        if section == "claves":
-            context["key_groups"] = key_rows(current, values if form else None)
-            context["keys_editable"] = any(not group["env"] for group in context["key_groups"])
+        if section in settings_store.KEY_SECTIONS:
+            context["key_groups"] = key_rows(current, section, values if form else None)
+            context["security_choices"] = SECURITY_CHOICES
+            context["smtp_ports"] = SMTP_PORTS
+        if section == "correo":
             context["mailboxes"] = mailbox_rows(current)
             context["mail_error"] = current.mail_error
             context["max_mailboxes"] = mailer.MAX_MAILBOXES
-            context["security_choices"] = SECURITY_CHOICES
-            context["smtp_ports"] = SMTP_PORTS
         return page("crm/ajustes.html", "ajustes", **context), status
 
     @app.get("/ajustes/<section>")
     def ajustes_seccion(section: str):
+        if section in settings_store.MOVED_SECTIONS:
+            return redirect(url_for("ajustes_seccion", section=settings_store.MOVED_SECTIONS[section]), code=301)
         if section not in settings_store.SECTIONS:
             abort(404)
         if section in settings_store.ACCOUNT_SECTIONS:
             return settings_page(section)
         return settings_page(section, store.values(section))
 
+    def check_page_keys(section: str, form) -> tuple[dict[str, str], dict[str, str]]:
+        current = space()
+        return check_keys(form, accounts.secrets(current.account.id), page_keys(section, current.owner),
+                          trusted=current.owner)
+
+    def save_keys(values: dict[str, str]) -> list[str]:
+        """Guarda las claves ya comprobadas y avisa de lo que ha cambiado (y de si el correo no funcionará)."""
+        current = space()
+        changed = accounts.set_secrets(current.account.id, values)
+        refresh_env(current, changed)
+        if current.mail_error and any(name in MAIL_KEYS for name in changed):
+            flash(f"El correo no funcionará así: {current.mail_error}")
+        return [key_label(name) for name in changed]
+
     def save_account_section(section: str):
-        """Perfil, claves y cuenta: no viven en los YAML."""
+        """Correo, DataForSEO, perfil y cuenta: no viven en los YAML."""
         current = space()
         form = request.form
         if section == "perfil":
@@ -1901,29 +1959,13 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                 flash(f"No se ha guardado: {exc}")
                 return settings_page(section, form=form, errors={"perfil": str(exc)}, status=400)
             flash("Perfil guardado." if changed else "Sin cambios.")
-        elif section == "claves":
-            taken, allowed = {}, None
-            if current.owner:
-                # Solo los buzones que no ocupa el entorno; lo demás de la cuenta principal se cambia allí.
-                env_slots = env_mailbox_slots()
-                taken = {cfg.from_email: cfg.number for cfg in mailer.mailboxes(os.environ)[0]}
-                allowed = {name for n in range(1, mailer.MAX_MAILBOXES + 1) if n not in env_slots
-                           for name, *_ in mailbox_group(n)[2]}
-            values, errors = check_keys(form, accounts.secrets(current.account.id), taken)
-            if allowed is not None:
-                values = {name: value for name, value in values.items() if name in allowed}
-                errors = {name: error for name, error in errors.items() if name in allowed}
+        elif section in settings_store.KEY_SECTIONS:
+            values, errors = check_page_keys(section, form)
             if errors:
                 flash("No se ha guardado nada: revisa los campos marcados.")
                 return settings_page(section, values=values, errors=errors, form=form, status=400)
-            changed = accounts.set_secrets(current.account.id, values)
-            current.set_env(accounts.env(current.account))
-            if current.mail_error:
-                flash(f"El correo no funcionará así: {current.mail_error}")
-            labels = {name: (f"{label} (buzón {name.rsplit('_', 1)[1]})" if title.startswith("Buzón") else label)
-                      for title, _, rows in all_key_groups() for name, label, _, _ in rows}
-            flash(("Guardado: " + ", ".join(labels[name] for name in changed if name in labels) + ".") if changed
-                  else "Sin cambios.")
+            changed = save_keys(values)
+            flash(("Guardado: " + ", ".join(changed) + ".") if changed else "Sin cambios.")
         else:
             action = form.get("accion")
             try:
@@ -1966,7 +2008,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
                   else f"{address} vuelve a empezar conversaciones nuevas.")
             if pause and not current.crm.active_senders(current.senders):
                 flash("Ahora no queda ningún buzón activo: no saldrá ningún primer email hasta que reanudes uno.")
-        return redirect(url_for("ajustes_seccion", section="claves") + "#buzones", code=303)
+        return redirect(url_for("ajustes_seccion", section="correo") + "#buzones", code=303)
 
     @app.post("/ajustes/<section>")
     def ajustes_guardar(section: str):
@@ -1975,17 +2017,25 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             abort(404)
         if section in settings_store.ACCOUNT_SECTIONS:
             return save_account_section(section)
+        submitted = {f.name: (request.form.getlist(f.name) if f.kind == "weekdays" else
+                              [request.form.get(f"{f.name}-start", ""), request.form.get(f"{f.name}-end", "")]
+                              if f.kind == "window" else (f.name in request.form) if f.kind == "bool"
+                              else request.form.get(f.name, "")) for f in store.fields(section)}
+        keys: dict[str, str] = {}
+        if section in settings_store.KEY_SECTIONS:  # «ia»: los modelos van al YAML y las claves, a la cuenta
+            keys, errors = check_page_keys(section, request.form)
+            if errors:
+                flash("No se ha guardado nada: revisa los campos marcados.")
+                return settings_page(section, {**submitted, **keys}, errors, request.form, 400)
         try:
             changed, errors, warnings = store.apply(section, request.form)
         except (OSError, settings_store.SettingsError) as exc:
             changed, errors, warnings = [], {"_": str(exc)}, []
         if errors:
-            submitted = {f.name: (request.form.getlist(f.name) if f.kind == "weekdays" else
-                                  [request.form.get(f"{f.name}-start", ""), request.form.get(f"{f.name}-end", "")]
-                                  if f.kind == "window" else (f.name in request.form) if f.kind == "bool"
-                                  else request.form.get(f.name, "")) for f in store.fields(section)}
             flash("No se ha guardado nada: revisa los campos marcados.")
-            return settings_page(section, submitted, errors, request.form, 400)
+            return settings_page(section, {**submitted, **keys}, errors, request.form, 400)
+        if keys:
+            changed += save_keys(keys)
         space().reload()
         if section == "sectores":
             known = CategoryCache(queue.root / "categories.json").load(None)
@@ -2027,10 +2077,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
 
     def auth_page(name: str, status: int = 200, **context):
         return render_template(name, owner_missing=accounts.owner() is None,
-                               signup_open=signup_open(), **context), status
-
-    def signup_open() -> bool:
-        return os.environ.get("TANDEM_REGISTRO", "abierto").strip().lower() != "cerrado" and accounts.owner() is not None
+                               signup_open=accounts.signup_open(), **context), status
 
     @app.route("/entrar", methods=["GET", "POST"])
     def entrar():
@@ -2053,7 +2100,7 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
     def registro():
         if g.account is not None:
             return redirect(url_for("hoy"))
-        if not signup_open():
+        if not accounts.signup_open():
             return auth_page("crm/registro.html", 403 if request.method == "POST" else 200, closed=True)
         if request.method == "GET":
             return auth_page("crm/registro.html", values={})
@@ -2069,9 +2116,9 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             status = 429 if isinstance(exc, accounts_module.Throttled) else 400
             return auth_page("crm/registro.html", status, values=values, error=str(exc))
         sign_in(account)
-        flash("Cuenta creada. Antes de nada: tus claves y tu correo en Ajustes › Claves y correo, y quién eres en "
-              "Ajustes › Perfil.")
-        return redirect(url_for("ajustes_seccion", section="claves"), code=303)
+        flash("Cuenta creada. Antes de nada: tu buzón en Ajustes › Correo, tu clave de IA en Ajustes › Inteligencia "
+              "artificial y quién eres en Ajustes › Perfil.")
+        return redirect(url_for("ajustes_seccion", section="correo"), code=303)
 
     @app.post("/salir")
     def salir():
@@ -2101,7 +2148,12 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             return auth_page("crm/configurar.html", 400, clave=given, values=values, error=str(exc))
         app.config["SETUP_TOKEN"] = ""
         sign_in(account)
-        flash("Cuenta principal creada: usa tus datos de siempre (pipeline/review/, config/ y las variables de entorno).")
+        imported = accounts.import_env() if import_env else []
+        flash("Cuenta principal creada: usa tus datos de siempre (pipeline/review/ y config/). Tus claves y tu correo "
+              "se ponen en Ajustes › Conexiones.")
+        if imported:
+            flash("He pasado a Ajustes lo que tenías en las variables de entorno (" + ", ".join(imported) + "). Desde "
+                  "ahora se cambia ahí: ya puedes quitarlo del entorno.")
         return redirect(url_for("hoy"), code=303)
 
     # --- administración ---------------------------------------------------------------
@@ -2118,10 +2170,32 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
         for account in accounts.all():
             have = names.get(account.id, set())
             rows.append({"account": account, "self": account.id == g.account.id,
-                         "dataforseo": account.owner or {"dataforseo_user", "dataforseo_password"} <= have,
-                         "ai": account.owner or bool({"anthropic_key", "openai_key"} & have),
-                         "smtp": account.owner or {"smtp_host", "mail_from"} <= have})
-        return page("crm/admin.html", "admin", rows=rows, signup=signup_open())
+                         "dataforseo": {"dataforseo_user", "dataforseo_password"} <= have,
+                         "ai": bool({"anthropic_key", "openai_key"} & have), "cli": account.cli_access,
+                         "smtp": any({f"smtp_host{mailer.suffix(n)}", f"mail_from{mailer.suffix(n)}"} <= have
+                                     for n in range(1, mailer.MAX_MAILBOXES + 1))})
+        return page("crm/admin.html", "admin", rows=rows, signup=accounts.signup_open(),
+                    registro=accounts.option("registro"), tareas=accounts.max_tasks(),
+                    max_tareas=accounts_module.MAX_TASKS, principal=bool(g.account.owner))
+
+    @app.post("/admin/opciones")
+    def admin_options():
+        """Lo que decide la cuenta principal para toda la instalación: si el registro está abierto y cuántos lotes
+        o revisiones de las demás cuentas van a la vez."""
+        check_token()
+        require_admin()
+        if not g.account.owner:
+            abort(403)
+        registro = request.form.get("registro", "")
+        tareas = request.form.get("tareas", "").strip()
+        if registro not in ("abierto", "cerrado") or not tareas.isdigit() \
+                or not 1 <= int(tareas) <= accounts_module.MAX_TASKS:
+            flash(f"Elige si el registro está abierto y entre 1 y {accounts_module.MAX_TASKS} tareas a la vez.")
+            return redirect(url_for("admin"), code=303)
+        accounts.set_option("registro", registro)
+        accounts.set_option("tareas", tareas)
+        flash(f"Guardado: registro {registro} y {tareas} {'tarea' if tareas == '1' else 'tareas'} a la vez.")
+        return redirect(url_for("admin"), code=303)
 
     @app.post("/admin/<account_id>")
     def admin_action(account_id: str):
@@ -2143,6 +2217,14 @@ def create_app(queue: ReviewQueue, settings: dict, transport=None, mail_cfg=None
             elif action in ("admin", "quitar_admin"):
                 accounts.set_role(target.id, action == "admin")
                 flash(f"{target.name}: {'ahora administra' if action == 'admin' else 'ya no administra'}.")
+            elif action in ("cli", "quitar_cli"):
+                if not g.account.owner:
+                    abort(403)  # usar las CLI es usar la suscripción de la cuenta principal: solo ella lo decide
+                accounts.set_cli(target.id, action == "cli")
+                with spaces_lock:
+                    spaces.pop(target.id, None)
+                flash(f"{target.name}: " + ("ya puede usar claude-cli y codex-cli, con tu sesión del servidor."
+                                            if action == "cli" else "ya no puede usar claude-cli ni codex-cli."))
             else:
                 abort(400)
         except AccountError as exc:

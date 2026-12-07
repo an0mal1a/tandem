@@ -10,7 +10,7 @@
       <span class="card-meta num">{{ pending }} {{ 'pendiente' if pending == 1 else 'pendientes' }}</span>
     </div>
   </header>
-  {% if cli_allowed and (paused_job or pending) %}
+  {% if can_analyze and (paused_job or pending) %}
   <form method="post" action="{{ url_for('resume_analysis_queue') }}" class="card-body actions">
     <input type="hidden" name="token" value="{{ token }}">
     {% if paused_job %}
@@ -44,7 +44,7 @@
           </details>{% endif %}
           {% if j.progress.updated_at %}<span class="cell-sub">Último archivo guardado {{ fmt(j.progress.updated_at) }}</span>{% endif %}
           {% elif j.status == 'running' %}<span class="cell-sub">Preparando el análisis</span>{% endif %}
-          {% if cli_allowed and not paused_job and not running and j.status == 'failed' and j.latest %}
+          {% if can_analyze and not paused_job and not running and j.status == 'failed' and j.latest %}
           <form method="post" action="{{ url_for('resume_analysis_queue') }}" class="job-retry">
             <input type="hidden" name="token" value="{{ token }}">
             <input type="hidden" name="trabajo" value="{{ j.id }}">

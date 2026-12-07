@@ -46,7 +46,7 @@ import seo_data
 import sequence
 import social
 from discovery import Business
-from llm import CLI_PROVIDERS, EFFORTS, cli_allowed, parse_spec, role_spec
+from llm import CLI_PROVIDERS, EFFORTS, cli_allowed, cli_env, parse_spec, role_spec
 
 LOG = logging.getLogger("prospecting")
 
@@ -57,10 +57,8 @@ BASE_TOOLS = [
     "Bash(ls:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)",
     "mcp__dataforseo",
 ]
-# Variables que el análisis no necesita. Las claves de API, en concreto, harían que Claude Code o
-# Codex facturasen por API en vez de usar tu sesión.
-STRIPPED_ENV = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DATAFORSEO_USERNAME", "DATAFORSEO_LOGIN",
-                "DATAFORSEO_PASSWORD", "PROSPECTING_SMTP_PASSWORD", "PROSPECTING_IMAP_PASSWORD")
+# Las variables que el análisis no necesita se quitan con llm.cli_env (llm.SECRET_ENV). Las claves de
+# API, en concreto, harían que Claude Code o Codex facturasen por API en vez de usar tu sesión.
 # El único hook de proyecto que Codex puede ejecutar sin pedir confianza (se comprueba antes).
 CODEX_HOOK = 'python3 "$(git rev-parse --show-toplevel)/.claude/hooks/block_active_scanning.py"'
 CODEX_RULES = common.ROOT / ".codex" / "rules" / "passive.rules"
@@ -68,8 +66,8 @@ CODEX_HOOKS = common.ROOT / ".codex" / "hooks.json"
 # Lo que bloquea las herramientas activas. Sin sandbox de Codex (en el contenedor), si un análisis
 # los toca se restauran al terminar y el análisis cuenta como fallido.
 POLICY_FILES = (CODEX_RULES, CODEX_HOOKS, common.ROOT / ".claude" / "hooks" / "block_active_scanning.py")
-ANALYSIS_OFF_MESSAGE = ("El análisis completo necesita claude-cli o codex-cli, desactivados en esta "
-                        "instalación (TANDEM_ALLOW_CLI=0). Hazlo desde una instalación que los permita.")
+ANALYSIS_OFF_MESSAGE = ("El análisis completo necesita claude-cli o codex-cli, y esta cuenta no puede usarlos. "
+                        "Hazlo desde la cuenta principal.")
 
 
 def saved_steps(slug: str) -> list[tuple[str, tuple[Path, ...]]]:
@@ -441,9 +439,7 @@ def analyze_one(queue, lead_id: str, business: Business, review: dict, settings:
         gbp.write_text(gbp_markdown(business, review), encoding="utf-8")
     logs.mkdir(parents=True, exist_ok=True)
     queue.start_analysis(lead_id, slug)
-    env = {key: value for key, value in os.environ.items() if key not in STRIPPED_ENV}
-    if provider == "codex-cli":  # el token de tu suscripción de Claude solo le hace falta a Claude Code
-        env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+    env = cli_env(provider)  # sin claves; el token de tu suscripción de Claude solo le llega a Claude Code
     timeout = int((settings.get("autopilot") or {}).get("timeout_minutes") or 30) * 60
     LOG.info("Análisis completo de %s (%s) con %s...", business.name, slug, provider)
     if provider == "codex-cli":

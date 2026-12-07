@@ -19,7 +19,7 @@
     {% if review.website %}<a class="btn" href="{{ review.website }}" target="_blank" rel="noopener noreferrer">{{ ui.icon('globe') }}Su web<span class="visually-hidden"> (se abre en otra pestaña)</span></a>{% endif %}
     {% if business.listing_url %}<a class="btn" href="{{ business.listing_url }}" target="_blank" rel="noopener noreferrer">{{ ui.icon('pin') }}Ficha de Google<span class="visually-hidden"> (se abre en otra pestaña)</span></a>{% endif %}
     <form method="post" action="{{ url_for('ai_review', lead_id=card.id) }}"><input type="hidden" name="token" value="{{ token }}"><button class="btn">{{ ui.icon('sparkles') }}{{ 'Volver a pasar' if ai else 'Pasar' }} el revisor IA</button></form>
-    <form method="post" action="{{ url_for('analyze', lead_id=card.id) }}"><input type="hidden" name="token" value="{{ token }}"><button class="btn primary" {% if review.status == 'no_website' %}disabled title="No tiene web propia que analizar"{% elif not cli_allowed %}disabled title="{{ analysis_off }}"{% endif %}>{{ ui.icon('play') }}Analizar a fondo</button></form>
+    <form method="post" action="{{ url_for('analyze', lead_id=card.id) }}"><input type="hidden" name="token" value="{{ token }}"><button class="btn primary" {% if review.status == 'no_website' %}disabled title="No tiene web propia que analizar"{% elif not can_analyze %}disabled title="{{ analysis_off }}"{% endif %}>{{ ui.icon('play') }}Analizar a fondo</button></form>
   </div>
 </header>
 {% if lead_live %}<iframe class="task-here" src="{{ url_for('task_bar', lead=card.id) }}" title="Cómo va lo que has lanzado para esta ficha"></iframe>{% endif %}

@@ -7,8 +7,8 @@
 #
 # Las categorías son las de Google tal como las usa DataForSEO (snake_case). Compruébalas
 # gratis antes del primer lote:
-#   uv run --env-file .env python tools/prospecting_bot.py categories --check
-#   uv run --env-file .env python tools/prospecting_bot.py categories --search consult
+#   uv run python tools/prospecting_bot.py categories --check
+#   uv run python tools/prospecting_bot.py categories --search consult
 
 # Zona de búsqueda: "latitud,longitud,radio_km". Un radio de 24 km desde el centro cubre toda
 # Ibiza; Formentera y lo que caiga fuera de la isla se descarta al leer la ficha.
@@ -227,8 +227,8 @@ scoring:
 # Revisor IA (barato): mira la ficha, el dossier de la portada y las capturas, y decide si
 # merece el análisis completo. Criterios en playbooks/reviewer.md.
 #
-# Modelos: se eligen aquí (o en Ajustes), como «proveedor/modelo». Las variables
-# PROSPECTING_*_PROVIDER/MODEL/EFFORT de .env ya no se usan. Vacío: el valor por defecto
+# Modelos: se eligen aquí (o en Ajustes › Inteligencia artificial), como «proveedor/modelo». Las
+# variables de entorno PROSPECTING_*_PROVIDER/MODEL/EFFORT ya no se usan. Vacío: el valor por defecto
 # (revisor y análisis, codex-cli/gpt-6-luna; la valoración visual, vacía = apagada).
 vision:
   # Valoración visual de las capturas durante el escaneo (optativa), como «proveedor/modelo»:

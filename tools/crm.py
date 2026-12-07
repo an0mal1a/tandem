@@ -1302,7 +1302,7 @@ class CRM:
         chosen = self.next_sender(senders)
         if not chosen:
             raise CRMError("Todos tus buzones están pausados para conversaciones nuevas: reanuda uno en "
-                           "Ajustes › Claves y correo.")
+                           "Ajustes › Correo.")
         return chosen, ""
 
     def sender_choice(self, thread: dict, senders: list[str]) -> dict | None:
@@ -1351,7 +1351,7 @@ class CRM:
         return True
 
     def mailbox_stats(self) -> dict[str, dict]:
-        """Por dirección: emails de hoy y conversaciones abiertas (para Ajustes › Claves y correo)."""
+        """Por dirección: emails de hoy y conversaciones abiertas (para Ajustes › Correo)."""
         load = self.sender_load()
         with closing(self.connect()) as conn:
             rows = conn.execute("""SELECT lower(sender) AS addr, COUNT(*) AS n FROM threads WHERE sender IS NOT NULL

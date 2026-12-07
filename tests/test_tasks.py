@@ -39,7 +39,7 @@ def test_bot_reports_and_closes_its_task(setup, monkeypatch):
     queue, manager, lead = setup
     created = manager.tasks.create("analisis", "", origin="/lotes")
     monkeypatch.setenv(tasks.ENV, str(created))
-    assert prospecting_bot.main(["--data-dir", str(queue.root), "worker"]) == 0
+    assert prospecting_bot.main(["--data-dir", str(queue.root), "--accounts-dir", str(queue.root.parent / "cuentas"), "worker"]) == 0
     row = manager.tasks.get(created)
     assert row["status"] == "done" and row["summary"] == "No había análisis en cola."
 
@@ -51,7 +51,7 @@ def test_bot_reports_and_closes_its_task(setup, monkeypatch):
 
     monkeypatch.delenv(tasks.ENV)
     monkeypatch.setitem(prospecting_bot.TASKS, "review", ("revisor", broken))
-    assert prospecting_bot.main(["--data-dir", str(queue.root), "review", "--lead", lead]) == 1
+    assert prospecting_bot.main(["--data-dir", str(queue.root), "--accounts-dir", str(queue.root.parent / "cuentas"), "review", "--lead", lead]) == 1
     row = manager.tasks.recent(lead_id=lead)[0]
     assert row["label"] == "Revisor IA · Can Xumeu" and row["status"] == "failed"
     assert row["error"] == "El revisor no responde." and row["done"] == 1 and row["total"] == 2
@@ -108,7 +108,7 @@ def test_paused_queue_is_explained_instead_of_finished(setup, monkeypatch):
 
     created = manager.tasks.create("analisis", "", origin="/lotes")
     monkeypatch.setenv(tasks.ENV, str(created))
-    assert prospecting_bot.main(["--data-dir", str(queue.root), "worker"]) == 0
+    assert prospecting_bot.main(["--data-dir", str(queue.root), "--accounts-dir", str(queue.root.parent / "cuentas"), "worker"]) == 0
     row = manager.tasks.get(created)
     assert row["status"] == "paused" and row["status_label"] == "En pausa" and not row["active"] and not row["error"]
     assert "No ha empezado ninguno de los 1 en cola" in row["summary"] and "Can Xumeu" in row["summary"]

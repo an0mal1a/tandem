@@ -43,13 +43,11 @@
         {% if test_mode %}{{ ui.chip('Modo prueba', 'amber') }}{% endif %}
         {% if mail_ready and mail_senders|length > 1 %}
         {% set live = mail_senders|reject('in', mail_paused)|list %}
-        <p class="sender"><span class="dot {{ 't-emerald' if live else 't-amber' }}" aria-hidden="true"></span><a class="sender-addr" href="{{ url_for('ajustes_seccion', section='claves') }}#buzones" title="{{ mail_senders|join(', ') }}">{{ mail_senders|length }} buzones{% if live|length < mail_senders|length %} · {{ live|length }} {{ 'activo' if live|length == 1 else 'activos' }}{% endif %}</a></p>
+        <p class="sender"><span class="dot {{ 't-emerald' if live else 't-amber' }}" aria-hidden="true"></span><a class="sender-addr" href="{{ url_for('ajustes_seccion', section='correo') }}#buzones" title="{{ mail_senders|join(', ') }}">{{ mail_senders|length }} buzones{% if live|length < mail_senders|length %} · {{ live|length }} {{ 'activo' if live|length == 1 else 'activos' }}{% endif %}</a></p>
         {% elif mail_ready %}
         <p class="sender"><span class="dot t-emerald" aria-hidden="true"></span><span class="visually-hidden">Envía desde </span><span class="sender-addr">{{ mail_from }}</span></p>
-        {% elif owner %}
-        <p class="sender is-off"><span class="dot t-rose" aria-hidden="true"></span>Correo sin configurar</p>
         {% else %}
-        <p class="sender is-off"><span class="dot t-rose" aria-hidden="true"></span><a href="{{ url_for('ajustes_seccion', section='claves') }}">Configura tu correo</a></p>
+        <p class="sender is-off"><span class="dot t-rose" aria-hidden="true"></span><a href="{{ url_for('ajustes_seccion', section='correo') }}">Configura tu correo</a></p>
         {% endif %}
         <div class="who">
           <a class="who-name" href="{{ url_for('ajustes_seccion', section='cuenta') }}" title="Tu cuenta">{{ ui.icon('user') }}<span>{{ account.name }}</span></a>

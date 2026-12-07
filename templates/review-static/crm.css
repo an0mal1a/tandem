@@ -781,11 +781,32 @@ details[open] > summary .disclosure-icon { transform: rotate(90deg); }
   font-size: 10.5px; font-weight: 650; color: var(--muted); }
 
 /* --- ajustes -------------------------------------------------------------------------- */
-.set-tabs { display: flex; flex-wrap: wrap; gap: 2px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
-.set-tabs a { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 1px solid transparent; border-radius: 8px;
-  color: var(--muted); font-size: 13px; font-weight: 550; text-decoration: none; }
-.set-tabs a:hover { color: var(--ink); background: rgba(15, 23, 42, .04); }
-.set-tabs a[aria-current="page"] { background: var(--panel); border-color: var(--line); box-shadow: var(--shadow-1); color: var(--ink); }
+/* Ajustes: menú lateral por bloques (Prospección, Mensajes y envío, Conexiones, Tu cuenta) y la sección a la derecha. */
+.set-layout { display: grid; grid-template-columns: 224px minmax(0, 1fr); flex: 1; }
+.set-nav { border-right: 1px solid var(--line); background: var(--raise); }
+.set-nav-inner { position: sticky; top: 0; display: grid; gap: 18px; padding: 20px 12px 24px; }
+.set-nav-label { padding: 0 10px 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.set-nav ul { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.set-nav a { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; padding: 0 10px;
+  border: 1px solid transparent; border-radius: 8px; color: var(--ink-2); font-size: 13px; font-weight: 500; text-decoration: none; }
+.set-nav a:hover { background: rgba(15, 23, 42, .045); color: var(--ink); }
+.set-nav a[aria-current="page"] { background: var(--panel); border-color: var(--line); box-shadow: var(--shadow-1); color: var(--ink); font-weight: 600; }
+.set-nav-gap { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; }
+.set-main { min-width: 0; }
+.set-page-head { padding: 20px 24px 16px; border-bottom: 1px solid var(--line); }
+.set-page-head h1 { font-size: 19px; font-weight: 650; letter-spacing: -.02em; line-height: 1.25; }
+.set-page-head > .fine { margin-top: 6px; max-width: 78ch; }
+.set-eyebrow { margin-bottom: 2px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.set-gap-note { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 5px 10px; border-radius: 8px;
+  background: #fdf5e1; color: #935606; font-size: 12.5px; font-weight: 500; }
+.set-gap-note .icon { width: 14px; height: 14px; }
+.admin-note { padding-top: 10px; padding-bottom: 14px; max-width: 100ch; }
+.set-sub { padding: 14px 24px 2px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+@media (max-width: 960px) {
+  .set-layout { grid-template-columns: minmax(0, 1fr); }
+  .set-nav { border-right: 0; border-bottom: 1px solid var(--line); }
+  .set-nav-inner { position: static; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; padding: 14px 12px; }
+}
 .settings { max-width: 980px; }
 .set-intro { padding: 16px 24px 4px; font-size: 13px; color: var(--muted); }
 .set-group { padding: 8px 0 6px; border-bottom: 1px solid var(--line); }
@@ -800,7 +821,7 @@ details[open] > summary .disclosure-icon { transform: rotate(90deg); }
 .set-control > input[type="text"], .set-control > input[type="email"], .set-control > input[type="password"], .set-control > textarea, .set-control > select, .set-control > .mail-html { width: 100%; max-width: 560px; }
 .set-row.is-wide { display: block; }
 .settings > form > .set-group:last-child { border-bottom: 0; }
-/* Buzones (Ajustes › Claves y correo): remitente, estado y pausar o reanudar. */
+/* Buzones (Ajustes › Correo): remitente, estado y pausar o reanudar. */
 .mailbox-name { padding-top: 6px; font-size: 13px; font-weight: 550; color: var(--ink); overflow-wrap: anywhere; }
 .set-control.mailbox-state { grid-auto-flow: column; align-items: center; justify-content: start; gap: 12px; }
 .inline-form { display: inline; }

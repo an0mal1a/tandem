@@ -1,7 +1,7 @@
 {% extends "crm/_base.html" %}
 {% import "crm/_ui.html" as ui with context %}
 {% block title %}Ajustes · {{ sections[section][0] }}{% endblock %}
-{% block crumbs %}<span>Configuración</span>{{ ui.icon('chevron', 'crumb-sep') }}<a href="{{ url_for('ajustes') }}">Ajustes</a>{{ ui.icon('chevron', 'crumb-sep') }}<span class="crumb-now" aria-current="page">{{ sections[section][0] }}</span>{% endblock %}
+{% block crumbs %}<span>Configuración</span>{{ ui.icon('chevron', 'crumb-sep') }}<a href="{{ url_for('ajustes') }}">Ajustes</a>{{ ui.icon('chevron', 'crumb-sep') }}<span>{{ section_group }}</span>{{ ui.icon('chevron', 'crumb-sep') }}<span class="crumb-now" aria-current="page">{{ sections[section][0] }}</span>{% endblock %}
 
 {# Un campo de Ajustes según su tipo (settings_store.Field). #}
 {% macro field(f) %}
@@ -47,24 +47,37 @@
 {% macro error(name) -%}{% if errors.get(name) %}<span class="set-error">{{ ui.icon('alert') }}{{ errors[name] }}</span>{% endif %}{%- endmacro %}
 
 {% block main %}
-<header class="page-head">
-  <div>
-    <h1>Ajustes</h1>
-    {% if files %}
-    <p class="sub">Se guardan en <span class="mono">{{ files.ibiza }}</span> y <span class="mono">{{ files.outreach }}</span> sin perder sus comentarios. La bandeja los usa al momento; el bot y el cron, desde su próxima ejecución.</p>
-    {% else %}
-    <p class="sub">Son solo de tu cuenta. La bandeja los usa al momento; los lotes, desde el siguiente.</p>
-    {% endif %}
-  </div>
-</header>
+{% set yaml_file = {'busqueda': 'ibiza', 'sectores': 'ibiza', 'revisor': 'ibiza', 'mensajes': 'outreach', 'envio': 'outreach', 'firma': 'outreach'}.get(section) %}
+{% set keyed = section in ['correo', 'ia', 'dataforseo'] %}
+<div class="set-layout">
+  <nav class="set-nav" aria-label="Secciones de ajustes">
+    <div class="set-nav-inner">
+    {% for title, keys in section_groups %}
+    <div class="set-nav-group">
+      <p class="set-nav-label" id="sn-{{ loop.index }}">{{ title }}</p>
+      <ul aria-labelledby="sn-{{ loop.index }}">
+        {% for key in keys %}
+        <li><a href="{{ url_for('ajustes_seccion', section=key) }}"{% if key == section %} aria-current="page"{% endif %}><span>{{ sections[key][0] }}</span>{% if gaps.get(key) %}<span class="set-nav-gap" title="{{ gaps[key] }}"><span class="visually-hidden">: {{ gaps[key] }}</span></span>{% endif %}</a></li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endfor %}
+    </div>
+  </nav>
 
-<nav class="set-tabs pad" aria-label="Secciones de ajustes">
-  {% for key, (title, _) in sections.items() %}<a href="{{ url_for('ajustes_seccion', section=key) }}"{% if key == section %} aria-current="page"{% endif %}>{{ title }}</a>{% endfor %}
-</nav>
+  <div class="set-main">
+    <header class="set-page-head">
+      <p class="set-eyebrow">{{ section_group }}</p>
+      <h1>{{ sections[section][0] }}</h1>
+      <p class="sub">{{ sections[section][1] }}</p>
+      {% if gaps.get(section) %}<p class="set-gap-note">{{ ui.icon('alert') }}{{ gaps[section] }}.</p>{% endif %}
+      {% if yaml_file and files %}<p class="fine">Se guarda en <span class="mono">{{ files[yaml_file] }}</span> sin perder sus comentarios. La bandeja lo usa al momento; el bot y el cron, desde su próxima ejecución.</p>
+      {% elif section == 'ia' and files %}<p class="fine">Los modelos se guardan en <span class="mono">{{ files.ibiza }}</span> y <span class="mono">{{ files.outreach }}</span>; las claves, cifradas en tu cuenta.</p>
+      {% elif yaml_file and not keyed %}<p class="fine">Solo para tu cuenta. La bandeja lo usa al momento; los lotes, desde el siguiente.</p>{% endif %}
+    </header>
 
 {% if section == 'cuenta' %}
 <div class="settings">
-  <p class="set-intro">{{ sections[section][1] }}</p>
   <form method="post" action="{{ url_for('ajustes_guardar', section='cuenta') }}" novalidate>
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="accion" value="datos">
@@ -103,18 +116,17 @@
   </form>
 </div>
 {% else %}
-{% if section == 'claves' %}
+{% if section == 'correo' %}
 {# Fuera del formulario de las claves: cada botón es su propio formulario (Intro en un campo guarda las claves). #}
 <div class="settings">
-  <p class="set-intro">{{ sections[section][1] }}</p>
   <section class="set-group" id="buzones" aria-labelledby="k-buzones">
-    <header class="set-head"><h2 id="k-buzones">Buzones</h2><p class="fine">Cada conversación nueva sale del buzón activo que menos ha enviado hoy, y una conversación empezada sigue siempre desde el suyo. Pausado, un buzón no empieza conversaciones nuevas, pero sigue enviando y leyendo las que ya tiene. Para añadir otro, rellena «Añadir otro buzón» más abajo (se guarda cifrado){% if owner %}, o pon en el entorno las mismas variables con <span class="mono">_2</span>, <span class="mono">_3</span>… al final (hasta {{ max_mailboxes }}: <span class="mono">PROSPECTING_MAIL_FROM_2</span>, <span class="mono">PROSPECTING_SMTP_HOST_2</span>…) y reinicia la bandeja{% endif %}. Hasta {{ max_mailboxes }} en total.</p></header>
+    <header class="set-head"><h2 id="k-buzones">Tus buzones</h2><p class="fine">Cada conversación nueva sale del buzón activo que menos ha enviado hoy, y una conversación empezada sigue siempre desde el suyo. Pausado, un buzón no empieza conversaciones nuevas, pero sigue enviando y leyendo las que ya tiene. Hasta {{ max_mailboxes }}.</p></header>
     {% if mail_error %}<p class="set-error is-top">{{ ui.icon('alert') }}{{ mail_error }}</p>{% endif %}
     {% for b in mailboxes %}
     <div class="set-row mailbox-row">
       <div class="set-label">
         <p class="mailbox-name">{{ b.header }}</p>
-        <p class="fine">Buzón {{ b.number }}{% if b.source %} · {{ b.source }}{% endif %} · SMTP {{ b.smtp }} · {% if b.receives %}lee respuestas{% else %}<span class="bad-text">no lee respuestas (sin IMAP): sus bajas no llegan a la bandeja</span>{% endif %}</p>
+        <p class="fine">Buzón {{ b.number }} · SMTP {{ b.smtp }} · {% if b.receives %}lee respuestas{% else %}<span class="bad-text">no lee respuestas (sin IMAP): sus bajas no llegan a la bandeja</span>{% endif %}</p>
       </div>
       <div class="set-control mailbox-state">
         {{ ui.chip('Pausado: solo sigue las suyas' if b.paused else 'Activo', 'amber' if b.paused else 'emerald') }}
@@ -128,14 +140,13 @@
       </div>
     </div>
     {% else %}
-    <p class="set-row fine">Aún no hay ningún buzón: {% if owner %}pon PROSPECTING_MAIL_FROM y PROSPECTING_SMTP_* en el entorno.{% else %}rellena «Envío (SMTP)» más abajo.{% endif %}</p>
+    <p class="set-row fine">Aún no hay ningún buzón: rellena «Tu buzón» aquí abajo.</p>
     {% endfor %}
   </section>
 </div>
 {% endif %}
 <form method="post" action="{{ url_for('ajustes_guardar', section=section) }}" class="settings" novalidate>
   <input type="hidden" name="token" value="{{ token }}">
-  {% if section != 'claves' %}<p class="set-intro">{{ sections[section][1] }}</p>{% endif %}
   {% if errors.get('_') %}<p class="set-error is-top">{{ ui.icon('alert') }}{{ errors['_'] }}</p>{% endif %}
 
   {% if section == 'perfil' %}
@@ -147,42 +158,6 @@
       {{ error('perfil') }}
     </div>
   </section>
-
-  {% elif section == 'claves' %}
-  {% for grp in key_groups %}
-  {% if grp.new %}<details class="disclosure set-group new-mailbox"><summary>{{ ui.icon('chevron', 'disclosure-icon') }}{{ 'Añadir un buzón' if grp.number == 1 else 'Añadir otro buzón' }} (será el buzón {{ grp.number }})</summary>{% else %}
-  <section class="set-group" aria-labelledby="k-{{ loop.index }}">{% endif %}
-    <header class="set-head">{% if not grp.new %}<h2 id="k-{{ loop.index }}">{{ grp.title }}</h2>{% endif %}{% if grp.help %}<p class="fine">{{ grp.help }}</p>{% endif %}
-      {% if grp.extra %}<label class="check"><input type="checkbox" name="quitar_buzon_{{ grp.number }}" value="1">Quitar este buzón</label>{% endif %}
-    </header>
-    {% set rows = grp.rows %}
-    {% for r in rows %}
-    {% set err = errors.get(r.name) %}
-    <div class="set-row{% if err %} has-error{% endif %}">
-      <div class="set-label">
-        <label for="k-{{ r.name }}">{{ r.label }}</label>
-        {% if grp.env %}<p class="fine mono">{{ r.variable }}</p>{% elif r.help %}<p class="fine" id="kh-{{ r.name }}">{{ r.help }}</p>{% endif %}
-      </div>
-      <div class="set-control">
-        {% if grp.env %}
-        {{ ui.chip('Puesta en el entorno' if r.set else 'Sin poner', 'emerald' if r.set else 'slate') }}
-        {% elif r.kind == 'secret' %}
-        <div class="key-row">
-          <input id="k-{{ r.name }}" type="password" name="{{ r.name }}" value="" autocomplete="off" spellcheck="false" class="mono-input" placeholder="{{ 'Guardada: ' ~ r.hint ~ ' (vacío = no cambiarla)' if r.set else 'Sin poner' }}"{% if r.help %} aria-describedby="kh-{{ r.name }}"{% endif %}>
-          {% if r.set %}<label class="check"><input type="checkbox" name="quitar_{{ r.name }}" value="1">Quitar</label>{% endif %}
-        </div>
-        {% elif r.kind == 'choice' %}
-        <select id="k-{{ r.name }}" name="{{ r.name }}">{% for key, label in security_choices %}<option value="{{ key }}"{% if key == (r.value or 'ssl') %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
-        {% else %}
-        <input id="k-{{ r.name }}" type="text" name="{{ r.name }}" value="{{ r.value }}" autocomplete="off" spellcheck="false"{% if r.name.startswith('smtp_port') %} inputmode="numeric" placeholder="{{ smtp_ports|join(', ') }}"{% endif %}{% if r.help %} aria-describedby="kh-{{ r.name }}"{% endif %}>
-        {% endif %}
-        {% if err %}<span class="set-error">{{ ui.icon('alert') }}{{ err }}</span>{% endif %}
-      </div>
-    </div>
-    {% endfor %}
-  {% if grp.new %}</details>{% else %}</section>{% endif %}
-  {% endfor %}
-  {% if owner %}<p class="set-intro">La cuenta principal usa las variables de entorno del servidor: se cambian allí y se reinicia la bandeja. Aquí nunca se enseñan sus valores.</p>{% endif %}
 
   {% elif section == 'mensajes' %}
   <section class="set-group" aria-labelledby="g-default">
@@ -290,6 +265,9 @@
   </section>
 
   {% else %}
+  {% if section == 'ia' %}
+  <p class="set-intro">{% if owner %}claude-cli y codex-cli usan la sesión de Claude Code o Codex del servidor, sin clave. Las demás cuentas solo pueden usarlos si se lo permites en Cuentas.{% elif cli_allowed %}La cuenta principal te deja usar claude-cli y codex-cli, con su sesión del servidor. anthropic/… y openai/… usan tu clave.{% else %}Tu cuenta usa la IA con tu clave: anthropic/… u openai/…. claude-cli y codex-cli, solo si la cuenta principal te los permite.{% endif %}</p>
+  {% endif %}
   {% for title, help, group in groups %}
   <section class="set-group" aria-labelledby="g-{{ loop.index }}">
     <header class="set-head"><h2 id="g-{{ loop.index }}">{{ title }}</h2>{% if help %}<p class="fine">{{ help }}</p>{% endif %}</header>
@@ -303,7 +281,7 @@
     {% endif %}
   </section>
 
-  {% if section == 'lotes' and loop.first %}
+  {% if section == 'busqueda' and loop.first %}
   <section class="set-group" aria-labelledby="g-zones">
     <header class="set-head"><h2 id="g-zones">Zonas de búsqueda</h2><p class="fine">«latitud,longitud,radio_km». {% if owner %}Un radio de 24 km desde el centro cubre toda Ibiza.{% else %}Las coordenadas salen en Google Maps al pulsar con el botón derecho en el centro de la zona. Se descartan las fichas que caen fuera del radio.{% endif %} Cada zona multiplica las peticiones del lote.</p></header>
     <input type="hidden" name="zone-count" value="{{ zones|length }}">
@@ -327,18 +305,49 @@
   </section>
   {% endif %}
   {% endfor %}
+  {% for grp in key_groups or [] %}
+  {% if grp.new %}<details class="disclosure set-group new-mailbox"><summary>{{ ui.icon('chevron', 'disclosure-icon') }}Añadir otro buzón (será el buzón {{ grp.number }})</summary>{% else %}
+  <section class="set-group" aria-labelledby="k-{{ loop.index }}">{% endif %}
+    <header class="set-head">{% if not grp.new %}<h2 id="k-{{ loop.index }}">{{ grp.title }}</h2>{% endif %}{% if grp.help %}<p class="fine">{{ grp.help }}</p>{% endif %}
+      {% if grp.extra %}<label class="check danger-check"><input type="checkbox" name="quitar_buzon_{{ grp.number }}" value="1">Quitar este buzón al guardar</label>{% endif %}
+    </header>
+    {% for r in grp.rows %}
+    {% if r.part and (loop.first or r.part != loop.previtem.part) %}<p class="set-sub">{{ r.part }}</p>{% endif %}
+    {% set err = errors.get(r.name) %}
+    <div class="set-row{% if err %} has-error{% endif %}">
+      <div class="set-label">
+        <label for="k-{{ r.name }}">{{ r.label }}</label>
+        {% if r.help %}<p class="fine" id="kh-{{ r.name }}">{{ r.help }}</p>{% endif %}
+      </div>
+      <div class="set-control">
+        {% if r.kind == 'secret' %}
+        <div class="key-row">
+          <input id="k-{{ r.name }}" type="password" name="{{ r.name }}" value="" autocomplete="off" spellcheck="false" class="mono-input" placeholder="{{ 'Guardada: ' ~ r.hint ~ ' (vacío = no cambiarla)' if r.set else 'Sin poner' }}"{% if r.help %} aria-describedby="kh-{{ r.name }}"{% endif %}>
+          {% if r.set %}<label class="check"><input type="checkbox" name="quitar_{{ r.name }}" value="1">Quitar</label>{% endif %}
+        </div>
+        {% elif r.kind == 'choice' %}
+        <select id="k-{{ r.name }}" name="{{ r.name }}">{% for key, label in security_choices %}<option value="{{ key }}"{% if key == (r.value or 'ssl') %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+        {% else %}
+        <input id="k-{{ r.name }}" type="text" name="{{ r.name }}" value="{{ r.value }}" autocomplete="off" spellcheck="false"{% if r.name.startswith('smtp_port') %} inputmode="numeric" placeholder="{{ smtp_ports|join(', ') }}"{% elif r.name.startswith('imap_port') %} inputmode="numeric" placeholder="993"{% endif %}{% if r.help %} aria-describedby="kh-{{ r.name }}"{% endif %}>
+        {% endif %}
+        {% if err %}<span class="set-error">{{ ui.icon('alert') }}{{ err }}</span>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  {% if grp.new %}</details>{% else %}</section>{% endif %}
+  {% endfor %}
   {% endif %}
 
-  {% if not (section == 'claves' and not keys_editable) %}
   <footer class="set-actions">
-    <span class="fine">{% if section == 'claves' %}Se guardan cifradas. Las contraseñas y claves no se vuelven a enseñar.{% else %}Solo se escribe lo que cambia. Si algo no vale, no se guarda nada.{% endif %}</span>
+    <span class="fine">{% if keyed %}Las contraseñas y claves se guardan cifradas y no se vuelven a enseñar.{% else %}Solo se escribe lo que cambia. Si algo no vale, no se guarda nada.{% endif %}</span>
     <span class="spacer"></span>
     <a class="btn ghost" href="{{ url_for('ajustes_seccion', section=section) }}">Descartar cambios</a>
     <button class="btn primary">{{ ui.icon('check') }}Guardar cambios</button>
   </footer>
-  {% endif %}
 </form>
 {% endif %}
+  </div>
+</div>
 
 <datalist id="model-options">
   {% if cli_allowed %}<option value="claude-cli/haiku"><option value="claude-cli/sonnet"><option value="claude-cli/opus">

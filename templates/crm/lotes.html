@@ -15,10 +15,10 @@
     <input type="hidden" name="token" value="{{ token }}">
     {% if will_discover %}
     <p class="launcher-title">{{ ui.icon('search') }}Buscar negocios nuevos</p>
-    <p class="launcher-text">Descubre fichas, escanea sus webs y puntúa: hasta <span class="num">{{ lot.limit or 45 }}</span> webs y <span class="num">{{ lot.max_api_calls or 45 }}</span> peticiones a DataForSEO.{% if unscanned %} Quedan <span class="num">{{ unscanned }}</span> por revisar.{% endif %} <a href="{{ url_for('ajustes_seccion', section='lotes') }}">Cambiar</a></p>
+    <p class="launcher-text">Descubre fichas, escanea sus webs y puntúa: hasta <span class="num">{{ lot.limit or 45 }}</span> webs y <span class="num">{{ lot.max_api_calls or 45 }}</span> peticiones a DataForSEO.{% if unscanned %} Quedan <span class="num">{{ unscanned }}</span> por revisar.{% endif %} <a href="{{ url_for('ajustes_seccion', section='busqueda') }}">Cambiar</a></p>
     {% else %}
     <p class="launcher-title">{{ ui.icon('search') }}Revisar las descubiertas</p>
-    <p class="launcher-text">Quedan <span class="num">{{ unscanned }}</span> fichas sin revisar, así que no busca nuevas: escanea las <span class="num">{{ lot.limit or 45 }}</span> que más puntúan y las puntúa. <a href="{{ url_for('ajustes_seccion', section='lotes') }}">Cambiar</a></p>
+    <p class="launcher-text">Quedan <span class="num">{{ unscanned }}</span> fichas sin revisar, así que no busca nuevas: escanea las <span class="num">{{ lot.limit or 45 }}</span> que más puntúan y las puntúa. <a href="{{ url_for('ajustes_seccion', section='busqueda') }}">Cambiar</a></p>
     {% endif %}
     <button class="btn primary sm" name="tipo" value="lote">Lanzar lote</button>
   </form>
@@ -38,7 +38,7 @@
   <form method="post" action="{{ url_for('sincronizar') }}" class="launcher">
     <input type="hidden" name="token" value="{{ token }}">
     <p class="launcher-title">{{ ui.icon('refresh') }}Leer el correo</p>
-    <p class="launcher-text">{% if can_sync %}Trae respuestas, bajas, rebotes y cambios de dirección por IMAP. {% if sync_every %}Se lee solo cada <span class="num">{{ sync_every }}</span> min{% else %}Solo se lee con este botón{% endif %} (<a href="{{ url_for('ajustes_seccion', section='envio') }}">Ajustes › Envío</a>).{% if sync %} Última lectura: <span class="num">{{ fmt(sync) }}</span>.{% endif %}{% if sync_error %} <strong>La última lectura falló:</strong> {{ sync_error }}{% endif %}{% elif owner %}Configura PROSPECTING_IMAP_* para leer las respuestas.{% else %}Configura el IMAP en <a href="{{ url_for('ajustes_seccion', section='claves') }}">Ajustes › Claves y correo</a> para leer las respuestas.{% endif %}</p>
+    <p class="launcher-text">{% if can_sync %}Trae respuestas, bajas, rebotes y cambios de dirección por IMAP. {% if sync_every %}Se lee solo cada <span class="num">{{ sync_every }}</span> min{% else %}Solo se lee con este botón{% endif %} (<a href="{{ url_for('ajustes_seccion', section='envio') }}">Ajustes › Envío</a>).{% if sync %} Última lectura: <span class="num">{{ fmt(sync) }}</span>.{% endif %}{% if sync_error %} <strong>La última lectura falló:</strong> {{ sync_error }}{% endif %}{% else %}Configura el IMAP de tu buzón en <a href="{{ url_for('ajustes_seccion', section='correo') }}">Ajustes › Correo</a> para leer las respuestas.{% endif %}</p>
     <button class="btn sm" {% if not can_sync %}disabled{% endif %}>Leer respuestas</button>
   </form>
 </section>
@@ -94,14 +94,14 @@
 </details>
 
 <section class="card" aria-labelledby="modelos">
-  <header class="card-head"><h2 id="modelos">{{ ui.icon('cpu') }}Modelos</h2><span class="card-meta">Se cambian en <a href="{{ url_for('ajustes_seccion', section='lotes') }}">Ajustes</a>{% if owner %}; las variables de entorno PROSPECTING_&lt;PAPEL&gt;_* mandan sobre ellos{% else %}; usan tus claves de <a href="{{ url_for('ajustes_seccion', section='claves') }}">Claves y correo</a>{% endif %}</span></header>
+  <header class="card-head"><h2 id="modelos">{{ ui.icon('cpu') }}Modelos</h2><span class="card-meta">Se cambian en <a href="{{ url_for('ajustes_seccion', section='ia') }}">Ajustes › Inteligencia artificial</a>, con tus claves</span></header>
   <table class="table flush">
     <thead><tr><th scope="col" class="col-name">Papel</th><th scope="col">Proveedor y modelo</th><th scope="col">Razonamiento</th><th scope="col">Se configura en</th></tr></thead>
     <tbody>
       {% for title, what, where, m in models %}
       <tr>
         <td class="col-name"><span class="row-name">{{ title }}</span><span class="cell-sub">{{ what }}</span></td>
-        <td>{% if m.provider %}<span class="mono">{{ m.provider }}/{{ m.model or 'predeterminado' }}</span>{% if m.cli_off %} {{ ui.chip('CLI desactivado aquí', 'rose') }}<span class="cell-sub bad-text">{% if title == 'Análisis completo' %}Sin análisis completo en esta instalación (TANDEM_ALLOW_CLI=0){% else %}Usa anthropic u openai: esta instalación no permite claude-cli ni codex-cli{% endif %}</span>{% elif not m.valid %} {{ ui.chip('Proveedor no válido', 'rose') }}<span class="cell-sub bad-text">{% if title == 'Análisis completo' %}Usa claude-cli o codex-cli{% else %}Usa {{ 'claude-cli, codex-cli, ' if cli_allowed }}anthropic u openai{% endif %}</span>{% endif %}<span class="cell-sub">desde {{ m.origin }}</span>{% else %}{{ ui.chip('Desactivado', 'slate') }}{% endif %}</td>
+        <td>{% if m.provider %}<span class="mono">{{ m.provider }}/{{ m.model or 'predeterminado' }}</span>{% if m.cli_off %} {{ ui.chip('Sin claude-cli ni codex-cli', 'rose') }}<span class="cell-sub bad-text">Usa anthropic u openai: tu cuenta no puede usar claude-cli ni codex-cli (lo decide la cuenta principal, en Cuentas)</span>{% elif not m.valid %} {{ ui.chip('Proveedor no válido', 'rose') }}<span class="cell-sub bad-text">{% if title == 'Análisis completo' %}Usa claude-cli o codex-cli{% else %}Usa {{ 'claude-cli, codex-cli, ' if cli_allowed }}anthropic u openai{% endif %}</span>{% endif %}<span class="cell-sub">desde {{ m.origin }}</span>{% else %}{{ ui.chip('Desactivado', 'slate') }}{% endif %}</td>
         <td>{% if m.effort %}<span class="mono">{{ m.effort }}</span><span class="cell-sub">{{ m.effort_origin }}</span>{% elif m.effort_origin %}<span class="muted">{{ m.effort_origin }}</span>{% else %}<span class="faint">—</span>{% endif %}</td>
         <td><span class="mono muted">{{ where }}</span></td>
       </tr>

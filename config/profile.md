@@ -76,4 +76,4 @@ concretos (`playbooks/reply-handling.md`).
 
 Están en `config/outreach.yaml` (firma larga en el email 1, corta en los seguimientos, y el
 pie con la procedencia del email y cómo darse de baja). El remitente (`hola@impablo.dev`) y el
-servidor de correo van en `.env` (`PROSPECTING_MAIL_FROM`, `PROSPECTING_SMTP_*`).
+servidor de correo se configuran en la bandeja, Ajustes › Correo.

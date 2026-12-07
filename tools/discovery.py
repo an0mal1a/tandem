@@ -161,8 +161,8 @@ class DataForSEO:
         user = env.get("DATAFORSEO_USERNAME") or env.get("DATAFORSEO_LOGIN")
         password = env.get("DATAFORSEO_PASSWORD")
         if not user or not password:
-            raise ProviderError("Faltan el usuario y la contraseña de DataForSEO (DATAFORSEO_USERNAME y "
-                                "DATAFORSEO_PASSWORD, o Ajustes › Claves y correo). Para probar sin API, usa --csv.")
+            raise ProviderError("Faltan el usuario y la contraseña de DataForSEO: ponlos en Ajustes › DataForSEO. "
+                                "Para probar sin API, usa --csv.")
         client = httpx.Client(base_url="https://api.dataforseo.com/v3/", auth=(user, password), timeout=35)
         return cls(client, max_calls)
 

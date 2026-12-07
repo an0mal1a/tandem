@@ -27,16 +27,16 @@ def test_cli_switch_blocks_only_the_cli_providers(monkeypatch):
     for off in ("0", "false", "OFF", "no"):
         monkeypatch.setenv("TANDEM_ALLOW_CLI", off)
         assert not llm_module.cli_allowed()
-    with pytest.raises(LLMError, match="TANDEM_ALLOW_CLI"):
+    with pytest.raises(LLMError, match="no puede usar"):
         LLM.from_env("REVIEWER", default="codex-cli/gpt-6-luna")
-    with pytest.raises(LLMError, match="TANDEM_ALLOW_CLI"):
+    with pytest.raises(LLMError, match="Sin modelo de IA: pon tu clave"):
         LLM.from_env("WRITER", cli_model="sonnet")  # sin nada configurado sería claude-cli
     monkeypatch.setattr(llm_module.subprocess, "run", lambda *a, **k: pytest.fail("no debe lanzar el CLI"))
-    with pytest.raises(LLMError, match="TANDEM_ALLOW_CLI"):
+    with pytest.raises(LLMError, match="no puede usar"):
         LLM("claude-cli", "haiku").json("x", {"type": "object"})
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-prueba")
     assert LLM.from_env("REVIEWER", default="anthropic/claude-haiku-5-5").provider == "anthropic"
-    with pytest.raises(RuntimeError, match="TANDEM_ALLOW_CLI"):
+    with pytest.raises(RuntimeError, match="no puede usar"):
         autopilot.engine({"autopilot": {"model": "claude-cli/opus"}})
     monkeypatch.setenv("TANDEM_ALLOW_CLI", "1")
     assert autopilot.engine({"autopilot": {"model": "claude-cli/opus"}})[0] == "claude-cli"
