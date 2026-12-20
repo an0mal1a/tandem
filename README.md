@@ -34,6 +34,7 @@ Documentación técnica:
 - [Arquitectura](docs/ARCHITECTURE.md)
 - [Cuentas y Claude/Codex CLI](docs/ACCOUNTS_AND_CLI.md)
 - [Datos y secretos](docs/DATA_AND_SECRETS.md)
+- [Despliegue en Coolify](docs/COOLIFY.md)
 - [Seguridad](SECURITY.md)
 - [Contribuir](CONTRIBUTING.md)
 
@@ -99,6 +100,9 @@ flowchart LR
 > los rebotes bloquean siempre.
 
 ## Puesta en marcha
+
+Para desplegarlo en Coolify con volúmenes y tareas programadas, consulta
+[Despliegue en Coolify](docs/COOLIFY.md).
 
 ```bash
 # 1. Dependencias (uv)

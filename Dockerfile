@@ -26,7 +26,8 @@ ENV PYTHONUNBUFFERED=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy \
     GIT_DISCOVERY_ACROSS_FILESYSTEM=1
 
 # libatomic1: el Node que trae Playwright la necesita para arrancar (antes de instalar --with-deps).
-RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates libatomic1 \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    git curl ca-certificates libatomic1 tzdata \
     && rm -rf /var/lib/apt/lists/*
 # uv con versión fija: con «latest», cada versión nueva de uv rehacía Chromium y todo lo de debajo.
 COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /usr/local/bin/uv

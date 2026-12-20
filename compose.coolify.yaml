@@ -1,0 +1,39 @@
+x-tandem-common: &tandem-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: tandem-${COMPOSE_PROJECT_NAME:-tandem}:coolify
+  restart: unless-stopped
+  environment:
+    TANDEM_HOST: 0.0.0.0
+    TANDEM_TRUSTED_HOSTS: ${TANDEM_TRUSTED_HOSTS:?Set your domain in Coolify, without https://}
+    TANDEM_SECURE_COOKIE: "1"
+    TANDEM_PROXY: "1"
+    TANDEM_REGISTRO: cerrado
+    TANDEM_DATA_KEY: ${TANDEM_DATA_KEY:-}
+    TZ: ${TZ:-Europe/Madrid}
+  volumes:
+    - tandem_pipeline:/app/pipeline
+    - tandem_prospects:/app/prospects
+    - tandem_config:/app/config
+    - tandem_codex:/root/.codex
+    - tandem_claude:/root/.claude
+
+services:
+  web:
+    <<: *tandem-common
+    expose:
+      - "8765"
+
+  scheduler:
+    <<: *tandem-common
+    command: ["uv", "run", "--no-dev", "python", "tools/coolify_scheduler.py"]
+    healthcheck:
+      disable: true
+
+volumes:
+  tandem_pipeline:
+  tandem_prospects:
+  tandem_config:
+  tandem_codex:
+  tandem_claude:
