@@ -10,10 +10,8 @@
 #   uv run python tools/prospecting_bot.py categories --check
 #   uv run python tools/prospecting_bot.py categories --search consult
 
-# Zona de búsqueda: "latitud,longitud,radio_km". Un radio de 24 km desde el centro cubre toda
-# Ibiza; Formentera y lo que caiga fuera de la isla se descarta al leer la ficha.
-zones:
-  Ibiza: "38.98,1.43,24"
+# Plantilla de zonas. Añade las áreas reales desde Ajustes > Prospección.
+zones: {}
 
 # Nivel de encaje de cada sector: A encaja de lleno, B encaja, C solo si hay mucha actividad.
 # - categories: categorías de Google que se buscan (máximo 10 por sector).
@@ -285,8 +283,7 @@ search:
   listings_per_query: 100
   location_code: 2724
   language_code: es
-  # Lo que cae a más de un 10 % del radio de la zona se descarta. Formentera queda dentro de ese
-  # margen, así que sus localidades se descartan por nombre.
-  exclude_places: [formentera, es pujols, la savina, sant francesc xavier, sant ferran de ses roques]
+  # Lugares que no deben incluirse aunque aparezcan dentro del radio geográfico.
+  exclude_places: []
   # Se añade al buscar la web de un negocio por su nombre y su población.
-  region: Ibiza
+  region: ""

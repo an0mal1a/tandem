@@ -1,6 +1,27 @@
 # Secretos
 .env
 .env.local
+.env.*
+!.env.example
+
+# Bases locales, claves y copias
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+.clave-datos
+.clave-sesion
+*.backup*
+*.bak
+
+# Logs, adjuntos y datos locales
+*.log
+pipeline/**
+prospects/**
+inbox/*
+!inbox/.gitkeep
+!inbox/urls.example.csv
 
 # Datos de prospectos y pipeline (datos de terceros, no se suben)
 prospects/*

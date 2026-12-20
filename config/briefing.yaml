@@ -77,7 +77,7 @@ sections:
       - key: idiomas
         label: Idiomas
         ask: ¿En qué idiomas tiene que estar la web? ¿Quién hace o revisa las traducciones?
-        why: Cada idioma suma textos, revisión y SEO propio. En Ibiza, el inglés casi siempre.
+        why: Cada idioma suma textos, revisión y SEO propio.
         options:
           - label: Solo español
           - label: Español e inglés
@@ -87,7 +87,7 @@ sections:
               presupuesto.
       - key: zona
         label: Zona
-        ask: "¿Qué zona cubrís: un pueblo, toda Ibiza, también Formentera, a domicilio…?"
+        ask: "¿Qué zona cubrís: un pueblo, una región completa, varias islas o zonas a domicilio…?"
         why: >-
           SEO local: la web y la ficha de Google tienen que decir lo mismo (zona, dirección y
           horario).

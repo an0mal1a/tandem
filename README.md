@@ -29,6 +29,14 @@
 **[Correo](#correo-enviar-y-leer-respuestas)** ·
 **[Legal](#antes-de-usarlo-en-serio-revisa-esto)**
 
+Documentación técnica:
+
+- [Arquitectura](docs/ARCHITECTURE.md)
+- [Cuentas y Claude/Codex CLI](docs/ACCOUNTS_AND_CLI.md)
+- [Datos y secretos](docs/DATA_AND_SECRETS.md)
+- [Seguridad](SECURITY.md)
+- [Contribuir](CONTRIBUTING.md)
+
 </div>
 
 ---
